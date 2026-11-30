@@ -377,9 +377,8 @@ fn test_max_subtree_len() {
 #[inline(always)]
 pub fn left_subtree_len(input_len: u64) -> u64 {
     debug_assert!(input_len > CHUNK_LEN as u64);
-    // `input_len + 1` overflows at `u64::MAX` (upstream D-05); `div_ceil` is the same
-    // value for every other input and stays total here.
-    input_len.div_ceil(2).next_power_of_two()
+    // Note that .next_power_of_two() is greater than *or equal*.
+    ((input_len + 1) / 2).next_power_of_two()
 }
 
 #[test]

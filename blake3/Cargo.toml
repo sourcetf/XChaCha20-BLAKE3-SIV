@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "blake3"
-version = "1.8.7"
+version = "1.8.8"
 authors = [
     "Jack O'Connor <oconnor663@gmail.com>",
     "Samuel Neves",
@@ -24,15 +24,10 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "the BLAKE3 hash function"
-documentation = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV/blob/main/blake3/PATCHES.md"
+documentation = "https://docs.rs/blake3"
 readme = "README.md"
 license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
-repository = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV"
-# This directory is a patched fork distributed only as source with the parent
-# repository. Publishing it under upstream's name and version would ship the
-# local modifications as pristine `blake3 1.8.7`.
-publish = false
-rust-version = "1.85"
+repository = "https://github.com/BLAKE3-team/BLAKE3"
 
 [package.metadata.docs.rs]
 features = [
@@ -82,7 +77,7 @@ default-features = false
 version = "1.0.0"
 
 [dependencies.constant_time_eq]
-version = "0.6.1"
+version = "0.6.2"
 default-features = false
 
 [dependencies.digest]
@@ -123,10 +118,6 @@ version = "0.13.0"
 
 [dev-dependencies.page_size]
 version = "0.6.0"
-
-[dev-dependencies.reference_impl]
-version = "0.0.0"
-path = "reference_impl"
 
 [dev-dependencies.rand]
 version = "0.10.0"

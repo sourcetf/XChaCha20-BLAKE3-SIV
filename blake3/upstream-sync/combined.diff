@@ -1,0 +1,2935 @@
+diff -ruN '--exclude=target' '--exclude=.git' blake3/.cargo_vcs_info.json /tmp/tmp.uffcnbDtdX/new-upstream/.cargo_vcs_info.json
+--- blake3/.cargo_vcs_info.json	1970-01-01 00:00:00.000000000 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/.cargo_vcs_info.json	2006-07-24 01:21:28.000000000 +0000
+@@ -0,0 +1,6 @@
++{
++  "git": {
++    "sha1": "282d06646f0f47d90091e3413d0be2ba5bee3b1e"
++  },
++  "path_in_vcs": ""
++}
+\ No newline at end of file
+diff -ruN '--exclude=target' '--exclude=.git' blake3/.github/workflows/ci.yml /tmp/tmp.uffcnbDtdX/new-upstream/.github/workflows/ci.yml
+--- blake3/.github/workflows/ci.yml	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/.github/workflows/ci.yml	2006-07-24 01:21:28.000000000 +0000
+@@ -29,7 +29,7 @@
+         channel: ["stable", "beta", "nightly"]
+ 
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@master
+       with:
+         toolchain: ${{ format('{0}-{1}', matrix.channel, matrix.target.toolchain) }}
+@@ -155,7 +155,7 @@
+       matrix:
+         os: ["ubuntu-latest", "macOS-latest", "windows-latest"]
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     # The current MSRV. This crate doesn't have an official MSRV policy,
+     # but in practice we'll probably do what libc does:
+     # https://github.com/rust-lang/libs-team/issues/72.
+@@ -180,7 +180,7 @@
+         channel: ["stable", "beta", "nightly"]
+ 
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@master
+       with:
+         toolchain: ${{ format('{0}-{1}', matrix.channel, matrix.target.toolchain) }}
+@@ -214,7 +214,7 @@
+           - s390x-unknown-linux-gnu
+ 
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@stable
+     - run: cargo install cross
+     # Test the portable implementation on everything.
+@@ -239,7 +239,7 @@
+     name: WASM tests
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@stable
+       with:
+         targets: wasm32-wasip1
+@@ -267,8 +267,10 @@
+     name: cargo xwin test
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v4
+-    - run: docker run -v $(pwd):/io -w /io messense/cargo-xwin cargo xwin test --target x86_64-pc-windows-msvc --features=mmap,rayon,traits-preview,serde,zeroize
++    - uses: actions/checkout@v7
++    - uses: docker/setup-docker-action@v5
++    - run: docker version
++    - run: docker run --rm -v "$PWD:/io" -w /io messense/cargo-xwin cargo xwin test --target x86_64-pc-windows-msvc --features=mmap,rayon,traits-preview,serde,zeroize
+ 
+   # Currently only on x86.
+   cmake_c_tests:
+@@ -280,7 +282,7 @@
+         use_tbb: ["OFF", "ON"]
+         simd: ["x86-intrinsics", "amd64-asm"]
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - run: |
+         sudo apt-get update
+         sudo apt-get install ninja-build libtbb-dev libtbb12
+@@ -326,7 +328,7 @@
+         shared_libs: ["OFF", "ON"]
+         stdlib: ["libc++", "libstdc++"]
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - name: update packages
+       run: |
+         sudo apt-get update
+@@ -352,7 +354,7 @@
+     strategy:
+       fail-fast: false
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@stable
+       with:
+         targets: aarch64-apple-darwin
+@@ -366,7 +368,7 @@
+     name: build with the Tiny C Compiler
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - name: install TCC
+       run: sudo apt-get install -y tcc
+     - name: compile
+@@ -383,16 +385,15 @@
+     name: "compile and test with GCC 5.4"
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v4
+-    - uses: addnab/docker-run-action@v3
+-      with:
+-        image: gcc:5.4
+-        options: -v ${{ github.workspace }}:/work
+-        run: |
++    - uses: actions/checkout@v7
++    - uses: docker/setup-docker-action@v5
++    - run: docker version
++    - run: |
++        docker run --rm -v "$PWD:/work" -w /work gcc:5.4 sh -ec '
+           cat /proc/cpuinfo
+           curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
+-          cd /work
+           ~/.cargo/bin/cargo test --features prefer_intrinsics
++        '
+ 
+   # CMake build test (Library only).
+   cmake_current_build:
+@@ -427,8 +428,8 @@
+             toolchain: { cc: gcc, cxx: g++ }
+             use_tbb: ON
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: lukka/get-cmake@5f6e04f5267c8133f1273bf2103583fc72c46b17
++      - uses: actions/checkout@v7
++      - uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+         with:
+           cmakeVersion: ${{ matrix.cmakeVersion }}
+           ninjaVersion: ${{ matrix.ninjaVersion }}
+@@ -442,6 +443,21 @@
+         run: |
+           sudo apt-get update
+           sudo apt-get install libtbb-dev libtbb12
++      # The clang-cl + TBB build can fail with an old Clang version. Use Visual
++      # Studio's bundled Clang to match its MSVC standard library.
++      - if: runner.os == 'Windows' && matrix.toolchain.cc == 'clang-cl'
++        name: prepend Visual Studio Clang to PATH
++        run: |
++          $vsInstallPath = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
++          if (-not $vsInstallPath) {
++            throw "Visual Studio with C++ tools was not found."
++          }
++          $clangBin = Join-Path $vsInstallPath 'VC\Tools\Llvm\x64\bin'
++          if (-not (Test-Path (Join-Path $clangBin 'clang-cl.exe'))) {
++            throw "Visual Studio's bundled Clang was not found at $clangBin."
++          }
++          $clangBin >> $env:GITHUB_PATH
++          & (Join-Path $clangBin 'clang-cl.exe') --version
+       - name: CMake generation, build, install
+         run: |
+           ${{ matrix.os != 'windows-latest' || '$vs_install_path = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath; & "$vs_install_path/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -SkipAutomaticLocation' }}
+@@ -452,8 +468,8 @@
+     name: CMake 3.9.6 ubuntu-latest
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: lukka/get-cmake@5f6e04f5267c8133f1273bf2103583fc72c46b17
++      - uses: actions/checkout@v7
++      - uses: lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2
+         with:
+           cmakeVersion: 3.9.6
+       - name: Create build directory
+@@ -469,7 +485,7 @@
+     name: Miri smoketest
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@nightly
+       with:
+         components: miri
+@@ -486,7 +502,7 @@
+       matrix:
+         os: ["ubuntu-latest", "macOS-latest"]
+     steps:
+-    - uses: actions/checkout@v4
++    - uses: actions/checkout@v7
+     - uses: dtolnay/rust-toolchain@stable
+     - name: install TBB
+       if: matrix.os == 'ubuntu-latest'
+diff -ruN '--exclude=target' '--exclude=.git' blake3/.github/workflows/tag.yml /tmp/tmp.uffcnbDtdX/new-upstream/.github/workflows/tag.yml
+--- blake3/.github/workflows/tag.yml	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/.github/workflows/tag.yml	2006-07-24 01:21:28.000000000 +0000
+@@ -23,8 +23,8 @@
+         ]
+ 
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v4
++      - uses: actions/checkout@v7
++      - uses: actions/setup-python@v7
+         with:
+           python-version: "3.x"
+       - run: pip install PyGithub
+diff -ruN '--exclude=target' '--exclude=.git' blake3/.gitignore /tmp/tmp.uffcnbDtdX/new-upstream/.gitignore
+--- blake3/.gitignore	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/.gitignore	2006-07-24 01:21:28.000000000 +0000
+@@ -1 +1,2 @@
++Cargo.lock
+ target
+diff -ruN '--exclude=target' '--exclude=.git' blake3/Cargo.lock /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.lock
+--- blake3/Cargo.lock	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.lock	2006-07-24 01:21:28.000000000 +0000
+@@ -19,7 +19,7 @@
+ 
+ [[package]]
+ name = "blake3"
+-version = "1.8.7"
++version = "1.8.8"
+ dependencies = [
+  "arrayvec",
+  "cc",
+@@ -35,7 +35,6 @@
+  "page_size",
+  "rand",
+  "rayon-core",
+- "reference_impl",
+  "serde",
+  "serde_json",
+  "tempfile",
+@@ -53,9 +52,9 @@
+ 
+ [[package]]
+ name = "cc"
+-version = "1.11.2"
++version = "1.11.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "33ef9e3e8154a45c7a95cff4c1299702106ad94062d7bb85fdc5d3a5afd91d45"
++checksum = "02f0e023adb368345ce0ca6cdfc0f24a06554468d0e8503e14a0841de79bfa69"
+ dependencies = [
+  "find-msvc-tools",
+  "shlex",
+@@ -125,9 +124,9 @@
+ 
+ [[package]]
+ name = "constant_time_eq"
+-version = "0.6.1"
++version = "0.6.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9"
++checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+ dependencies = [
+  "rustversion",
+ ]
+@@ -183,9 +182,9 @@
+ 
+ [[package]]
+ name = "ctutils"
+-version = "0.4.4"
++version = "0.4.8"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "12218662ccac37d9714f2191252553d67585b97df8c839cbe49e0bde278dc865"
++checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
+ dependencies = [
+  "cmov",
+ ]
+@@ -203,9 +202,9 @@
+ 
+ [[package]]
+ name = "errno"
+-version = "0.3.14"
++version = "0.3.15"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
++checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+ dependencies = [
+  "libc",
+  "windows-sys",
+@@ -272,18 +271,18 @@
+ 
+ [[package]]
+ name = "inout"
+-version = "0.2.5"
++version = "0.2.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3b5cf4372d022092674a83b8febf5865f7a573cc0c5baec5e49c879b6a20978f"
++checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+ dependencies = [
+  "hybrid-array",
+ ]
+ 
+ [[package]]
+ name = "itoa"
+-version = "1.0.18"
++version = "1.0.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
++checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+ 
+ [[package]]
+ name = "libc"
+@@ -354,9 +353,9 @@
+ 
+ [[package]]
+ name = "rand"
+-version = "0.10.3"
++version = "0.10.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
++checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+ dependencies = [
+  "chacha20",
+  "getrandom",
+@@ -380,10 +379,6 @@
+ ]
+ 
+ [[package]]
+-name = "reference_impl"
+-version = "0.0.0"
+-
+-[[package]]
+ name = "rustix"
+ version = "1.1.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -494,9 +489,9 @@
+ 
+ [[package]]
+ name = "unicode-ident"
+-version = "1.0.26"
++version = "1.0.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
++checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
+ [[package]]
+ name = "winapi"
+@@ -537,18 +532,18 @@
+ 
+ [[package]]
+ name = "zerocopy"
+-version = "0.8.57"
++version = "0.8.66"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d35102a9f36d089ccae9e4c6802bc118be4487b80aaffc0ab4e0cf5ce92d2873"
++checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
+ dependencies = [
+  "zerocopy-derive",
+ ]
+ 
+ [[package]]
+ name = "zerocopy-derive"
+-version = "0.8.57"
++version = "0.8.66"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "146c01f5ab44258da43cf276c74a2763db2ff3969c9c652c3f2de07041d0b2bc"
++checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+@@ -557,9 +552,9 @@
+ 
+ [[package]]
+ name = "zeroize"
+-version = "1.9.1"
++version = "1.9.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
++checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+ 
+ [[package]]
+ name = "zmij"
+diff -ruN '--exclude=target' '--exclude=.git' blake3/Cargo.toml /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.toml
+--- blake3/Cargo.toml	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.toml	2006-07-24 01:21:28.000000000 +0000
+@@ -12,7 +12,7 @@
+ [package]
+ edition = "2024"
+ name = "blake3"
+-version = "1.8.7"
++version = "1.8.8"
+ authors = [
+     "Jack O'Connor <oconnor663@gmail.com>",
+     "Samuel Neves",
+@@ -24,15 +24,10 @@
+ autotests = false
+ autobenches = false
+ description = "the BLAKE3 hash function"
+-documentation = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV/blob/main/blake3/PATCHES.md"
++documentation = "https://docs.rs/blake3"
+ readme = "README.md"
+ license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+-repository = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV"
+-# This directory is a patched fork distributed only as source with the parent
+-# repository. Publishing it under upstream's name and version would ship the
+-# local modifications as pristine `blake3 1.8.7`.
+-publish = false
+-rust-version = "1.85"
++repository = "https://github.com/BLAKE3-team/BLAKE3"
+ 
+ [package.metadata.docs.rs]
+ features = [
+@@ -82,7 +77,7 @@
+ version = "1.0.0"
+ 
+ [dependencies.constant_time_eq]
+-version = "0.6.1"
++version = "0.6.2"
+ default-features = false
+ 
+ [dependencies.digest]
+@@ -124,10 +119,6 @@
+ [dev-dependencies.page_size]
+ version = "0.6.0"
+ 
+-[dev-dependencies.reference_impl]
+-version = "0.0.0"
+-path = "reference_impl"
+-
+ [dev-dependencies.rand]
+ version = "0.10.0"
+ 
+diff -ruN '--exclude=target' '--exclude=.git' blake3/Cargo.toml.orig /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.toml.orig
+--- blake3/Cargo.toml.orig	2026-11-30 18:15:10.115490217 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/Cargo.toml.orig	2006-07-24 01:21:28.000000000 +0000
+@@ -1,16 +1,13 @@
+ [package]
+ name = "blake3"
+-version = "1.8.7"
++version = "1.8.8"
+ authors = ["Jack O'Connor <oconnor663@gmail.com>", "Samuel Neves"]
+ description = "the BLAKE3 hash function"
+-repository = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV"
++repository = "https://github.com/BLAKE3-team/BLAKE3"
+ license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+-documentation = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV/blob/main/blake3/PATCHES.md"
++documentation = "https://docs.rs/blake3"
+ readme = "README.md"
+ edition = "2024"
+-# Patched fork, source-only with the parent repository.
+-publish = false
+-rust-version = "1.85"
+ 
+ [features]
+ default = ["std"]
+@@ -116,7 +113,7 @@
+ 
+ [dependencies]
+ arrayvec = { version = "0.7.4", default-features = false }
+-constant_time_eq = { version = "0.6.1", default-features = false }
++constant_time_eq = { version = "0.6.2", default-features = false }
+ cfg-if = "1.0.0"
+ digest = { version = "0.11.2", features = ["mac"], optional = true }
+ memmap2 = { version = "0.9", optional = true }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/PATCHES.md /tmp/tmp.uffcnbDtdX/new-upstream/PATCHES.md
+--- blake3/PATCHES.md	2026-11-30 18:15:10.115884197 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/PATCHES.md	1970-01-01 00:00:00.000000000 +0000
+@@ -1,130 +0,0 @@
+-# Vendored BLAKE3 1.8.7 — local patches
+-
+-Source: the crates.io `blake3 1.8.7` package (published 2026-08-20; archive
+-SHA-256 `6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae`).
+-The parent `Cargo.toml` depends on this directory **directly by path**; there is no
+-`[patch.crates-io]` and no crates.io `blake3` dependency to silently fall back to.
+-
+-Packaging differences from the published archive:
+-
+-- `Cargo.toml` and `Cargo.toml.orig` set `publish = false` and `rust-version = "1.85"`.
+-  Publishing this patched tree under upstream's name and version would present local
+-  changes as pristine `blake3 1.8.7`.
+-- `.cargo-ok` (a cargo-extraction marker that is not part of the `.crate`) and
+-  `.cargo_vcs_info.json` (which names the pristine upstream commit and would therefore
+-  describe this patched tree as unmodified) are removed.
+-- `Cargo.lock` is tracked so the fork's own test suite is reproducible; it includes the
+-  path dev-dependency below and is not part of the parent's build graph.
+-- `repository` and `documentation` name the parent repository and this patch file, not
+-  upstream's docs.rs page: `cargo metadata`/SBOM output otherwise attributes this patched
+-  tree to pristine `blake3 1.8.7`.
+-- `reference_impl/` and `test_vectors/` are partial copies from the upstream git repository at
+-  `f3149ec5bb5449af877ba20377a11008ff499fa2` (the commit named by the published
+-  `.crate`): `test_vectors/` carries only `test_vectors.json` and `reference_impl/` only
+-  its crate (no upstream `README.md`), because those are the two things the fork's suite
+-  consumes. They restore the published crate's missing test dev-dependency
+-  (`reference_impl`) and the C test vectors, so the fork's own suite can run.
+-- `Cargo.toml` (and `Cargo.toml.orig`) require `constant_time_eq = "0.6.1"`, where the
+-  checksum-matched `blake3 1.8.7` archive requires `0.4.2`. This is the dependency bump
+-  the parent's `deny.toml` licence note records: `constant_time_eq 0.6.x` is the release
+-  whose build-dependency graph is `rustversion`-only. `Hash`'s constant-time equality is
+-  built on this crate (`src/lib.rs`), so the version is visible to an evaluator reading
+-  the packaging diff and belongs in this list rather than only in the parent.
+-- `Cargo.lock` pins `ctutils = "0.4.4"`, not the `0.4.2` the archive's lock resolves.
+-  `ctutils < 0.4.4` is RUSTSEC-2026-0385 (a `crypto-failure`: `Choice` mask generation
+-  and `u128` comparisons branched on secrets). It reaches this graph through the
+-  optional `digest`/`traits-preview` feature (`digest 0.11 -> ctutils`) and through the
+-  fork's `hmac` dev-dependency; the parent never enables `digest`, so its own lock has
+-  neither `digest` nor `ctutils`, and only this lock could carry the advisory -- which is
+-  why `verify.sh` and `ci.yml` now audit `blake3/Cargo.lock` alongside the root and fuzz
+-  locks. `ctutils 0.4.4` requires Rust 1.87, so the `digest`/`traits-preview` feature
+-  (and this fork's own test build) has a per-feature MSRV of 1.87; the crate's overall
+-  `rust-version = "1.85"` is unchanged because the parent and every default-feature
+-  consumer never build it.
+-- `c/cmake/BLAKE3/{Utils,Examples,Testing,ContinuousIntegration}.cmake` are byte-identical
+-  to the published archive's copies. They had been deleted from this tree (the whole
+-  `c/cmake/` directory was absent), which made `cmake -S c -B <dir>` fail at
+-  `CMakeLists.txt:32` with `include could not find requested file: BLAKE3/Utils` — so the
+-  `ci.yml` step that *expects* CMake to refuse big-endian NEON instead got a configure
+-  error for an unrelated reason and the guard was never actually exercised. Restored, a
+-  plain configure succeeds and `-DBLAKE3_BIG_ENDIAN=ON -DBLAKE3_SIMD_TYPE=neon-intrinsics`
+-  fails with the intended message.
+-
+-| Report ID | File(s) | Change |
+-| --- | --- | --- |
+-| D-01 (Medium) | `src/platform.rs` | `Platform::hash_many` sends complete SIMD groups to the widest kernel; on AVX-512 an 8..=15-input tail peels one safe 8-wide `hash8` group, and the final 1..=7 inputs use the 4-wide SSE2/SSE4.1 kernels (portable elsewhere). The AVX2/AVX-512 2/4-wide tail loads cross the end of the **last 64-byte block of any input** -- for the AVX-512 4-wide path at +16/+32/+48 (64-byte loads), and for the AVX2 2/4-wide paths only at +48 (their +0/+16/+32 loads are 32 bytes, in bounds), which is the offset that made the guard-page reproducer fault (the guard-page reproducer used `n=2` on AVX512; the 16-byte SSE and AVX-512 8-wide loads end exactly at +64). Empty input is a no-op. The first fix sent every tail to `portable::hash_many`; that was safe but made 4 KiB keyed BLAKE3 ~3.3x slower (an audit measured it), so the tail now uses the safe SIMD kernels. The AVX2 tail falls back to portable if SSE4.1 is absent, so an explicit `Platform::avx2()` cannot execute an unsupported SSE4.1 instruction. |
+-| C library D-01 (Medium) | `c/blake3_dispatch.c` | The C API used to pass arbitrary `num_inputs` to the AVX2/AVX-512 kernels, selecting their over-reading 2/4-wide tails. It now keeps only complete SIMD groups (16 AVX-512, 8 AVX2) on those kernels, routes 4-wide remainders to SSE, and sends 1..3 to SSE/portable. Checked against Python BLAKE3 for every CPU-feature mask, 0..2048 bytes. |
+-| C library D-03 (Low) | `c/blake3_sse2_x86-64_unix.S`, `c/blake3_sse41_x86-64_unix.S`, `c/blake3_avx512_x86-64_unix.S` | Zero-extend the narrow `block_len`/`flags` arguments (`movzx`) before packing or broadcasting them. Normal C/Rust callers already zero-extend; this removes the hand-written-FFI ABI hazard too. The first pass covered the single-block compress and the AVX-512 `xof_many` (`hash_many` needed nothing: its narrow arguments arrive as byte memory operands and its `r8` is the counter, so no instruction in `blake3_hash_many_avx512` changed -- an earlier wording here named a `hash_many` prologue that was never edited). What the later pass added is the 2-wide and 1-wide `xof_many` tails, which kept `edx` (a 32-bit register whose upper bits are ABI-undefined on entry) and `r8d` unzeroed: `movzx edx,dl` and `movzx r8d,r8b` there. Verified by `objdump -d`: the AVX-512 file (whose `xof_many` is the *only* `xof_many` in the fork's unix assembly) gained five `movzx edx,dl` and five `movzx r8d,r8b` sites, all inside `blake3_xof_many_avx512`. The SSE2/SSE4.1 files have no `xof_many` at all, and gained the same two instructions in the **single-block `compress_in_place` prologue** (`c/blake3_sse2_x86-64_unix.S:2033-2034`, `c/blake3_sse41_x86-64_unix.S:1796-1797` -- an earlier wording here called those an `xof_many` tail, which that function does not exist to be). Their other narrow arguments load as `movzx eax, byte ptr […]` memory operands, which already zero-extend. Re-verified with `make test` / `make test_asm`. |
+-| C library hygiene | `c/CMakeLists.txt`, `c/blake3_avx2.c`, `c/blake3_avx512.c` | Reject NEON on big-endian targets (`TestBigEndian`), use `list(APPEND ...)` for the C++20 flags, and type the `storeu` destinations by their real width — 32 bytes for the AVX2 `storeu`, 32 and 64 bytes for the AVX-512 `storeu_256`/`storeu_512` — where upstream declares all three as 16. The declaration is documentation only (an array parameter decays to a pointer), but a 32-byte store through a `uint8_t dest[16]` parameter misdescribes the write and misleads any reader or analyser. |
+-| C library D-10 (Low) | `c/blake3_avx512_x86-64_unix.S`, `src/ffi_avx512.rs` | A zero-block `xof_many` request wrote a full 64-byte block. The dispatcher's `blake3_xof_many` returns early on `outblocks == 0` and `Platform::xof_many` returns early on an empty slice, but the crate-internal `avx512::xof_many` is `pub` and passes `out.len() / BLOCK_LEN` straight through, so a direct caller with an empty slice reached the assembly's single-block tail (`cmp r10,0x1; ja 2f` falls through for 0 as well as 1) and got 64 bytes written through the zero-length slice's pointer. The fix is upstream's own, added after the 1.8.7 release: `jb 4f` after `ja 2f` and a `4:` label immediately before that path's `ret`, so the assembly now matches upstream `master` in this function. Reproduced before the fix and pinned after it by `src/ffi_avx512.rs::test_xof_many_zero_blocks_writes_nothing`, which seeds a 64-byte canary, passes it as a zero-length output slice, and asserts the canary is untouched (pre-fix, with the two instructions removed, the canary came back as 64 bytes of keystream). |
+-| D-02 (Low) | `src/platform.rs` | Multi-block `xof_many` uses the documented `compress_xof` loop instead of the unix AVX-512 assembly. The original reason -- that that assembly does not zero-extend `block_len`/`flags` -- no longer holds: the D-03 work zero-extended exactly those sites. The Rust loop is kept deliberately (it is correct either way, it avoids a second code path, and the C library's `blake3_xof_many` still uses that assembly, where its `movzx` fix is what makes it safe). Single-block output is unchanged. |
+-| Parent audit D1 (Medium) | `src/platform.rs` | A non-multiple-of-64 `xof_many` output (1..=63 bytes) is computed with `compress_xof` and copied as a prefix. The single-block AVX-512 path wrote a full 64-byte block in release (up to 63 bytes past the caller's slice), where the `debug_assert` was compiled out. The same prefix calculation also fixes the under-write the audit found for 65..=127-byte outputs (134 of 137 non-multiples). |
+-| D-04 (Low) | `src/lib.rs` | `Hasher::reset` clears `initial_chunk_counter` (set by the hazmat `set_input_offset`). Reproduced as a `finalize` assertion failure before the fix. |
+-| D-05 (Low) | `src/hazmat.rs` | `left_subtree_len` uses `div_ceil(2)`, so `u64::MAX + 1` no longer wraps. Reproduced as `1` instead of `1 << 63`. |
+-| D-06 (Low) | `src/lib.rs` | `OutputReader::position` uses saturating arithmetic at the end of the addressable stream. |
+-| V-03 (Low, debug) | `src/portable.rs`, `src/rust_sse2.rs`, `src/rust_sse41.rs`, `src/rust_avx2.rs`, `src/wasm32_simd.rs`, `src/platform.rs`, `src/lib.rs` | `hash_many`/`xof_many` and `OutputReader::fill`/`fill_one_block` use wrapping counter increments. `counter += 1` panicked in debug at `u64::MAX` while the assembly kernels wrapped silently. |
+-| D-09 (Medium, safety) | `src/platform.rs` | `Platform` is now an opaque struct over a private implementation enum. Upstream exposes the enum variants publicly, so safe code could pass `Platform::AVX512` to a safe method on a CPU without AVX-512 and execute an unsupported instruction. The checked constructors (`detect`, `portable`, `sse2`, `sse41`, `avx2`, `avx512`, `neon`, `wasm32_simd`) are unchanged in name, and the parent's use of `detect()` is unaffected. The enum-to-struct change is a deliberate API break for the doc-hidden benchmark interface; code that matched on `Platform::AVX512` must use the checked constructors instead. |
+-| Safe-API length checks | `src/platform.rs`, `src/lib.rs` | `Platform::hash_many` now asserts that `N` is a whole number of 64-byte blocks and that `out.len() >= inputs.len() * 32`. Both were `debug_assert!`/documentation-only, so a safe caller with a short `out` could trigger an out-of-bounds write in release. The deprecated `guts::ChunkState::update` rejects input longer than its remaining 1024-byte chunk. |
+-| Parent audit D2-01 (Low) | `src/lib.rs`, `src/test.rs` | `Output::root_hash` keeps using output-block counter **0** rather than `self.counter`. A local audit change once "unified" it with `root_output_block` (which passes `self.counter`); that is wrong for a root, and it silently changed the value returned by the deprecated `guts::ChunkState::new(k).finalize(true)` for every k != 0. Both the upstream Rust `reference_impl::Output::root_output_bytes` and the C library's `output_root_bytes` drive the root compression from an output-block counter that starts at `seek / 64` and ignore the chunk counter, so for a root the chunk counter must be 0 -- upstream said so with `debug_assert_eq!(self.counter, 0)`. `test_root_hash_ignores_the_chunk_counter` pins `ChunkState::new(k).finalize(true) == hash(input)` for k in {0,1,2,7,2^32,u64::MAX}, against the KAT-verified `hash()`; the negative control (restoring `self.counter`) fails it. `root_output_block`/`OutputReader` are unaffected: every root they see has counter 0, and the reader's counter is the output-block counter, which is 0 for the first block. |
+-| Small-stack DoS | `src/io.rs` | `copy_wide`'s stack buffer is 16 KiB instead of 64 KiB, so a safe `update_reader` call cannot require 64 KiB of thread stack. |
+-| Test build hygiene | `c/Makefile.testing` | The `test` and `test_asm` targets built through `all`/`asm` with the sanitizer flags only appended in a prerequisite; a plain `make` earlier in the same tree left un-sanitized objects that the timestamp check considered current, so `test.py` ran against a binary without ASan/UBSan. Both targets now invoke a recursive `$(MAKE) -f Makefile.testing -B` with the sanitizer `CFLAGS` (forced rebuild), set `UBSAN_OPTIONS`/`ASAN_OPTIONS` to halt on the first report, and are `.PHONY` so `clean`/`test` are always run. `test.py` is invoked with `python3` rather than the executable bit. CI (`ci.yml`'s `blake3-c` job) runs both. |
+-
+-Regression tests live in the parent, `tests/blake3_fork_equivalence.rs`: `hash_many`
+-against portable on every backend the host can execute (portable, SSE2, SSE4.1, AVX2,
+-and `detect()`'s widest) for 0..=40 **distinct** inputs at both 64 B and 1 KiB, both
+-counter modes; Linux `PROT_NONE` and Windows `PAGE_NOACCESS` guard-page tests that put each input at a page boundary
+-for the tail, the 8-wide AVX-512 peel and full-group sizes; `hash_many` at counter
+-`u64::MAX` with distinct lanes; `xof_many` for 1..=4 blocks against independently
+-computed `compress_xof` blocks; short `xof_many` outputs canaried for 1..=63 and
+-compared with the same independent reference for 0..=130; `reset` after a hazmat
+-offset; and `left_subtree_len(u64::MAX)`. The fixed and unfixed `hash_many`/`xof_many`
+-outputs are byte-identical for valid inputs.
+-
+-The fork's own upstream suite can also be run now:
+-
+-```sh
+-cargo test --manifest-path blake3/Cargo.toml
+-```
+-
+-It includes the per-backend `hash_many`/`xof_many`/compression tests and the upstream
+-reference implementation comparison. It does **not** read `test_vectors/`: those are the
+-C library's vectors, consumed by `c/test.py`, which CI runs separately through
+-`make -f Makefile.testing test` and `test_asm` (`ci.yml`'s `blake3-c` job). An earlier
+-revision of this paragraph attributed them to the Rust suite. The parent's equivalence
+-tests remain the primary guard for the tail fix because they run on the parent's actual
+-feature set.
+-
+-Throughput after the D-01 routing is back within the registry build at
+-1 KiB/16 KiB/64 KiB/1 MiB; the 4 KiB cell is about 10-20% behind the registry depending
+-on host load (the audit measured 17-20% at load about 10, inside its noise floor; see
+-`performance.md`), and the restored AVX-512 8-wide tail keeps 8..=15-chunk batches on
+-`hash8`.
+-
+-**Distribution policy.** The parent is source-only (`publish = false`) and depends on
+-this directory directly by path. A git checkout carries the fork. Do not replace the
+-path dependency with a registry version; that would remove every fix listed above.
+-The upstream-sync workflow's comparison branch contains `blake3/upstream-sync/`; the
+-parent's `build.rs` refuses that directory, so the candidate cannot be built or mistaken
+-for a merge candidate. `cargo package` is likewise refused by `build.rs` because Cargo
+-would rewrite this path dependency to unpatched crates.io BLAKE3. `cargo package
+---no-verify` writes an archive without running that guard; no such archive is ever
+-published or attached, and it is untrusted if produced locally.
+-
+-**The reviewed public C API paths have no known memory-safety or ABI defect in this
+-tree.** The C dispatch splits groups, the unix compress/xof assembly zero-extends its
+-narrow arguments, and the C library's own tests run in CI (`make test` and
+-`make test_asm`). Scope of those C tests, stated rather than implied: they run the
+-intrinsics and assembly kernels against the reference per input length under
+-ASan/UBSan, which catches an out-of-bounds *store* or an ASan-poisoned access, but
+-the C harness (`c/main.c`) allocates its input and output buffers inside one large
+-`malloc` with no redzone (`c/main.c:116`, `c/main.c:151`) and calls
+-only a couple of `xof_many` tails, so it does **not** exercise the D-01 over-read
+-boundary (the 2/4-wide tail loads that cross the last 64-byte block). That boundary
+-is covered by the parent's Rust tests in `tests/blake3_fork_equivalence.rs`, whose
+-`PROT_NONE`/`PAGE_NOACCESS` guard-page cases place each input at a page boundary; a
+-C-side guard-page target would make the C harness prove it too. The backend symbols
+-(`blake3_hash_many_avx512`, etc.) are internal;
+-a caller invoking them directly bypasses the safe dispatch and its grouping contract. D-08
+-(riscv64-musl getrandom) is outside this fork's use. The Rust build still uses only
+-the assembly kernels through the patched Rust dispatcher; the C library is now a
+-patched copy too, not merely an unreachable upstream copy.
+diff -ruN '--exclude=target' '--exclude=.git' blake3/README.md /tmp/tmp.uffcnbDtdX/new-upstream/README.md
+--- blake3/README.md	2026-11-30 18:15:10.115884197 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/README.md	2006-07-24 01:21:28.000000000 +0000
+@@ -208,6 +208,7 @@
+ * [IPFS](https://github.com/ipfs/go-verifcid/issues/13)
+ * [Iroh](https://www.iroh.computer/blog/blake3-hazmat-api)
+ * [LLVM](https://reviews.llvm.org/D121510)
++* [Mold](https://arxiv.org/html/2608.23228v1)
+ * [Nix](https://github.com/NixOS/nix/pull/12379)
+ * [Nym](https://github.com/nymtech/nym/blob/59056a22c5e6b01a38da2124662bd1fa3c8abef2/common/nymsphinx/params/src/lib.rs#L5)
+ * [OpenZFS](https://github.com/openzfs/zfs/)
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/CMakeLists.txt /tmp/tmp.uffcnbDtdX/new-upstream/c/CMakeLists.txt
+--- blake3/c/CMakeLists.txt	2026-11-30 18:15:10.116584569 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/CMakeLists.txt	2006-07-24 01:21:28.000000000 +0000
+@@ -10,7 +10,7 @@
+ endif()
+ 
+ project(libblake3
+-  VERSION 1.8.7
++  VERSION 1.8.8
+   DESCRIPTION "BLAKE3 C implementation"
+   LANGUAGES C CXX ASM
+ )
+@@ -23,12 +23,6 @@
+ include(CTest)
+ include(FeatureSummary)
+ include(GNUInstallDirs)
+-include(TestBigEndian)
+-# A caller may pin the byte order (the guard below is then testable on a
+-# little-endian host); otherwise detect it from the compiler.
+-if(NOT DEFINED BLAKE3_BIG_ENDIAN)
+-  test_big_endian(BLAKE3_BIG_ENDIAN)
+-endif()
+ include(BLAKE3/Utils)
+ 
+ add_subdirectory(dependencies)
+@@ -122,7 +116,6 @@
+ elseif((CMAKE_SYSTEM_PROCESSOR IN_LIST BLAKE3_ARMv8_NAMES
+           OR ANDROID_ABI STREQUAL "armeabi-v7a"
+           OR BLAKE3_USE_NEON_INTRINSICS)
+-        AND NOT BLAKE3_BIG_ENDIAN
+         AND (DEFINED BLAKE3_CFLAGS_NEON
+           OR CMAKE_SIZEOF_VOID_P EQUAL 8))
+   set(BLAKE3_SIMD_TYPE "neon-intrinsics" CACHE STRING "the SIMD acceleration type to use")
+@@ -133,17 +126,6 @@
+ 
+ mark_as_advanced(BLAKE3_SIMD_TYPE)
+ 
+-# The NEON implementation is little-endian only. The auto-selection above already
+-# refuses it on a big-endian target, but an explicit -DBLAKE3_SIMD_TYPE=neon-intrinsics
+-# would otherwise reach it; fail here rather than emit code that reads every block
+-# byte-swapped. (test_big_endian is a compile-time check, so this also holds when
+-# cross-compiling.)
+-if(BLAKE3_SIMD_TYPE STREQUAL "neon-intrinsics" AND BLAKE3_BIG_ENDIAN)
+-  message(FATAL_ERROR
+-    "BLAKE3's NEON implementation is little-endian only; "
+-    "BLAKE3_SIMD_TYPE=neon-intrinsics is not supported on a big-endian target.")
+-endif()
+-
+ # library target
+ add_library(blake3
+   blake3.c
+@@ -286,8 +268,8 @@
+ if(BLAKE3_USE_TBB)
+   # Define some scratch variables for building appropriate flags per compiler
+   if(CMAKE_VERSION VERSION_LESS 3.12)
+-    list(APPEND BLAKE3_CXX_STANDARD_FLAGS_GNU -std=c++20)
+-    list(APPEND BLAKE3_CXX_STANDARD_FLAGS_MSVC /std:c++20)
++    set(APPEND BLAKE3_CXX_STANDARD_FLAGS_GNU -std=c++20)
++    set(APPEND BLAKE3_CXX_STANDARD_FLAGS_MSVC /std:c++20)
+   endif()
+ 
+   set(BLAKE3_CXXFLAGS_GNU "-fno-exceptions;-fno-rtti;${BLAKE3_CXX_STANDARD_FLAGS_GNU}" CACHE STRING "C++ flags used for compiling private BLAKE3 library components with GNU-like compiler frontends.")
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/Makefile.testing /tmp/tmp.uffcnbDtdX/new-upstream/c/Makefile.testing
+--- blake3/c/Makefile.testing	2026-11-30 18:15:10.116584569 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/Makefile.testing	2006-07-24 01:21:28.000000000 +0000
+@@ -64,22 +64,16 @@
+ blake3_neon.o: blake3_neon.c
+ 	$(CC) $(CFLAGS) $(EXTRAFLAGS) -c $^ -o $@
+ 
+-.PHONY: test test_asm clean
+-
+-test: CFLAGS += -DBLAKE3_TESTING -fsanitize=address,undefined -fno-sanitize-recover=all
+-test:
+-	# `-B`: a plain `make` may already have built un-sanitized objects, and `make` would
+-	# otherwise consider them up to date while the test recipe assumed the sanitizer flags.
+-	$(MAKE) -f Makefile.testing -B CC="$(CC)" CFLAGS="$(CFLAGS)" all
+-	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ASAN_OPTIONS=halt_on_error=1 python3 test.py
++test: CFLAGS += -DBLAKE3_TESTING -fsanitize=address,undefined
++test: all
++	./test.py
+ 
+ asm: blake3.c blake3_dispatch.c blake3_portable.c main.c $(ASM_TARGETS)
+ 	$(CC) $(CFLAGS) $(EXTRAFLAGS) $^ -o $(NAME) $(LDFLAGS)
+ 
+-test_asm: CFLAGS += -DBLAKE3_TESTING -fsanitize=address,undefined -fno-sanitize-recover=all
+-test_asm:
+-	$(MAKE) -f Makefile.testing -B CC="$(CC)" CFLAGS="$(CFLAGS)" asm
+-	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ASAN_OPTIONS=halt_on_error=1 python3 test.py
++test_asm: CFLAGS += -DBLAKE3_TESTING -fsanitize=address,undefined 
++test_asm: asm
++	./test.py
+ 
+ example: example.c blake3.c blake3_dispatch.c blake3_portable.c $(ASM_TARGETS)
+ 	$(CC) $(CFLAGS) $(EXTRAFLAGS) $^ -o $@ $(LDFLAGS)
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3.h /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3.h
+--- blake3/c/blake3.h	2026-11-30 18:15:10.116884197 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3.h	2006-07-24 01:21:28.000000000 +0000
+@@ -30,7 +30,7 @@
+ extern "C" {
+ #endif
+ 
+-#define BLAKE3_VERSION_STRING "1.8.7"
++#define BLAKE3_VERSION_STRING "1.8.8"
+ #define BLAKE3_KEY_LEN 32
+ #define BLAKE3_OUT_LEN 32
+ #define BLAKE3_BLOCK_LEN 64
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_avx2.c /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx2.c
+--- blake3/c/blake3_avx2.c	2026-11-30 18:15:10.116884197 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx2.c	2006-07-24 01:21:28.000000000 +0000
+@@ -8,7 +8,7 @@
+   return _mm256_loadu_si256((const __m256i *)src);
+ }
+ 
+-INLINE void storeu(__m256i src, uint8_t dest[32]) {
++INLINE void storeu(__m256i src, uint8_t dest[16]) {
+   _mm256_storeu_si256((__m256i *)dest, src);
+ }
+ 
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_avx512.c /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx512.c
+--- blake3/c/blake3_avx512.c	2026-11-30 18:15:10.117884196 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx512.c	2006-07-24 01:21:28.000000000 +0000
+@@ -22,11 +22,11 @@
+   _mm_storeu_si128((void*)dest, src);
+ }
+ 
+-INLINE void storeu_256(__m256i src, uint8_t dest[32]) {
++INLINE void storeu_256(__m256i src, uint8_t dest[16]) {
+   _mm256_storeu_si256((void*)dest, src);
+ }
+ 
+-INLINE void storeu_512(__m512i src, uint8_t dest[64]) {
++INLINE void storeu_512(__m512i src, uint8_t dest[16]) {
+   _mm512_storeu_si512((void*)dest, src);
+ }
+ 
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_avx512_x86-64_unix.S /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx512_x86-64_unix.S
+--- blake3/c/blake3_avx512_x86-64_unix.S	2026-11-30 18:15:10.117884196 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_avx512_x86-64_unix.S	2006-07-24 01:21:28.000000000 +0000
+@@ -2645,7 +2645,7 @@
+         vmovdqu XMMWORD PTR [r9+0x20],xmm2
+         vmovdqu XMMWORD PTR [r9+0x30],xmm3
+ 4:
+-        ret    
++        ret
+ .p2align 6
+ 2:
+         push   rbp
+@@ -2693,9 +2693,7 @@
+         vpbroadcastd zmm11,DWORD PTR [BLAKE3_IV_3+rip]
+         vmovdqa32 zmm12,ZMMWORD PTR [rsp]
+         vmovdqa32 zmm13,ZMMWORD PTR [rsp+0x40]
+-        movzx edx,dl
+         vpbroadcastd zmm14,edx
+-        movzx r8d,r8b
+         vpbroadcastd zmm15,r8d
+         vpaddd zmm0,zmm0,zmm16
+         vpaddd zmm1,zmm1,zmm18
+@@ -3591,10 +3589,10 @@
+         test   r10,r10
+         jne    2f
+ 9:
+-        vzeroupper 
++        vzeroupper
+         mov    rsp,rbp
+         pop    rbp
+-        ret    
++        ret
+ 2:
+         test   r10,0x8
+         je     2f
+@@ -3628,9 +3626,7 @@
+         vpbroadcastd ymm11,DWORD PTR [BLAKE3_IV_3+rip]
+         vmovdqa ymm12,YMMWORD PTR [rsp]
+         vmovdqa ymm13,YMMWORD PTR [rsp+0x40]
+-        movzx edx,dl
+         vpbroadcastd ymm14,edx
+-        movzx r8d,r8b
+         vpbroadcastd ymm15,r8d
+         vpaddd ymm0,ymm0,ymm16
+         vpaddd ymm1,ymm1,ymm18
+@@ -4514,13 +4510,11 @@
+         vpunpckhdq xmm15,xmm12,xmm13
+         vpermq ymm14,ymm14,0xdc
+         vpermq ymm15,ymm15,0xdc
+-        movzx edx,dl
+         vpbroadcastd zmm12,edx
+         vinserti64x4 zmm13,zmm14,ymm15,0x1
+         mov    eax,0x4444
+         kmovw  k2,eax
+         vpblendmd zmm13{k2},zmm13,zmm12
+-        movzx r8d,r8b
+         vpbroadcastd zmm15,r8d
+         mov    eax,0x8888
+         kmovw  k4,eax
+@@ -4621,7 +4615,6 @@
+ 2:
+         test   r10,0x2
+         je     2f
+-        movzx edx,dl
+         vbroadcasti128 ymm0,XMMWORD PTR [rdi]
+         vbroadcasti128 ymm1,XMMWORD PTR [rdi+0x10]
+         vmovd  xmm13,DWORD PTR [rsp]
+@@ -4632,7 +4625,6 @@
+         vpinsrd xmm14,xmm14,edx,0x2
+         vinserti128 ymm13,ymm13,xmm14,0x1
+         vbroadcasti128 ymm2,XMMWORD PTR [BLAKE3_IV+rip]
+-        movzx r8d,r8b
+         vpbroadcastd ymm8,r8d
+         vpblendd ymm3,ymm13,ymm8,0x88
+         vbroadcasti128 ymm8,XMMWORD PTR [rsi]
+@@ -4721,14 +4713,12 @@
+ 2:
+         test   r10,0x1
+         je     9b
+-        movzx edx,dl
+         vmovdqu xmm0,XMMWORD PTR [rdi]
+         vmovdqu xmm1,XMMWORD PTR [rdi+0x10]
+         vmovd  xmm14,DWORD PTR [rsp]
+         vpinsrd xmm14,xmm14,DWORD PTR [rsp+0x40],0x1
+         vpinsrd xmm14,xmm14,edx,0x2
+         vmovdqa xmm2,XMMWORD PTR [BLAKE3_IV+rip]
+-        movzx r8d,r8b
+         vpinsrd xmm3,xmm14,r8d,0x3
+         vmovups xmm8,XMMWORD PTR [rsi]
+         vmovups xmm9,XMMWORD PTR [rsi+0x10]
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_dispatch.c /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_dispatch.c
+--- blake3/c/blake3_dispatch.c	2026-11-30 18:15:10.118884196 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_dispatch.c	2006-07-24 01:21:28.000000000 +0000
+@@ -251,62 +251,52 @@
+                       size_t blocks, const uint32_t key[8], uint64_t counter,
+                       bool increment_counter, uint8_t flags,
+                       uint8_t flags_start, uint8_t flags_end, uint8_t *out) {
+-  // The AVX2/AVX-512 kernels' 2/4-wide tails read past the end of the last
+-  // 64-byte block (the Rust dispatcher has the same guard in platform.rs). Keep
+-  // only full SIMD groups on those kernels and send the remainder to kernels
+-  // whose loads stay within the block, or to portable. This is the C library's
+-  // equivalent of the fork's D-01 fix.
+-  size_t done = 0;
+-  uint64_t ctr = counter;
+-#define HASH_GROUP(fn, n)                                                    \
+-  do {                                                                       \
+-    fn(inputs + done, (n), blocks, key, ctr, increment_counter, flags,       \
+-       flags_start, flags_end, out + done * BLAKE3_OUT_LEN);                 \
+-    if (increment_counter) ctr += (n);                                       \
+-    done += (n);                                                             \
+-  } while (0)
+-
+ #if defined(IS_X86)
+   const enum cpu_feature features = get_cpu_features();
+   MAYBE_UNUSED(features);
+ #if !defined(BLAKE3_NO_AVX512)
+   if ((features & (AVX512F|AVX512VL)) == (AVX512F|AVX512VL)) {
+-    while (num_inputs - done >= 16) HASH_GROUP(blake3_hash_many_avx512, 16);
++    blake3_hash_many_avx512(inputs, num_inputs, blocks, key, counter,
++                            increment_counter, flags, flags_start, flags_end,
++                            out);
++    return;
+   }
+ #endif
+ #if !defined(BLAKE3_NO_AVX2)
+   if (features & AVX2) {
+-    while (num_inputs - done >= 8) HASH_GROUP(blake3_hash_many_avx2, 8);
++    blake3_hash_many_avx2(inputs, num_inputs, blocks, key, counter,
++                          increment_counter, flags, flags_start, flags_end,
++                          out);
++    return;
+   }
+ #endif
+ #if !defined(BLAKE3_NO_SSE41)
+   if (features & SSE41) {
+-    // The 4-wide SSE kernels use 16-byte loads at +0/+16/+32/+48, so both
+-    // the 4-wide body and the 1..3 tail are in-bounds.
+-    while (num_inputs - done >= 4) HASH_GROUP(blake3_hash_many_sse41, 4);
+-    if (num_inputs - done) HASH_GROUP(blake3_hash_many_sse41, num_inputs - done);
++    blake3_hash_many_sse41(inputs, num_inputs, blocks, key, counter,
++                           increment_counter, flags, flags_start, flags_end,
++                           out);
+     return;
+   }
+ #endif
+ #if !defined(BLAKE3_NO_SSE2)
+   if (features & SSE2) {
+-    while (num_inputs - done >= 4) HASH_GROUP(blake3_hash_many_sse2, 4);
+-    if (num_inputs - done) HASH_GROUP(blake3_hash_many_sse2, num_inputs - done);
++    blake3_hash_many_sse2(inputs, num_inputs, blocks, key, counter,
++                          increment_counter, flags, flags_start, flags_end,
++                          out);
+     return;
+   }
+ #endif
+-  if (num_inputs - done) HASH_GROUP(blake3_hash_many_portable, num_inputs - done);
+-  return;
+ #endif
+ 
+ #if BLAKE3_USE_NEON == 1
+-  while (num_inputs - done >= 4) HASH_GROUP(blake3_hash_many_neon, 4);
+-  if (num_inputs - done) HASH_GROUP(blake3_hash_many_portable, num_inputs - done);
++  blake3_hash_many_neon(inputs, num_inputs, blocks, key, counter,
++                        increment_counter, flags, flags_start, flags_end, out);
+   return;
+ #endif
+ 
+-  if (num_inputs - done) HASH_GROUP(blake3_hash_many_portable, num_inputs - done);
+-#undef HASH_GROUP
++  blake3_hash_many_portable(inputs, num_inputs, blocks, key, counter,
++                            increment_counter, flags, flags_start, flags_end,
++                            out);
+ }
+ 
+ // The dynamically detected SIMD degree of the current platform.
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_sse2_x86-64_unix.S /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_sse2_x86-64_unix.S
+--- blake3/c/blake3_sse2_x86-64_unix.S	2026-11-30 18:15:10.118884196 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_sse2_x86-64_unix.S	2006-07-24 01:21:28.000000000 +0000
+@@ -2030,8 +2030,6 @@
+         movups  xmm0, xmmword ptr [rdi]
+         movups  xmm1, xmmword ptr [rdi+0x10]
+         movaps  xmm2, xmmword ptr [BLAKE3_IV+rip]
+-        movzx   edx, dl
+-        movzx   r8d, r8b
+         shl     r8, 32
+         add     rdx, r8
+         movq    xmm3, rcx
+diff -ruN '--exclude=target' '--exclude=.git' blake3/c/blake3_sse41_x86-64_unix.S /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_sse41_x86-64_unix.S
+--- blake3/c/blake3_sse41_x86-64_unix.S	2026-11-30 18:15:10.119884196 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/c/blake3_sse41_x86-64_unix.S	2006-07-24 01:21:28.000000000 +0000
+@@ -1793,8 +1793,6 @@
+         movups  xmm0, xmmword ptr [rdi]
+         movups  xmm1, xmmword ptr [rdi+0x10]
+         movaps  xmm2, xmmword ptr [BLAKE3_IV+rip]
+-        movzx   edx, dl
+-        movzx   r8d, r8b
+         shl     r8, 32
+         add     rdx, r8
+         movq    xmm3, rcx
+diff -ruN '--exclude=target' '--exclude=.git' blake3/reference_impl/Cargo.toml /tmp/tmp.uffcnbDtdX/new-upstream/reference_impl/Cargo.toml
+--- blake3/reference_impl/Cargo.toml	2026-11-30 18:15:10.121169363 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/reference_impl/Cargo.toml	1970-01-01 00:00:00.000000000 +0000
+@@ -1,8 +0,0 @@
+-[package]
+-name = "reference_impl"
+-version = "0.0.0"
+-edition = "2024"
+-
+-[lib]
+-name = "reference_impl"
+-path = "reference_impl.rs"
+diff -ruN '--exclude=target' '--exclude=.git' blake3/reference_impl/reference_impl.rs /tmp/tmp.uffcnbDtdX/new-upstream/reference_impl/reference_impl.rs
+--- blake3/reference_impl/reference_impl.rs	2026-11-30 18:15:10.121429017 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/reference_impl/reference_impl.rs	1970-01-01 00:00:00.000000000 +0000
+@@ -1,374 +0,0 @@
+-//! This is the reference implementation of BLAKE3. It is used for testing and
+-//! as a readable example of the algorithms involved. Section 5.1 of [the BLAKE3
+-//! spec](https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf)
+-//! discusses this implementation. You can render docs for this implementation
+-//! by running `cargo doc --open` in this directory.
+-//!
+-//! # Example
+-//!
+-//! ```
+-//! let mut hasher = reference_impl::Hasher::new();
+-//! hasher.update(b"abc");
+-//! hasher.update(b"def");
+-//! let mut hash = [0; 32];
+-//! hasher.finalize(&mut hash);
+-//! let mut extended_hash = [0; 500];
+-//! hasher.finalize(&mut extended_hash);
+-//! assert_eq!(hash, extended_hash[..32]);
+-//! ```
+-
+-use core::cmp::min;
+-
+-const OUT_LEN: usize = 32;
+-const KEY_LEN: usize = 32;
+-const BLOCK_LEN: usize = 64;
+-const CHUNK_LEN: usize = 1024;
+-
+-const CHUNK_START: u32 = 1 << 0;
+-const CHUNK_END: u32 = 1 << 1;
+-const PARENT: u32 = 1 << 2;
+-const ROOT: u32 = 1 << 3;
+-const KEYED_HASH: u32 = 1 << 4;
+-const DERIVE_KEY_CONTEXT: u32 = 1 << 5;
+-const DERIVE_KEY_MATERIAL: u32 = 1 << 6;
+-
+-const IV: [u32; 8] = [
+-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+-];
+-
+-const MSG_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+-
+-// The mixing function, G, which mixes either a column or a diagonal.
+-fn g(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32) {
+-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(mx);
+-    state[d] = (state[d] ^ state[a]).rotate_right(16);
+-    state[c] = state[c].wrapping_add(state[d]);
+-    state[b] = (state[b] ^ state[c]).rotate_right(12);
+-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(my);
+-    state[d] = (state[d] ^ state[a]).rotate_right(8);
+-    state[c] = state[c].wrapping_add(state[d]);
+-    state[b] = (state[b] ^ state[c]).rotate_right(7);
+-}
+-
+-fn round(state: &mut [u32; 16], m: &[u32; 16]) {
+-    // Mix the columns.
+-    g(state, 0, 4, 8, 12, m[0], m[1]);
+-    g(state, 1, 5, 9, 13, m[2], m[3]);
+-    g(state, 2, 6, 10, 14, m[4], m[5]);
+-    g(state, 3, 7, 11, 15, m[6], m[7]);
+-    // Mix the diagonals.
+-    g(state, 0, 5, 10, 15, m[8], m[9]);
+-    g(state, 1, 6, 11, 12, m[10], m[11]);
+-    g(state, 2, 7, 8, 13, m[12], m[13]);
+-    g(state, 3, 4, 9, 14, m[14], m[15]);
+-}
+-
+-fn permute(m: &mut [u32; 16]) {
+-    let mut permuted = [0; 16];
+-    for i in 0..16 {
+-        permuted[i] = m[MSG_PERMUTATION[i]];
+-    }
+-    *m = permuted;
+-}
+-
+-fn compress(
+-    chaining_value: &[u32; 8],
+-    block_words: &[u32; 16],
+-    counter: u64,
+-    block_len: u32,
+-    flags: u32,
+-) -> [u32; 16] {
+-    let counter_low = counter as u32;
+-    let counter_high = (counter >> 32) as u32;
+-    #[rustfmt::skip]
+-    let mut state = [
+-        chaining_value[0], chaining_value[1], chaining_value[2], chaining_value[3],
+-        chaining_value[4], chaining_value[5], chaining_value[6], chaining_value[7],
+-        IV[0],             IV[1],             IV[2],             IV[3],
+-        counter_low,       counter_high,      block_len,         flags,
+-    ];
+-    let mut block = *block_words;
+-
+-    round(&mut state, &block); // round 1
+-    permute(&mut block);
+-    round(&mut state, &block); // round 2
+-    permute(&mut block);
+-    round(&mut state, &block); // round 3
+-    permute(&mut block);
+-    round(&mut state, &block); // round 4
+-    permute(&mut block);
+-    round(&mut state, &block); // round 5
+-    permute(&mut block);
+-    round(&mut state, &block); // round 6
+-    permute(&mut block);
+-    round(&mut state, &block); // round 7
+-
+-    for i in 0..8 {
+-        state[i] ^= state[i + 8];
+-        state[i + 8] ^= chaining_value[i];
+-    }
+-    state
+-}
+-
+-fn first_8_words(compression_output: [u32; 16]) -> [u32; 8] {
+-    compression_output[0..8].try_into().unwrap()
+-}
+-
+-fn words_from_little_endian_bytes(bytes: &[u8], words: &mut [u32]) {
+-    debug_assert_eq!(bytes.len(), 4 * words.len());
+-    for (four_bytes, word) in bytes.chunks_exact(4).zip(words) {
+-        *word = u32::from_le_bytes(four_bytes.try_into().unwrap());
+-    }
+-}
+-
+-// Each chunk or parent node can produce either an 8-word chaining value or, by
+-// setting the ROOT flag, any number of final output bytes. The Output struct
+-// captures the state just prior to choosing between those two possibilities.
+-struct Output {
+-    input_chaining_value: [u32; 8],
+-    block_words: [u32; 16],
+-    counter: u64,
+-    block_len: u32,
+-    flags: u32,
+-}
+-
+-impl Output {
+-    fn chaining_value(&self) -> [u32; 8] {
+-        first_8_words(compress(
+-            &self.input_chaining_value,
+-            &self.block_words,
+-            self.counter,
+-            self.block_len,
+-            self.flags,
+-        ))
+-    }
+-
+-    fn root_output_bytes(&self, out_slice: &mut [u8]) {
+-        let mut output_block_counter = 0;
+-        for out_block in out_slice.chunks_mut(2 * OUT_LEN) {
+-            let words = compress(
+-                &self.input_chaining_value,
+-                &self.block_words,
+-                output_block_counter,
+-                self.block_len,
+-                self.flags | ROOT,
+-            );
+-            // The output length might not be a multiple of 4.
+-            for (word, out_word) in words.iter().zip(out_block.chunks_mut(4)) {
+-                out_word.copy_from_slice(&word.to_le_bytes()[..out_word.len()]);
+-            }
+-            output_block_counter += 1;
+-        }
+-    }
+-}
+-
+-struct ChunkState {
+-    chaining_value: [u32; 8],
+-    chunk_counter: u64,
+-    block: [u8; BLOCK_LEN],
+-    block_len: u8,
+-    blocks_compressed: u8,
+-    flags: u32,
+-}
+-
+-impl ChunkState {
+-    fn new(key_words: [u32; 8], chunk_counter: u64, flags: u32) -> Self {
+-        Self {
+-            chaining_value: key_words,
+-            chunk_counter,
+-            block: [0; BLOCK_LEN],
+-            block_len: 0,
+-            blocks_compressed: 0,
+-            flags,
+-        }
+-    }
+-
+-    fn len(&self) -> usize {
+-        BLOCK_LEN * self.blocks_compressed as usize + self.block_len as usize
+-    }
+-
+-    fn start_flag(&self) -> u32 {
+-        if self.blocks_compressed == 0 {
+-            CHUNK_START
+-        } else {
+-            0
+-        }
+-    }
+-
+-    fn update(&mut self, mut input: &[u8]) {
+-        while !input.is_empty() {
+-            // If the block buffer is full, compress it and clear it. More
+-            // input is coming, so this compression is not CHUNK_END.
+-            if self.block_len as usize == BLOCK_LEN {
+-                let mut block_words = [0; 16];
+-                words_from_little_endian_bytes(&self.block, &mut block_words);
+-                self.chaining_value = first_8_words(compress(
+-                    &self.chaining_value,
+-                    &block_words,
+-                    self.chunk_counter,
+-                    BLOCK_LEN as u32,
+-                    self.flags | self.start_flag(),
+-                ));
+-                self.blocks_compressed += 1;
+-                self.block = [0; BLOCK_LEN];
+-                self.block_len = 0;
+-            }
+-
+-            // Copy input bytes into the block buffer.
+-            let want = BLOCK_LEN - self.block_len as usize;
+-            let take = min(want, input.len());
+-            self.block[self.block_len as usize..][..take].copy_from_slice(&input[..take]);
+-            self.block_len += take as u8;
+-            input = &input[take..];
+-        }
+-    }
+-
+-    fn output(&self) -> Output {
+-        let mut block_words = [0; 16];
+-        words_from_little_endian_bytes(&self.block, &mut block_words);
+-        Output {
+-            input_chaining_value: self.chaining_value,
+-            block_words,
+-            counter: self.chunk_counter,
+-            block_len: self.block_len as u32,
+-            flags: self.flags | self.start_flag() | CHUNK_END,
+-        }
+-    }
+-}
+-
+-fn parent_output(
+-    left_child_cv: [u32; 8],
+-    right_child_cv: [u32; 8],
+-    key_words: [u32; 8],
+-    flags: u32,
+-) -> Output {
+-    let mut block_words = [0; 16];
+-    block_words[..8].copy_from_slice(&left_child_cv);
+-    block_words[8..].copy_from_slice(&right_child_cv);
+-    Output {
+-        input_chaining_value: key_words,
+-        block_words,
+-        counter: 0,                  // Always 0 for parent nodes.
+-        block_len: BLOCK_LEN as u32, // Always BLOCK_LEN (64) for parent nodes.
+-        flags: PARENT | flags,
+-    }
+-}
+-
+-fn parent_cv(
+-    left_child_cv: [u32; 8],
+-    right_child_cv: [u32; 8],
+-    key_words: [u32; 8],
+-    flags: u32,
+-) -> [u32; 8] {
+-    parent_output(left_child_cv, right_child_cv, key_words, flags).chaining_value()
+-}
+-
+-/// An incremental hasher that can accept any number of writes.
+-pub struct Hasher {
+-    chunk_state: ChunkState,
+-    key_words: [u32; 8],
+-    cv_stack: [[u32; 8]; 54], // Space for 54 subtree chaining values:
+-    cv_stack_len: u8,         // 2^54 * CHUNK_LEN = 2^64
+-    flags: u32,
+-}
+-
+-impl Hasher {
+-    fn new_internal(key_words: [u32; 8], flags: u32) -> Self {
+-        Self {
+-            chunk_state: ChunkState::new(key_words, 0, flags),
+-            key_words,
+-            cv_stack: [[0; 8]; 54],
+-            cv_stack_len: 0,
+-            flags,
+-        }
+-    }
+-
+-    /// Construct a new `Hasher` for the regular hash function.
+-    pub fn new() -> Self {
+-        Self::new_internal(IV, 0)
+-    }
+-
+-    /// Construct a new `Hasher` for the keyed hash function.
+-    pub fn new_keyed(key: &[u8; KEY_LEN]) -> Self {
+-        let mut key_words = [0; 8];
+-        words_from_little_endian_bytes(key, &mut key_words);
+-        Self::new_internal(key_words, KEYED_HASH)
+-    }
+-
+-    /// Construct a new `Hasher` for the key derivation function. The context
+-    /// string should be hardcoded, globally unique, and application-specific.
+-    pub fn new_derive_key(context: &str) -> Self {
+-        let mut context_hasher = Self::new_internal(IV, DERIVE_KEY_CONTEXT);
+-        context_hasher.update(context.as_bytes());
+-        let mut context_key = [0; KEY_LEN];
+-        context_hasher.finalize(&mut context_key);
+-        let mut context_key_words = [0; 8];
+-        words_from_little_endian_bytes(&context_key, &mut context_key_words);
+-        Self::new_internal(context_key_words, DERIVE_KEY_MATERIAL)
+-    }
+-
+-    fn push_stack(&mut self, cv: [u32; 8]) {
+-        self.cv_stack[self.cv_stack_len as usize] = cv;
+-        self.cv_stack_len += 1;
+-    }
+-
+-    fn pop_stack(&mut self) -> [u32; 8] {
+-        self.cv_stack_len -= 1;
+-        self.cv_stack[self.cv_stack_len as usize]
+-    }
+-
+-    // Section 5.1.2 of the BLAKE3 spec explains this algorithm in more detail.
+-    fn add_chunk_chaining_value(&mut self, mut new_cv: [u32; 8], mut total_chunks: u64) {
+-        // This chunk might complete some subtrees. For each completed subtree,
+-        // its left child will be the current top entry in the CV stack, and
+-        // its right child will be the current value of `new_cv`. Pop each left
+-        // child off the stack, merge it with `new_cv`, and overwrite `new_cv`
+-        // with the result. After all these merges, push the final value of
+-        // `new_cv` onto the stack. The number of completed subtrees is given
+-        // by the number of trailing 0-bits in the new total number of chunks.
+-        while total_chunks & 1 == 0 {
+-            new_cv = parent_cv(self.pop_stack(), new_cv, self.key_words, self.flags);
+-            total_chunks >>= 1;
+-        }
+-        self.push_stack(new_cv);
+-    }
+-
+-    /// Add input to the hash state. This can be called any number of times.
+-    pub fn update(&mut self, mut input: &[u8]) {
+-        while !input.is_empty() {
+-            // If the current chunk is complete, finalize it and reset the
+-            // chunk state. More input is coming, so this chunk is not ROOT.
+-            if self.chunk_state.len() == CHUNK_LEN {
+-                let chunk_cv = self.chunk_state.output().chaining_value();
+-                let total_chunks = self.chunk_state.chunk_counter + 1;
+-                self.add_chunk_chaining_value(chunk_cv, total_chunks);
+-                self.chunk_state = ChunkState::new(self.key_words, total_chunks, self.flags);
+-            }
+-
+-            // Compress input bytes into the current chunk state.
+-            let want = CHUNK_LEN - self.chunk_state.len();
+-            let take = min(want, input.len());
+-            self.chunk_state.update(&input[..take]);
+-            input = &input[take..];
+-        }
+-    }
+-
+-    /// Finalize the hash and write any number of output bytes.
+-    pub fn finalize(&self, out_slice: &mut [u8]) {
+-        // Starting with the Output from the current chunk, compute all the
+-        // parent chaining values along the right edge of the tree, until we
+-        // have the root Output.
+-        let mut output = self.chunk_state.output();
+-        let mut parent_nodes_remaining = self.cv_stack_len as usize;
+-        while parent_nodes_remaining > 0 {
+-            parent_nodes_remaining -= 1;
+-            output = parent_output(
+-                self.cv_stack[parent_nodes_remaining],
+-                output.chaining_value(),
+-                self.key_words,
+-                self.flags,
+-            );
+-        }
+-        output.root_output_bytes(out_slice);
+-    }
+-}
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/ffi_avx512.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/ffi_avx512.rs
+--- blake3/src/ffi_avx512.rs	2026-11-30 18:15:10.121591180 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/ffi_avx512.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -166,36 +166,4 @@
+         }
+         crate::test::test_xof_many_fn(xof_many);
+     }
+-
+-    // `Platform::xof_many` returns early on an empty slice and the `test_xof_many_fn`
+-    // loop starts at one block, so nothing in the crate asks the assembly for zero
+-    // blocks today. This wrapper is `pub` inside the crate and passes `out.len() /
+-    // BLOCK_LEN` straight through, so a direct caller with an empty slice would reach the
+-    // assembly's single-block tail, which writes a full 64-byte block (upstream's commit
+-    // "xof_many: don't write anything for zero outputs" added the `num_outputs == 0`
+-    // guard to `blake3_avx512_x86-64_unix.S` after 1.8.7). Pin that guard: the assembly
+-    // must leave the buffer untouched when it is asked for no blocks.
+-    #[cfg(unix)]
+-    #[test]
+-    fn test_xof_many_zero_blocks_writes_nothing() {
+-        if !crate::platform::avx512_detected() {
+-            return;
+-        }
+-        let mut block = [0; BLOCK_LEN];
+-        let block_len = 42;
+-        crate::test::paint_test_input(&mut block[..block_len]);
+-        let cv = [40, 41, 42, 43, 44, 45, 46, 47];
+-        let mut canary = [0xAAu8; BLOCK_LEN];
+-        // SAFETY: `xof_many` is called on this machine only after `avx512_detected()`.
+-        // The zero-length slice is deliberate: it is the input whose misuse this test
+-        // pins, and a correct implementation writes nothing through it.
+-        let empty: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(canary.as_mut_ptr(), 0) };
+-        unsafe {
+-            xof_many(&cv, &block, block_len as u8, 0, crate::KEYED_HASH, empty);
+-        }
+-        assert_eq!(
+-            canary, [0xAAu8; BLOCK_LEN],
+-            "a zero-block xof_many wrote a block into the output buffer"
+-        );
+-    }
+ }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/hazmat.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/hazmat.rs
+--- blake3/src/hazmat.rs	2026-11-30 18:15:10.121591180 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/hazmat.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -377,9 +377,8 @@
+ #[inline(always)]
+ pub fn left_subtree_len(input_len: u64) -> u64 {
+     debug_assert!(input_len > CHUNK_LEN as u64);
+-    // `input_len + 1` overflows at `u64::MAX` (upstream D-05); `div_ceil` is the same
+-    // value for every other input and stays total here.
+-    input_len.div_ceil(2).next_power_of_two()
++    // Note that .next_power_of_two() is greater than *or equal*.
++    ((input_len + 1) / 2).next_power_of_two()
+ }
+ 
+ #[test]
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/hex.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/hex.rs
+--- blake3/src/hex.rs	1970-01-01 00:00:00.000000000 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/hex.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -0,0 +1,50 @@
++/// These constant-time-ish algorithms (nothing is really guaranteed to be constant time without
++/// dropping down to assembly) are adapted from the `key_to_hex` and `key_from_hex` functions here:
++/// https://git.zx2c4.com/wireguard-tools/tree/src/encoding.c?h=v1.0.20260223
++
++const HEX_LETTER_OFFSET: u8 = b'a' - 0xa; // 87
++const HEX_NUMBER_ADJUSTMENT: u8 = b'0'.wrapping_sub(HEX_LETTER_OFFSET); // -39 or !38, but unsigned
++
++pub fn nibble_to_hex_constant_time_ish(nibble: u8) -> u8 {
++    debug_assert!(nibble < 16);
++    //  0 <= nibble <=  9: 0xff
++    // 10 <= nibble <= 15: 0x00
++    let is_number_mask = ((nibble as u32).wrapping_sub(10) >> 8) as u8;
++    (nibble + HEX_LETTER_OFFSET).wrapping_add(is_number_mask & HEX_NUMBER_ADJUSTMENT)
++}
++
++#[test]
++fn test_nibble_to_hex_constant_time_ish() {
++    for i in 0..=9 {
++        assert_eq!(b'0' + i, nibble_to_hex_constant_time_ish(i));
++    }
++    for i in 10..=15 {
++        assert_eq!(b'a' + (i - 10), nibble_to_hex_constant_time_ish(i));
++    }
++}
++
++const ASCII_CASE_BIT: u8 = b'A' ^ b'a'; // 0x20
++
++// The zero-or-positive nibble if the hex digit is valid, otherwise -1.
++pub fn hex_to_nibble_constant_time_ish(hex_digit: u8) -> i32 {
++    let number = hex_digit.wrapping_sub(b'0') as i32; // 0-9 if a number, otherwise larger
++    let is_number_mask = (number - 10) >> 8; // 0xffffffff if a number, otherwise 0x00000000
++    // Setting the case bit normalizes 'A' to 'a' and leaves 'a' unchanged.
++    let letter = (hex_digit | ASCII_CASE_BIT).wrapping_sub(b'a') as i32; // 0-5 if a letter, otherwise larger
++    let is_letter_mask = (letter - 6) >> 8; // 0xffffffff if a letter, otherwise 0x00000000
++    let is_invalid_mask = !(is_number_mask | is_letter_mask);
++    (number & is_number_mask) | ((letter + 10) & is_letter_mask) | is_invalid_mask
++}
++
++#[test]
++fn test_hex_to_nibble_constant_time_ish() {
++    for i in 0x00..=0xff {
++        let expected = match i {
++            b'0'..=b'9' => (i - b'0') as i32,
++            b'A'..=b'F' => (i - b'A' + 10) as i32,
++            b'a'..=b'f' => (i - b'a' + 10) as i32,
++            _ => -1,
++        };
++        assert_eq!(hex_to_nibble_constant_time_ish(i), expected);
++    }
++}
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/io.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/io.rs
+--- blake3/src/io.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/io.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -8,10 +8,7 @@
+ const MINIMUM_MMAP_SIZE: u64 = 16 * 1024; // 16 KiB
+ 
+ pub(crate) fn copy_wide(mut reader: impl io::Read, hasher: &mut crate::Hasher) -> io::Result<u64> {
+-    // 16 KiB rather than 64 KiB: the larger buffer can exhaust a small thread stack
+-    // from a safe `update_reader` call. This still amortizes the read syscall for
+-    // ordinary readers without imposing a 64 KiB stack requirement.
+-    let mut buffer = [0; 16 * 1024];
++    let mut buffer = [0; 65536];
+     let mut total = 0;
+     loop {
+         match reader.read(&mut buffer) {
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/lib.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/lib.rs
+--- blake3/src/lib.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/lib.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -135,6 +135,7 @@
+ #[cfg(feature = "traits-preview")]
+ pub mod traits;
+ 
++mod hex;
+ #[cfg(feature = "std")]
+ mod io;
+ mod join;
+@@ -142,6 +143,7 @@
+ use arrayvec::{ArrayString, ArrayVec};
+ use core::cmp;
+ use core::fmt;
++use core::ops::{Deref, DerefMut};
+ use platform::{MAX_SIMD_DEGREE, MAX_SIMD_DEGREE_OR_2, Platform};
+ #[cfg(feature = "zeroize")]
+ use zeroize::Zeroize;
+@@ -278,10 +280,9 @@
+     /// [`ArrayString`]: https://docs.rs/arrayvec/0.5.1/arrayvec/struct.ArrayString.html
+     pub fn to_hex(&self) -> ArrayString<{ 2 * OUT_LEN }> {
+         let mut s = ArrayString::new();
+-        let table = b"0123456789abcdef";
+         for &b in self.0.iter() {
+-            s.push(table[(b >> 4) as usize] as char);
+-            s.push(table[(b & 0xf) as usize] as char);
++            s.push(hex::nibble_to_hex_constant_time_ish(b >> 4) as char);
++            s.push(hex::nibble_to_hex_constant_time_ish(b & 0xf) as char);
+         }
+         s
+     }
+@@ -296,23 +297,27 @@
+     /// Note that `Hash` also implements `FromStr`, so `Hash::from_hex("...")`
+     /// is equivalent to `"...".parse()`.
+     pub fn from_hex(hex: impl AsRef<[u8]>) -> Result<Self, HexError> {
+-        fn hex_val(byte: u8) -> Result<u8, HexError> {
+-            match byte {
+-                b'A'..=b'F' => Ok(byte - b'A' + 10),
+-                b'a'..=b'f' => Ok(byte - b'a' + 10),
+-                b'0'..=b'9' => Ok(byte - b'0'),
+-                _ => Err(HexError(HexErrorInner::InvalidByte(byte))),
+-            }
+-        }
+         let hex_bytes: &[u8] = hex.as_ref();
+         if hex_bytes.len() != OUT_LEN * 2 {
+             return Err(HexError(HexErrorInner::InvalidLen(hex_bytes.len())));
+         }
+         let mut hash_bytes: [u8; OUT_LEN] = [0; OUT_LEN];
++        let mut accumulator = 0;
+         for i in 0..OUT_LEN {
+-            hash_bytes[i] = 16 * hex_val(hex_bytes[2 * i])? + hex_val(hex_bytes[2 * i + 1])?;
++            // Invalid hex characters return -1.
++            let high_nibble: i32 = hex::hex_to_nibble_constant_time_ish(hex_bytes[2 * i]);
++            accumulator |= high_nibble;
++            let low_nibble: i32 = hex::hex_to_nibble_constant_time_ish(hex_bytes[2 * i + 1]);
++            accumulator |= low_nibble;
++            // `wrapping_add` is unnecessary for valid hex, but in the invalid case we add 0xff.
++            hash_bytes[i] = ((high_nibble as u8) << 4).wrapping_add(low_nibble as u8);
++        }
++        // If we saw any -1's above, fail.
++        if accumulator < 0 {
++            Err(HexError(HexErrorInner::InvalidByte))
++        } else {
++            Ok(Hash::from(hash_bytes))
+         }
+-        Ok(Hash::from(hash_bytes))
+     }
+ }
+ 
+@@ -405,19 +410,15 @@
+ 
+ #[derive(Clone, Debug)]
+ enum HexErrorInner {
+-    InvalidByte(u8),
++    InvalidByte,
+     InvalidLen(usize),
+ }
+ 
+ impl fmt::Display for HexError {
+     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+         match self.0 {
+-            HexErrorInner::InvalidByte(byte) => {
+-                if byte < 128 {
+-                    write!(f, "invalid hex character: {:?}", byte as char)
+-                } else {
+-                    write!(f, "invalid hex character: 0x{:x}", byte)
+-                }
++            HexErrorInner::InvalidByte => {
++                write!(f, "invalid hex character")
+             }
+             HexErrorInner::InvalidLen(len) => {
+                 write!(f, "expected 64 hex bytes, received {}", len)
+@@ -429,13 +430,57 @@
+ #[cfg(feature = "std")]
+ impl std::error::Error for HexError {}
+ 
++// A 64-byte block of compression function input, with 64-byte alignment. This
++// is the type of ChunkState.buf and Output.block. glibc's AVX-512 memcpy
++// writes a 64-byte copy with a pair of overlapping unaligned 64-byte vector
++// stores, and the immediate reload of the destination then fails
++// store-to-load forwarding whenever the stack frame leaves it misaligned
++// (address & 31 != 0). Stack layout decides which case each process gets, so
++// the same binary hashes 64-byte inputs 35-45% slower in some processes than
++// in others (measured on Zen 5). Aligning ChunkState.buf pins every process
++// to the forwarding-friendly case, and Output.block gets the same alignment
++// so that its residue is pinned as well, rather than frozen at whatever spot
++// the realigned frame happens to give it. Measurements are in
++// https://github.com/zooko/bench-hashes/issues/2 and
++// https://github.com/BLAKE3-team/BLAKE3/pull/582.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[repr(align(64))]
++struct Aligned64([u8; BLOCK_LEN]);
++
++impl Deref for Aligned64 {
++    type Target = [u8; BLOCK_LEN];
++
++    fn deref(&self) -> &[u8; BLOCK_LEN] {
++        &self.0
++    }
++}
++
++impl DerefMut for Aligned64 {
++    fn deref_mut(&mut self) -> &mut [u8; BLOCK_LEN] {
++        &mut self.0
++    }
++}
++
++impl PartialEq<[u8; BLOCK_LEN]> for Aligned64 {
++    fn eq(&self, other: &[u8; BLOCK_LEN]) -> bool {
++        self.0 == *other
++    }
++}
++
++#[cfg(feature = "zeroize")]
++impl Zeroize for Aligned64 {
++    fn zeroize(&mut self) {
++        self.0.zeroize();
++    }
++}
++
+ // Each chunk or parent node can produce either a 32-byte chaining value or, by
+ // setting the ROOT flag, any number of final output bytes. The Output struct
+ // captures the state just prior to choosing between those two possibilities.
+ #[derive(Clone)]
+ struct Output {
+     input_chaining_value: CVWords,
+-    block: [u8; 64],
++    block: Aligned64,
+     block_len: u8,
+     counter: u64,
+     flags: u8,
+@@ -456,17 +501,7 @@
+     }
+ 
+     fn root_hash(&self) -> Hash {
+-        // A root compression's counter is the *output block counter*, and the first output
+-        // block is block 0 -- not the node's chunk counter. `reference_impl`'s
+-        // `Output::root_output_bytes` and the C library's `output_root_bytes` both use a
+-        // counter starting at `seek / 64` and ignore the chunk counter, so the two numbers
+-        // coincide only where the chunk counter is 0. That is the invariant upstream
+-        // documented with `debug_assert_eq!(self.counter, 0)`. Passing `self.counter` here
+-        // (as a local audit change once did) makes the deprecated
+-        // `guts::ChunkState::new(k).finalize(true)` return a value no BLAKE3
+-        // implementation agrees with, for every k != 0; see
+-        // `test_root_hash_ignores_the_chunk_counter` in `test.rs`, which pins the
+-        // reference behaviour against the KAT-verified `hash()`.
++        debug_assert_eq!(self.counter, 0);
+         let mut cv = self.input_chaining_value;
+         self.platform
+             .compress_in_place(&mut cv, &self.block, self.block_len, 0, self.flags | ROOT);
+@@ -509,7 +544,7 @@
+ struct ChunkState {
+     cv: CVWords,
+     chunk_counter: u64,
+-    buf: [u8; BLOCK_LEN],
++    buf: Aligned64,
+     buf_len: u8,
+     blocks_compressed: u8,
+     flags: u8,
+@@ -521,7 +556,7 @@
+         Self {
+             cv: *key,
+             chunk_counter,
+-            buf: [0; BLOCK_LEN],
++            buf: Aligned64([0; BLOCK_LEN]),
+             buf_len: 0,
+             blocks_compressed: 0,
+             flags,
+@@ -552,14 +587,6 @@
+     // Try to avoid buffering as much as possible, by compressing directly from
+     // the input slice when full blocks are available.
+     fn update(&mut self, mut input: &[u8]) -> &mut Self {
+-        // One `ChunkState` is one 1024-byte chunk. The internal caller never exceeds
+-        // that, but this is a safe (deprecated hazmat) API: without the check, more
+-        // than a chunk silently produces a non-BLAKE3 value, and 16 KiB overflows
+-        // `blocks_compressed: u8`.
+-        assert!(
+-            input.len() <= CHUNK_LEN - self.count(),
+-            "a ChunkState cannot accept more than one 1024-byte chunk"
+-        );
+         if self.buf_len > 0 {
+             self.fill_buf(&mut input);
+             if !input.is_empty() {
+@@ -573,7 +600,7 @@
+                     block_flags,
+                 );
+                 self.buf_len = 0;
+-                self.buf = [0; BLOCK_LEN];
++                self.buf = Aligned64([0; BLOCK_LEN]);
+                 self.blocks_compressed += 1;
+             }
+         }
+@@ -908,7 +935,9 @@
+     // compress_subtree_to_parent_node().
+     Output {
+         input_chaining_value: *key,
+-        block: compress_subtree_to_parent_node::<J>(input, key, 0, flags, platform),
++        block: Aligned64(compress_subtree_to_parent_node::<J>(
++            input, key, 0, flags, platform,
++        )),
+         block_len: BLOCK_LEN as u8,
+         counter: 0,
+         flags: flags | PARENT,
+@@ -1033,7 +1062,7 @@
+     flags: u8,
+     platform: Platform,
+ ) -> Output {
+-    let mut block = [0; BLOCK_LEN];
++    let mut block = Aligned64([0; BLOCK_LEN]);
+     block[..32].copy_from_slice(left_child);
+     block[32..].copy_from_slice(right_child);
+     Output {
+@@ -1133,10 +1162,6 @@
+     /// This is functionally the same as overwriting the `Hasher` with a new
+     /// one, using the same key or context string if any.
+     pub fn reset(&mut self) -> &mut Self {
+-        // `set_input_offset` sets this for hazmat callers; reset must restore it too,
+-        // or a reset followed by hazmat use mixes counters and can panic in debug or
+-        // wrap in release (upstream D-04).
+-        self.initial_chunk_counter = 0;
+         self.chunk_state = ChunkState::new(
+             &self.key,
+             0,
+@@ -1338,13 +1363,10 @@
+                 self.push_cv(left_cv, self.chunk_state.chunk_counter);
+                 self.push_cv(
+                     right_cv,
+-                    self.chunk_state
+-                        .chunk_counter
+-                        .wrapping_add(subtree_chunks / 2),
++                    self.chunk_state.chunk_counter + (subtree_chunks / 2),
+                 );
+             }
+-            self.chunk_state.chunk_counter =
+-                self.chunk_state.chunk_counter.wrapping_add(subtree_chunks);
++            self.chunk_state.chunk_counter += subtree_chunks;
+             input = &input[subtree_len..];
+         }
+ 
+@@ -1728,7 +1750,7 @@
+         buf[..take].copy_from_slice(&output_bytes[..take]);
+         self.position_within_block += take as u8;
+         if self.position_within_block == BLOCK_LEN as u8 {
+-            self.inner.counter = self.inner.counter.wrapping_add(1);
++            self.inner.counter += 1;
+             self.position_within_block = 0;
+         }
+         // Advance the dest buffer. mem::take() is a borrowck workaround.
+@@ -1772,7 +1794,7 @@
+                 self.inner.flags | ROOT,
+                 &mut buf[..full_blocks_len],
+             );
+-            self.inner.counter = self.inner.counter.wrapping_add(full_blocks as u64);
++            self.inner.counter += full_blocks as u64;
+             buf = &mut buf[full_blocks * BLOCK_LEN..];
+         }
+ 
+@@ -1793,13 +1815,7 @@
+     /// [`fill`]: #method.fill
+     /// [`Read::read`]: #method.read
+     pub fn position(&self) -> u64 {
+-        // A position past `u64::MAX` cannot be represented. Saturating is the only
+-        // total answer; the previous `counter * BLOCK_LEN + offset` overflowed at the
+-        // end of the addressable stream (upstream D-06).
+-        self.inner
+-            .counter
+-            .saturating_mul(BLOCK_LEN as u64)
+-            .saturating_add(self.position_within_block as u64)
++        self.inner.counter * BLOCK_LEN as u64 + self.position_within_block as u64
+     }
+ 
+     /// Seek to a new read position in the output stream. This is equivalent to
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/platform.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/platform.rs
+--- blake3/src/platform.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/platform.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -1,4 +1,4 @@
+-use crate::{BLOCK_LEN, CVWords, IncrementCounter, OUT_LEN, portable};
++use crate::{BLOCK_LEN, CVWords, IncrementCounter, portable};
+ 
+ cfg_if::cfg_if! {
+     if #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
+@@ -40,14 +40,8 @@
+     }
+ }
+ 
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub struct Platform(PlatformKind);
+-
+-/// The implementation chosen by [`Platform::detect`] or one of its checked
+-/// constructors. Private on purpose: a caller cannot name an ISA its CPU does not
+-/// implement and hand it to a safe hashing method.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-enum PlatformKind {
++#[derive(Clone, Copy, Debug)]
++pub enum Platform {
+     Portable,
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     SSE2,
+@@ -70,7 +64,7 @@
+     pub fn detect() -> Self {
+         #[cfg(miri)]
+         {
+-            return Platform(PlatformKind::Portable);
++            return Platform::Portable;
+         }
+ 
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+@@ -78,48 +72,48 @@
+             #[cfg(blake3_avx512_ffi)]
+             {
+                 if avx512_detected() {
+-                    return Platform(PlatformKind::AVX512);
++                    return Platform::AVX512;
+                 }
+             }
+             if avx2_detected() {
+-                return Platform(PlatformKind::AVX2);
++                return Platform::AVX2;
+             }
+             if sse41_detected() {
+-                return Platform(PlatformKind::SSE41);
++                return Platform::SSE41;
+             }
+             if sse2_detected() {
+-                return Platform(PlatformKind::SSE2);
++                return Platform::SSE2;
+             }
+         }
+         // We don't use dynamic feature detection for NEON. If the "neon"
+         // feature is on, NEON is assumed to be supported.
+         #[cfg(blake3_neon)]
+         {
+-            return Platform(PlatformKind::NEON);
++            return Platform::NEON;
+         }
+         #[cfg(blake3_wasm32_simd)]
+         {
+-            return Platform(PlatformKind::WASM32_SIMD);
++            return Platform::WASM32_SIMD;
+         }
+-        Platform(PlatformKind::Portable)
++        Platform::Portable
+     }
+ 
+     pub fn simd_degree(&self) -> usize {
+-        let degree = match self.0 {
+-            PlatformKind::Portable => 1,
++        let degree = match self {
++            Platform::Portable => 1,
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE2 => 4,
++            Platform::SSE2 => 4,
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE41 => 4,
++            Platform::SSE41 => 4,
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX2 => 8,
++            Platform::AVX2 => 8,
+             #[cfg(blake3_avx512_ffi)]
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX512 => 16,
++            Platform::AVX512 => 16,
+             #[cfg(blake3_neon)]
+-            PlatformKind::NEON => 4,
++            Platform::NEON => 4,
+             #[cfg(blake3_wasm32_simd)]
+-            PlatformKind::WASM32_SIMD => 4,
++            Platform::WASM32_SIMD => 4,
+         };
+         debug_assert!(degree <= MAX_SIMD_DEGREE);
+         degree
+@@ -133,31 +127,29 @@
+         counter: u64,
+         flags: u8,
+     ) {
+-        match self.0 {
+-            PlatformKind::Portable => {
+-                portable::compress_in_place(cv, block, block_len, counter, flags)
+-            }
++        match self {
++            Platform::Portable => portable::compress_in_place(cv, block, block_len, counter, flags),
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE2 => unsafe {
++            Platform::SSE2 => unsafe {
+                 crate::sse2::compress_in_place(cv, block, block_len, counter, flags)
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
++            Platform::SSE41 | Platform::AVX2 => unsafe {
+                 crate::sse41::compress_in_place(cv, block, block_len, counter, flags)
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(blake3_avx512_ffi)]
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX512 => unsafe {
++            Platform::AVX512 => unsafe {
+                 crate::avx512::compress_in_place(cv, block, block_len, counter, flags)
+             },
+             // No NEON compress_in_place() implementation yet.
+             #[cfg(blake3_neon)]
+-            PlatformKind::NEON => portable::compress_in_place(cv, block, block_len, counter, flags),
++            Platform::NEON => portable::compress_in_place(cv, block, block_len, counter, flags),
+             #[cfg(blake3_wasm32_simd)]
+-            PlatformKind::WASM32_SIMD => {
++            Platform::WASM32_SIMD => {
+                 crate::wasm32_simd::compress_in_place(cv, block, block_len, counter, flags)
+             }
+         }
+@@ -171,29 +163,29 @@
+         counter: u64,
+         flags: u8,
+     ) -> [u8; 64] {
+-        match self.0 {
+-            PlatformKind::Portable => portable::compress_xof(cv, block, block_len, counter, flags),
++        match self {
++            Platform::Portable => portable::compress_xof(cv, block, block_len, counter, flags),
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE2 => unsafe {
++            Platform::SSE2 => unsafe {
+                 crate::sse2::compress_xof(cv, block, block_len, counter, flags)
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
++            Platform::SSE41 | Platform::AVX2 => unsafe {
+                 crate::sse41::compress_xof(cv, block, block_len, counter, flags)
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(blake3_avx512_ffi)]
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX512 => unsafe {
++            Platform::AVX512 => unsafe {
+                 crate::avx512::compress_xof(cv, block, block_len, counter, flags)
+             },
+             // No NEON compress_xof() implementation yet.
+             #[cfg(blake3_neon)]
+-            PlatformKind::NEON => portable::compress_xof(cv, block, block_len, counter, flags),
++            Platform::NEON => portable::compress_xof(cv, block, block_len, counter, flags),
+             #[cfg(blake3_wasm32_simd)]
+-            PlatformKind::WASM32_SIMD => {
++            Platform::WASM32_SIMD => {
+                 crate::wasm32_simd::compress_xof(cv, block, block_len, counter, flags)
+             }
+         }
+@@ -220,256 +212,8 @@
+         flags_end: u8,
+         out: &mut [u8],
+     ) {
+-        // `N` is the number of bytes per input, and every kernel below reads and
+-        // compresses whole 64-byte blocks. A non-multiple silently leaves a tail
+-        // unhashed (or, in the assembly, reads past it), so reject it in every build.
+-        assert_eq!(
+-            N % BLOCK_LEN,
+-            0,
+-            "hash_many inputs must be whole 64-byte blocks"
+-        );
+-        // The assembly kernels write `inputs.len() * OUT_LEN` bytes unconditionally.
+-        // This used to be a `debug_assert`, so a safe caller passing a short `out`
+-        // triggered an out-of-bounds write in release. Keep a real check on this safe
+-        // API; the tree code always passes at least this much.
+-        let out_needed = inputs
+-            .len()
+-            .checked_mul(OUT_LEN)
+-            .expect("hash_many input count overflows usize");
+-        assert!(
+-            out.len() >= out_needed,
+-            "hash_many output buffer is too short for the inputs"
+-        );
+-        // The C/assembly kernels process a full SIMD group and then a 4/2/1-wide
+-        // tail. Their 2/4-wide loads read from `inputs[0]` at +16/+32/+48 bytes,
+-        // which is past the end of a 64-byte block at a page boundary. This was
+-        // reproduced with a guard page: two inputs, `Platform::detect()` = AVX512,
+-        // STATUS_ACCESS_VIOLATION in the 2-wide tail.
+-        //
+-        // The over-read is not limited to 64-byte parent blocks: a 1 KiB chunk whose
+-        // last block ends at a page boundary faults on the same +16/+32/+48 loads. An
+-        // unconditional fallback to portable was safe but made every 4 KiB message's
+-        // chunk hashing scalar (the audit measured 3.3x slower keyed BLAKE3 at 4 KiB).
+-        // The tail is therefore routed by width: 8..=15 inputs use the safe 8-wide
+-        // AVX-512 kernel on that platform, and the final 1..=7 use SSE2/SSE4.1, whose
+-        // 16-byte loads end at +64.
+-        let degree = self.simd_degree();
+-        let full = (inputs.len() / degree) * degree;
+-        if full > 0 {
+-            self.hash_many_simd(
+-                &inputs[..full],
+-                key,
+-                counter,
+-                increment_counter,
+-                flags,
+-                flags_start,
+-                flags_end,
+-                &mut out[..full * OUT_LEN],
+-            );
+-        }
+-        if full < inputs.len() {
+-            let tail_counter = match increment_counter {
+-                IncrementCounter::Yes => counter.wrapping_add(full as u64),
+-                IncrementCounter::No => counter,
+-            };
+-            self.hash_many_tail(
+-                &inputs[full..],
+-                key,
+-                tail_counter,
+-                increment_counter,
+-                flags,
+-                flags_start,
+-                flags_end,
+-                &mut out[full * OUT_LEN..],
+-            );
+-        }
+-    }
+-
+-    /// Hash fewer than one full SIMD group without the AVX2/AVX-512 over-read.
+-    ///
+-    /// The over-read is not specific to 64-byte inputs: the 32/64-byte loads of the
+-    /// AVX2/AVX-512 2/4-wide tails can cross the end of the **last block of any input**,
+-    /// and a 1 KiB chunk at a page boundary faults just as a 64-byte parent block did in
+-    /// the audit's reproducer. The 16-byte loads of the SSE2/SSE4.1 kernels stay inside
+-    /// the block (`+48..+64`), so the final 1..=7 x86 inputs use those 4-wide kernels.
+-    /// An AVX-512 tail of 8..=15 first peels off one safe 8-wide group (`hash8` loads
+-    /// also end at +64); complete groups still use the widest kernel. Non-x86 tails stay
+-    /// portable.
+-    fn hash_many_tail<const N: usize>(
+-        &self,
+-        inputs: &[&[u8; N]],
+-        key: &CVWords,
+-        counter: u64,
+-        increment_counter: IncrementCounter,
+-        flags: u8,
+-        flags_start: u8,
+-        flags_end: u8,
+-        out: &mut [u8],
+-    ) {
+-        debug_assert!(!inputs.is_empty());
+-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-        {
+-            // AVX-512's 8-wide kernel is safe at both input widths: its loads are
+-            // 16-byte vectors at +0/+16/+32/+48 of each 64-byte block, ending exactly
+-            // at the block's last byte. The original D-01 over-read was in the 2/4-wide
+-            // tails, not in `hash8`. Route 8..=15 inputs through it before falling back
+-            // to SSE for the last 1..=7, which restores the 8..15-chunk batch
+-            // throughput without reintroducing the guard-page fault.
+-            #[cfg(blake3_avx512_ffi)]
+-            if matches!(self.0, PlatformKind::AVX512) && inputs.len() >= 8 {
+-                self.hash_many_simd(
+-                    &inputs[..8],
+-                    key,
+-                    counter,
+-                    increment_counter,
+-                    flags,
+-                    flags_start,
+-                    flags_end,
+-                    &mut out[..8 * OUT_LEN],
+-                );
+-                if inputs.len() == 8 {
+-                    return;
+-                }
+-                let rest_counter = match increment_counter {
+-                    IncrementCounter::Yes => counter.wrapping_add(8),
+-                    IncrementCounter::No => counter,
+-                };
+-                return self.hash_many_tail(
+-                    &inputs[8..],
+-                    key,
+-                    rest_counter,
+-                    increment_counter,
+-                    flags,
+-                    flags_start,
+-                    flags_end,
+-                    &mut out[8 * OUT_LEN..],
+-                );
+-            }
+-            match self.0 {
+-                PlatformKind::SSE41 => unsafe {
+-                    crate::sse41::hash_many(
+-                        inputs,
+-                        key,
+-                        counter,
+-                        increment_counter,
+-                        flags,
+-                        flags_start,
+-                        flags_end,
+-                        out,
+-                    )
+-                },
+-                // AVX2 CPUs in practice all have SSE4.1, but the explicit `PlatformKind::AVX2`
+-                // constructor does not require it. Falling back to the portable kernel
+-                // when SSE4.1 is absent keeps the safe API from executing an unsupported
+-                // instruction; on every AVX2 CPU the SSE4.1 path is still taken.
+-                PlatformKind::AVX2 => {
+-                    if sse41_detected() {
+-                        unsafe {
+-                            crate::sse41::hash_many(
+-                                inputs,
+-                                key,
+-                                counter,
+-                                increment_counter,
+-                                flags,
+-                                flags_start,
+-                                flags_end,
+-                                out,
+-                            )
+-                        }
+-                    } else {
+-                        portable::hash_many(
+-                            inputs,
+-                            key,
+-                            counter,
+-                            increment_counter,
+-                            flags,
+-                            flags_start,
+-                            flags_end,
+-                            out,
+-                        )
+-                    }
+-                }
+-                // The variant is absent when BLAKE3's Rust-only backends are selected
+-                // (`pure`); AVX2 still exists there, and the SSE4.1 path is the safe
+-                // 4-wide tail for it.
+-                #[cfg(blake3_avx512_ffi)]
+-                PlatformKind::AVX512 => {
+-                    if sse41_detected() {
+-                        unsafe {
+-                            crate::sse41::hash_many(
+-                                inputs,
+-                                key,
+-                                counter,
+-                                increment_counter,
+-                                flags,
+-                                flags_start,
+-                                flags_end,
+-                                out,
+-                            )
+-                        }
+-                    } else {
+-                        portable::hash_many(
+-                            inputs,
+-                            key,
+-                            counter,
+-                            increment_counter,
+-                            flags,
+-                            flags_start,
+-                            flags_end,
+-                            out,
+-                        )
+-                    }
+-                }
+-                PlatformKind::SSE2 => unsafe {
+-                    crate::sse2::hash_many(
+-                        inputs,
+-                        key,
+-                        counter,
+-                        increment_counter,
+-                        flags,
+-                        flags_start,
+-                        flags_end,
+-                        out,
+-                    )
+-                },
+-                _ => portable::hash_many(
+-                    inputs,
+-                    key,
+-                    counter,
+-                    increment_counter,
+-                    flags,
+-                    flags_start,
+-                    flags_end,
+-                    out,
+-                ),
+-            }
+-        }
+-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+-        portable::hash_many(
+-            inputs,
+-            key,
+-            counter,
+-            increment_counter,
+-            flags,
+-            flags_start,
+-            flags_end,
+-            out,
+-        );
+-    }
+-
+-    fn hash_many_simd<const N: usize>(
+-        &self,
+-        inputs: &[&[u8; N]],
+-        key: &CVWords,
+-        counter: u64,
+-        increment_counter: IncrementCounter,
+-        flags: u8,
+-        flags_start: u8,
+-        flags_end: u8,
+-        out: &mut [u8],
+-    ) {
+-        match self.0 {
+-            PlatformKind::Portable => portable::hash_many(
++        match self {
++            Platform::Portable => portable::hash_many(
+                 inputs,
+                 key,
+                 counter,
+@@ -481,7 +225,7 @@
+             ),
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE2 => unsafe {
++            Platform::SSE2 => unsafe {
+                 crate::sse2::hash_many(
+                     inputs,
+                     key,
+@@ -495,7 +239,7 @@
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::SSE41 => unsafe {
++            Platform::SSE41 => unsafe {
+                 crate::sse41::hash_many(
+                     inputs,
+                     key,
+@@ -509,7 +253,7 @@
+             },
+             // Safe because detect() checked for platform support.
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX2 => unsafe {
++            Platform::AVX2 => unsafe {
+                 crate::avx2::hash_many(
+                     inputs,
+                     key,
+@@ -524,7 +268,7 @@
+             // Safe because detect() checked for platform support.
+             #[cfg(blake3_avx512_ffi)]
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX512 => unsafe {
++            Platform::AVX512 => unsafe {
+                 crate::avx512::hash_many(
+                     inputs,
+                     key,
+@@ -538,7 +282,7 @@
+             },
+             // Assumed to be safe if the "neon" feature is on.
+             #[cfg(blake3_neon)]
+-            PlatformKind::NEON => unsafe {
++            Platform::NEON => unsafe {
+                 crate::neon::hash_many(
+                     inputs,
+                     key,
+@@ -552,7 +296,7 @@
+             },
+             // Assumed to be safe if the "wasm32_simd" feature is on.
+             #[cfg(blake3_wasm32_simd)]
+-            PlatformKind::WASM32_SIMD => unsafe {
++            Platform::WASM32_SIMD => unsafe {
+                 crate::wasm32_simd::hash_many(
+                     inputs,
+                     key,
+@@ -576,59 +320,17 @@
+         flags: u8,
+         out: &mut [u8],
+     ) {
+-        // The safe API accepts any output length, but the SIMD/assembly paths below
+-        // write whole 64-byte blocks. A partial final block is computed with
+-        // `compress_xof` and copied as a prefix; the assembly must never see it. (The
+-        // single-block AVX-512 path writes a full block even when `out` is shorter:
+-        // the audit measured up to 63 bytes past a 1..=63-byte slice in release, where
+-        // the old `debug_assert` below was compiled out.)
+-        if out.len() % BLOCK_LEN != 0 {
+-            let mut block_index = 0u64;
+-            let mut written = 0usize;
+-            while written < out.len() {
+-                let produced = self.compress_xof(
+-                    cv,
+-                    block,
+-                    block_len,
+-                    counter.wrapping_add(block_index),
+-                    flags,
+-                );
+-                let take = core::cmp::min(BLOCK_LEN, out.len() - written);
+-                out[written..written + take].copy_from_slice(&produced[..take]);
+-                written += take;
+-                block_index += 1;
+-            }
+-            return;
+-        }
+         debug_assert_eq!(0, out.len() % BLOCK_LEN, "whole blocks only");
+         if out.is_empty() {
+             // The current assembly implementation always outputs at least 1 block.
+             return;
+         }
+-        // The unix AVX-512 `xof_many` multi-block path used to leave `block_len`/`flags`
+-        // un-zero-extended, so dirty high bits in those ABI arguments produced wrong output
+-        // blocks; the fork's D-03 work added the `movzx` at exactly those sites
+-        // (`c/blake3_avx512_x86-64_unix.S:2696`, `:3631`, `:4517`), so that reason no longer
+-        // holds -- this comment kept it after the fix, and PATCHES.md's D-02 row already says
+-        // so. The Rust construction is kept deliberately: it is correct either way, it avoids
+-        // a second code path, and the C library's `blake3_xof_many` still uses that assembly,
+-        // where the `movzx` is what makes it safe. Only the single-block case calls the
+-        // assembly here.
+-        if out.len() > BLOCK_LEN {
+-            let mut counter = counter;
+-            for out_block in out.chunks_exact_mut(BLOCK_LEN) {
+-                let out_array: &mut [u8; BLOCK_LEN] = out_block.try_into().unwrap();
+-                *out_array = self.compress_xof(cv, block, block_len, counter, flags);
+-                counter = counter.wrapping_add(1);
+-            }
+-            return;
+-        }
+-        match self.0 {
++        match self {
+             // Safe because detect() checked for platform support.
+             #[cfg(blake3_avx512_ffi)]
+             #[cfg(unix)]
+             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-            PlatformKind::AVX512 => unsafe {
++            Platform::AVX512 => unsafe {
+                 crate::avx512::xof_many(cv, block, block_len, counter, flags, out)
+             },
+             _ => {
+@@ -638,7 +340,7 @@
+                     // TODO: Use array_chunks_mut here once that's stable.
+                     let out_array: &mut [u8; BLOCK_LEN] = out_block.try_into().unwrap();
+                     *out_array = self.compress_xof(cv, block, block_len, counter, flags);
+-                    counter = counter.wrapping_add(1);
++                    counter += 1;
+                 }
+             }
+         }
+@@ -647,13 +349,13 @@
+     // Explicit platform constructors, for benchmarks.
+ 
+     pub fn portable() -> Self {
+-        Self(PlatformKind::Portable)
++        Self::Portable
+     }
+ 
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     pub fn sse2() -> Option<Self> {
+         if sse2_detected() {
+-            Some(Self(PlatformKind::SSE2))
++            Some(Self::SSE2)
+         } else {
+             None
+         }
+@@ -662,7 +364,7 @@
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     pub fn sse41() -> Option<Self> {
+         if sse41_detected() {
+-            Some(Self(PlatformKind::SSE41))
++            Some(Self::SSE41)
+         } else {
+             None
+         }
+@@ -671,7 +373,7 @@
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     pub fn avx2() -> Option<Self> {
+         if avx2_detected() {
+-            Some(Self(PlatformKind::AVX2))
++            Some(Self::AVX2)
+         } else {
+             None
+         }
+@@ -681,7 +383,7 @@
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     pub fn avx512() -> Option<Self> {
+         if avx512_detected() {
+-            Some(Self(PlatformKind::AVX512))
++            Some(Self::AVX512)
+         } else {
+             None
+         }
+@@ -690,13 +392,13 @@
+     #[cfg(blake3_neon)]
+     pub fn neon() -> Option<Self> {
+         // Assumed to be safe if the "neon" feature is on.
+-        Some(Self(PlatformKind::NEON))
++        Some(Self::NEON)
+     }
+ 
+     #[cfg(blake3_wasm32_simd)]
+     pub fn wasm32_simd() -> Option<Self> {
+         // Assumed to be safe if the "wasm32_simd" feature is on.
+-        Some(Self(PlatformKind::WASM32_SIMD))
++        Some(Self::WASM32_SIMD)
+     }
+ }
+ 
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/portable.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/portable.rs
+--- blake3/src/portable.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/portable.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -171,7 +171,7 @@
+             (&mut output[..OUT_LEN]).try_into().unwrap(),
+         );
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(1);
++            counter += 1;
+         }
+     }
+ }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/rust_avx2.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_avx2.rs
+--- blake3/src/rust_avx2.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_avx2.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -288,24 +288,24 @@
+     unsafe {
+         (
+             set8(
+-                counter_low(counter.wrapping_add(mask & 0)),
+-                counter_low(counter.wrapping_add(mask & 1)),
+-                counter_low(counter.wrapping_add(mask & 2)),
+-                counter_low(counter.wrapping_add(mask & 3)),
+-                counter_low(counter.wrapping_add(mask & 4)),
+-                counter_low(counter.wrapping_add(mask & 5)),
+-                counter_low(counter.wrapping_add(mask & 6)),
+-                counter_low(counter.wrapping_add(mask & 7)),
++                counter_low(counter + (mask & 0)),
++                counter_low(counter + (mask & 1)),
++                counter_low(counter + (mask & 2)),
++                counter_low(counter + (mask & 3)),
++                counter_low(counter + (mask & 4)),
++                counter_low(counter + (mask & 5)),
++                counter_low(counter + (mask & 6)),
++                counter_low(counter + (mask & 7)),
+             ),
+             set8(
+-                counter_high(counter.wrapping_add(mask & 0)),
+-                counter_high(counter.wrapping_add(mask & 1)),
+-                counter_high(counter.wrapping_add(mask & 2)),
+-                counter_high(counter.wrapping_add(mask & 3)),
+-                counter_high(counter.wrapping_add(mask & 4)),
+-                counter_high(counter.wrapping_add(mask & 5)),
+-                counter_high(counter.wrapping_add(mask & 6)),
+-                counter_high(counter.wrapping_add(mask & 7)),
++                counter_high(counter + (mask & 0)),
++                counter_high(counter + (mask & 1)),
++                counter_high(counter + (mask & 2)),
++                counter_high(counter + (mask & 3)),
++                counter_high(counter + (mask & 4)),
++                counter_high(counter + (mask & 5)),
++                counter_high(counter + (mask & 6)),
++                counter_high(counter + (mask & 7)),
+             ),
+         )
+     }
+@@ -430,7 +430,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(DEGREE as u64);
++            counter += DEGREE as u64;
+         }
+         inputs = &inputs[DEGREE..];
+         out = &mut out[DEGREE * OUT_LEN..];
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/rust_sse2.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_sse2.rs
+--- blake3/src/rust_sse2.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_sse2.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -564,16 +564,16 @@
+     unsafe {
+         (
+             set4(
+-                counter_low(counter.wrapping_add(mask & 0)),
+-                counter_low(counter.wrapping_add(mask & 1)),
+-                counter_low(counter.wrapping_add(mask & 2)),
+-                counter_low(counter.wrapping_add(mask & 3)),
++                counter_low(counter + (mask & 0)),
++                counter_low(counter + (mask & 1)),
++                counter_low(counter + (mask & 2)),
++                counter_low(counter + (mask & 3)),
+             ),
+             set4(
+-                counter_high(counter.wrapping_add(mask & 0)),
+-                counter_high(counter.wrapping_add(mask & 1)),
+-                counter_high(counter.wrapping_add(mask & 2)),
+-                counter_high(counter.wrapping_add(mask & 3)),
++                counter_high(counter + (mask & 0)),
++                counter_high(counter + (mask & 1)),
++                counter_high(counter + (mask & 2)),
++                counter_high(counter + (mask & 3)),
+             ),
+         )
+     }
+@@ -735,7 +735,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(DEGREE as u64);
++            counter += DEGREE as u64;
+         }
+         inputs = &inputs[DEGREE..];
+         out = &mut out[DEGREE * OUT_LEN..];
+@@ -753,7 +753,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(1);
++            counter += 1;
+         }
+     }
+ }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/rust_sse41.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_sse41.rs
+--- blake3/src/rust_sse41.rs	2026-11-30 18:15:10.121884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/rust_sse41.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -553,16 +553,16 @@
+     unsafe {
+         (
+             set4(
+-                counter_low(counter.wrapping_add(mask & 0)),
+-                counter_low(counter.wrapping_add(mask & 1)),
+-                counter_low(counter.wrapping_add(mask & 2)),
+-                counter_low(counter.wrapping_add(mask & 3)),
++                counter_low(counter + (mask & 0)),
++                counter_low(counter + (mask & 1)),
++                counter_low(counter + (mask & 2)),
++                counter_low(counter + (mask & 3)),
+             ),
+             set4(
+-                counter_high(counter.wrapping_add(mask & 0)),
+-                counter_high(counter.wrapping_add(mask & 1)),
+-                counter_high(counter.wrapping_add(mask & 2)),
+-                counter_high(counter.wrapping_add(mask & 3)),
++                counter_high(counter + (mask & 0)),
++                counter_high(counter + (mask & 1)),
++                counter_high(counter + (mask & 2)),
++                counter_high(counter + (mask & 3)),
+             ),
+         )
+     }
+@@ -724,7 +724,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(DEGREE as u64);
++            counter += DEGREE as u64;
+         }
+         inputs = &inputs[DEGREE..];
+         out = &mut out[DEGREE * OUT_LEN..];
+@@ -742,7 +742,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(1);
++            counter += 1;
+         }
+     }
+ }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/test.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/test.rs
+--- blake3/src/test.rs	2026-11-30 18:15:10.122884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/test.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -731,14 +731,19 @@
+     #[cfg(feature = "std")]
+     assert_eq!(_result.to_string(), "expected 64 hex bytes, received 13");
+ 
+-    let bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
+-    let _result = crate::Hash::from_hex(bad_char).unwrap_err();
++    let first_bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
++    let _result = crate::Hash::from_hex(first_bad_char).unwrap_err();
+     #[cfg(feature = "std")]
+-    assert_eq!(_result.to_string(), "invalid hex character: 'Z'");
++    assert_eq!(_result.to_string(), "invalid hex character");
++
++    let last_bad_char = "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702eZ";
++    let _result = crate::Hash::from_hex(last_bad_char).unwrap_err();
++    #[cfg(feature = "std")]
++    assert_eq!(_result.to_string(), "invalid hex character");
+ 
+     let _result = crate::Hash::from_hex([128; 64]).unwrap_err();
+     #[cfg(feature = "std")]
+-    assert_eq!(_result.to_string(), "invalid hex character: 0x80");
++    assert_eq!(_result.to_string(), "invalid hex character");
+ }
+ 
+ // This test is a mimized failure case for the Windows SSE2 bug described in
+@@ -809,6 +814,17 @@
+     _ = hash.as_bytes();
+ }
+ 
++#[test]
++fn test_block_buffer_alignment() {
++    // ChunkState.buf and Output.block are Aligned64 so that wide vector stores
++    // into them (e.g. from memcpy) can store-to-load forward regardless of
++    // stack layout. See the comment on Aligned64 in lib.rs, the measurements in
++    // https://github.com/zooko/bench-hashes/issues/2, and the before/after
++    // benchmarks in https://github.com/BLAKE3-team/BLAKE3/pull/582.
++    assert_eq!(64, core::mem::align_of::<crate::Aligned64>());
++    assert_eq!(0, core::mem::offset_of!(crate::Aligned64, 0));
++}
++
+ #[cfg(feature = "zeroize")]
+ #[test]
+ fn test_zeroize() {
+@@ -822,11 +838,11 @@
+         chunk_state: crate::ChunkState {
+             cv: [42; 8],
+             chunk_counter: 42,
+-            buf: [42; 64],
++            buf: crate::Aligned64([42; 64]),
+             buf_len: 42,
+             blocks_compressed: 42,
+             flags: 42,
+-            platform: crate::Platform::portable(),
++            platform: crate::Platform::Portable,
+         },
+         initial_chunk_counter: 42,
+         key: [42; 8],
+@@ -839,7 +855,10 @@
+     assert_eq!(hasher.chunk_state.buf_len, 0);
+     assert_eq!(hasher.chunk_state.blocks_compressed, 0);
+     assert_eq!(hasher.chunk_state.flags, 0);
+-    assert_eq!(hasher.chunk_state.platform, crate::Platform::portable());
++    assert!(matches!(
++        hasher.chunk_state.platform,
++        crate::Platform::Portable
++    ));
+     assert_eq!(hasher.initial_chunk_counter, 0);
+     assert_eq!(hasher.key, [0; 8]);
+     assert_eq!(&*hasher.cv_stack, &[[0u8; 32]; 0]);
+@@ -847,11 +866,11 @@
+     let mut output_reader = crate::OutputReader {
+         inner: crate::Output {
+             input_chaining_value: [42; 8],
+-            block: [42; 64],
++            block: crate::Aligned64([42; 64]),
+             counter: 42,
+             block_len: 42,
+             flags: 42,
+-            platform: crate::Platform::portable(),
++            platform: crate::Platform::Portable,
+         },
+         position_within_block: 42,
+     };
+@@ -862,7 +881,10 @@
+     assert_eq!(output_reader.inner.counter, 0);
+     assert_eq!(output_reader.inner.block_len, 0);
+     assert_eq!(output_reader.inner.flags, 0);
+-    assert_eq!(output_reader.inner.platform, crate::Platform::portable());
++    assert!(matches!(
++        output_reader.inner.platform,
++        crate::Platform::Portable
++    ));
+     assert_eq!(output_reader.position_within_block, 0);
+ }
+ 
+@@ -1056,29 +1078,6 @@
+         );
+     }
+ 
+-    // The root output of a single chunk does not depend on the chunk's *index*: the root
+-    // compression counter is the output block counter (0 for the first block), as
+-    // `reference_impl::Output::root_output_bytes` and the C library's `output_root_bytes`
+-    // both implement. So `ChunkState::new(k).finalize(true)` must equal `hash()` of the
+-    // same bytes for every k -- `hash()` is pinned against the official test vectors, so
+-    // it is an independent oracle here, not a second reading of the same code.
+-    //
+-    // Negative control: making `Output::root_hash` pass `self.counter` instead of 0 (the
+-    // local change this test was added to catch) makes every k != 0 case fail.
+-    #[test]
+-    fn test_root_hash_ignores_the_chunk_counter() {
+-        let input = b"the root output of a chunk does not depend on its chunk index";
+-        assert!(input.len() <= crate::CHUNK_LEN);
+-        let expected = crate::hash(input);
+-        for k in [0u64, 1, 2, 7, 1 << 32, u64::MAX] {
+-            assert_eq!(
+-                ChunkState::new(k).update(input).finalize(true),
+-                expected,
+-                "chunk counter {k}",
+-            );
+-        }
+-    }
+-
+     #[test]
+     fn test_parents() {
+         let mut hasher = crate::Hasher::new();
+@@ -1100,3 +1099,23 @@
+         assert_eq!(hasher.finalize(), root);
+     }
+ }
++
++#[test]
++// There's a debug_assert that we fail for non-multiple-of-64 lengths.
++#[cfg_attr(debug_assertions, should_panic)]
++fn test_xof_many_rounds_down() {
++    let platform = crate::platform::Platform::detect();
++    for i in 0..=128 {
++        let mut out = [0; 128];
++        platform.xof_many(&[42; 8], &[99; 64], 64, 0, 0, &mut out[..i]);
++        if i < 64 {
++            assert_eq!(out, [0; 128]);
++        } else if i < 128 {
++            assert_ne!(out[..64], [0; 64]);
++            assert_eq!(out[64..], [0; 64]);
++        } else {
++            assert_ne!(out[..64], [0; 64]);
++            assert_ne!(out[64..], [0; 64]);
++        }
++    }
++}
+diff -ruN '--exclude=target' '--exclude=.git' blake3/src/wasm32_simd.rs /tmp/tmp.uffcnbDtdX/new-upstream/src/wasm32_simd.rs
+--- blake3/src/wasm32_simd.rs	2026-11-30 18:15:10.122884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/src/wasm32_simd.rs	2006-07-24 01:21:28.000000000 +0000
+@@ -569,16 +569,16 @@
+     let mask = if increment_counter.yes() { !0 } else { 0 };
+     (
+         set4(
+-            counter_low(counter.wrapping_add(mask & 0)),
+-            counter_low(counter.wrapping_add(mask & 1)),
+-            counter_low(counter.wrapping_add(mask & 2)),
+-            counter_low(counter.wrapping_add(mask & 3)),
++            counter_low(counter + (mask & 0)),
++            counter_low(counter + (mask & 1)),
++            counter_low(counter + (mask & 2)),
++            counter_low(counter + (mask & 3)),
+         ),
+         set4(
+-            counter_high(counter.wrapping_add(mask & 0)),
+-            counter_high(counter.wrapping_add(mask & 1)),
+-            counter_high(counter.wrapping_add(mask & 2)),
+-            counter_high(counter.wrapping_add(mask & 3)),
++            counter_high(counter + (mask & 0)),
++            counter_high(counter + (mask & 1)),
++            counter_high(counter + (mask & 2)),
++            counter_high(counter + (mask & 3)),
+         ),
+     )
+ }
+@@ -737,7 +737,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(DEGREE as u64);
++            counter += DEGREE as u64;
+         }
+         inputs = &inputs[DEGREE..];
+         out = &mut out[DEGREE * OUT_LEN..];
+@@ -755,7 +755,7 @@
+             );
+         }
+         if increment_counter.yes() {
+-            counter = counter.wrapping_add(1);
++            counter += 1;
+         }
+     }
+ }
+diff -ruN '--exclude=target' '--exclude=.git' blake3/test_vectors/test_vectors.json /tmp/tmp.uffcnbDtdX/new-upstream/test_vectors/test_vectors.json
+--- blake3/test_vectors/test_vectors.json	2026-11-30 18:15:10.122884195 +0000
++++ /tmp/tmp.uffcnbDtdX/new-upstream/test_vectors/test_vectors.json	1970-01-01 00:00:00.000000000 +0000
+@@ -1,217 +0,0 @@
+-{
+-  "_comment": "Each test is an input length and three outputs, one for each of the hash, keyed_hash, and derive_key modes. The input in each case is filled with a repeating sequence of 251 bytes: 0, 1, 2, ..., 249, 250, 0, 1, ..., and so on. The key used with keyed_hash is the 32-byte ASCII string \"whats the Elvish word for friend\", also given in the `key` field below. The context string used with derive_key is the ASCII string \"BLAKE3 2019-12-27 16:29:52 test vectors context\", also given in the `context_string` field below. Outputs are encoded as hexadecimal. Each case is an extended output, and implementations should also check that the first 32 bytes match their default-length output.",
+-  "key": "whats the Elvish word for friend",
+-  "context_string": "BLAKE3 2019-12-27 16:29:52 test vectors context",
+-  "cases": [
+-    {
+-      "input_len": 0,
+-      "hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d",
+-      "keyed_hash": "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26b18171a2f22a4b94822c701f107153dba24918c4bae4d2945c20ece13387627d3b73cbf97b797d5e59948c7ef788f54372df45e45e4293c7dc18c1d41144a9758be58960856be1eabbe22c2653190de560ca3b2ac4aa692a9210694254c371e851bc8f",
+-      "derive_key": "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d905630c8be290dfcf3e6842f13bddd573c098c3f17361f1f206b8cad9d088aa4a3f746752c6b0ce6a83b0da81d59649257cdf8eb3e9f7d4998e41021fac119deefb896224ac99f860011f73609e6e0e4540f93b273e56547dfd3aa1a035ba6689d89a0"
+-    },
+-    {
+-      "input_len": 1,
+-      "hash": "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213c3a6cb8bf623e20cdb535f8d1a5ffb86342d9c0b64aca3bce1d31f60adfa137b358ad4d79f97b47c3d5e79f179df87a3b9776ef8325f8329886ba42f07fb138bb502f4081cbcec3195c5871e6c23e2cc97d3c69a613eba131e5f1351f3f1da786545e5",
+-      "keyed_hash": "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b6568c0490609413006fbd428eb3fd14e7756d90f73a4725fad147f7bf70fd61c4e0cf7074885e92b0e3f125978b4154986d4fb202a3f331a3fb6cf349a3a70e49990f98fe4289761c8602c4e6ab1138d31d3b62218078b2f3ba9a88e1d08d0dd4cea11",
+-      "derive_key": "b3e2e340a117a499c6cf2398a19ee0d29cca2bb7404c73063382693bf66cb06c5827b91bf889b6b97c5477f535361caefca0b5d8c4746441c57617111933158950670f9aa8a05d791daae10ac683cbef8faf897c84e6114a59d2173c3f417023a35d6983f2c7dfa57e7fc559ad751dbfb9ffab39c2ef8c4aafebc9ae973a64f0c76551"
+-    },
+-    {
+-      "input_len": 2,
+-      "hash": "7b7015bb92cf0b318037702a6cdd81dee41224f734684c2c122cd6359cb1ee63d8386b22e2ddc05836b7c1bb693d92af006deb5ffbc4c70fb44d0195d0c6f252faac61659ef86523aa16517f87cb5f1340e723756ab65efb2f91964e14391de2a432263a6faf1d146937b35a33621c12d00be8223a7f1919cec0acd12097ff3ab00ab1",
+-      "keyed_hash": "5392ddae0e0a69d5f40160462cbd9bd889375082ff224ac9c758802b7a6fd20a9ffbf7efd13e989a6c246f96d3a96b9d279f2c4e63fb0bdff633957acf50ee1a5f658be144bab0f6f16500dee4aa5967fc2c586d85a04caddec90fffb7633f46a60786024353b9e5cebe277fcd9514217fee2267dcda8f7b31697b7c54fab6a939bf8f",
+-      "derive_key": "1f166565a7df0098ee65922d7fea425fb18b9943f19d6161e2d17939356168e6daa59cae19892b2d54f6fc9f475d26031fd1c22ae0a3e8ef7bdb23f452a15e0027629d2e867b1bb1e6ab21c71297377750826c404dfccc2406bd57a83775f89e0b075e59a7732326715ef912078e213944f490ad68037557518b79c0086de6d6f6cdd2"
+-    },
+-    {
+-      "input_len": 3,
+-      "hash": "e1be4d7a8ab5560aa4199eea339849ba8e293d55ca0a81006726d184519e647f5b49b82f805a538c68915c1ae8035c900fd1d4b13902920fd05e1450822f36de9454b7e9996de4900c8e723512883f93f4345f8a58bfe64ee38d3ad71ab027765d25cdd0e448328a8e7a683b9a6af8b0af94fa09010d9186890b096a08471e4230a134",
+-      "keyed_hash": "39e67b76b5a007d4921969779fe666da67b5213b096084ab674742f0d5ec62b9b9142d0fab08e1b161efdbb28d18afc64d8f72160c958e53a950cdecf91c1a1bbab1a9c0f01def762a77e2e8545d4dec241e98a89b6db2e9a5b070fc110caae2622690bd7b76c02ab60750a3ea75426a6bb8803c370ffe465f07fb57def95df772c39f",
+-      "derive_key": "440aba35cb006b61fc17c0529255de438efc06a8c9ebf3f2ddac3b5a86705797f27e2e914574f4d87ec04c379e12789eccbfbc15892626042707802dbe4e97c3ff59dca80c1e54246b6d055154f7348a39b7d098b2b4824ebe90e104e763b2a447512132cede16243484a55a4e40a85790038bb0dcf762e8c053cabae41bbe22a5bff7"
+-    },
+-    {
+-      "input_len": 4,
+-      "hash": "f30f5ab28fe047904037f77b6da4fea1e27241c5d132638d8bedce9d40494f328f603ba4564453e06cdcee6cbe728a4519bbe6f0d41e8a14b5b225174a566dbfa61b56afb1e452dc08c804f8c3143c9e2cc4a31bb738bf8c1917b55830c6e65797211701dc0b98daa1faeaa6ee9e56ab606ce03a1a881e8f14e87a4acf4646272cfd12",
+-      "keyed_hash": "7671dde590c95d5ac9616651ff5aa0a27bee5913a348e053b8aa9108917fe070116c0acff3f0d1fa97ab38d813fd46506089118147d83393019b068a55d646251ecf81105f798d76a10ae413f3d925787d6216a7eb444e510fd56916f1d753a5544ecf0072134a146b2615b42f50c179f56b8fae0788008e3e27c67482349e249cb86a",
+-      "derive_key": "f46085c8190d69022369ce1a18880e9b369c135eb93f3c63550d3e7630e91060fbd7d8f4258bec9da4e05044f88b91944f7cab317a2f0c18279629a3867fad0662c9ad4d42c6f27e5b124da17c8c4f3a94a025ba5d1b623686c6099d202a7317a82e3d95dae46a87de0555d727a5df55de44dab799a20dffe239594d6e99ed17950910"
+-    },
+-    {
+-      "input_len": 5,
+-      "hash": "b40b44dfd97e7a84a996a91af8b85188c66c126940ba7aad2e7ae6b385402aa2ebcfdac6c5d32c31209e1f81a454751280db64942ce395104e1e4eaca62607de1c2ca748251754ea5bbe8c20150e7f47efd57012c63b3c6a6632dc1c7cd15f3e1c999904037d60fac2eb9397f2adbe458d7f264e64f1e73aa927b30988e2aed2f03620",
+-      "keyed_hash": "73ac69eecf286894d8102018a6fc729f4b1f4247d3703f69bdc6a5fe3e0c84616ab199d1f2f3e53bffb17f0a2209fe8b4f7d4c7bae59c2bc7d01f1ff94c67588cc6b38fa6024886f2c078bfe09b5d9e6584cd6c521c3bb52f4de7687b37117a2dbbec0d59e92fa9a8cc3240d4432f91757aabcae03e87431dac003e7d73574bfdd8218",
+-      "derive_key": "1f24eda69dbcb752847ec3ebb5dd42836d86e58500c7c98d906ecd82ed9ae47f6f48a3f67e4e43329c9a89b1ca526b9b35cbf7d25c1e353baffb590fd79be58ddb6c711f1a6b60e98620b851c688670412fcb0435657ba6b638d21f0f2a04f2f6b0bd8834837b10e438d5f4c7c2c71299cf7586ea9144ed09253d51f8f54dd6bff719d"
+-    },
+-    {
+-      "input_len": 6,
+-      "hash": "06c4e8ffb6872fad96f9aaca5eee1553eb62aed0ad7198cef42e87f6a616c844611a30c4e4f37fe2fe23c0883cde5cf7059d88b657c7ed2087e3d210925ede716435d6d5d82597a1e52b9553919e804f5656278bd739880692c94bff2824d8e0b48cac1d24682699e4883389dc4f2faa2eb3b4db6e39debd5061ff3609916f3e07529a",
+-      "keyed_hash": "82d3199d0013035682cc7f2a399d4c212544376a839aa863a0f4c91220ca7a6dc2ffb3aa05f2631f0fa9ac19b6e97eb7e6669e5ec254799350c8b8d189e8807800842a5383c4d907c932f34490aaf00064de8cdb157357bde37c1504d2960034930887603abc5ccb9f5247f79224baff6120a3c622a46d7b1bcaee02c5025460941256",
+-      "derive_key": "be96b30b37919fe4379dfbe752ae77b4f7e2ab92f7ff27435f76f2f065f6a5f435ae01a1d14bd5a6b3b69d8cbd35f0b01ef2173ff6f9b640ca0bd4748efa398bf9a9c0acd6a66d9332fdc9b47ffe28ba7ab6090c26747b85f4fab22f936b71eb3f64613d8bd9dfabe9bb68da19de78321b481e5297df9e40ec8a3d662f3e1479c65de0"
+-    },
+-    {
+-      "input_len": 7,
+-      "hash": "3f8770f387faad08faa9d8414e9f449ac68e6ff0417f673f602a646a891419fe66036ef6e6d1a8f54baa9fed1fc11c77cfb9cff65bae915045027046ebe0c01bf5a941f3bb0f73791d3fc0b84370f9f30af0cd5b0fc334dd61f70feb60dad785f070fef1f343ed933b49a5ca0d16a503f599a365a4296739248b28d1a20b0e2cc8975c",
+-      "keyed_hash": "af0a7ec382aedc0cfd626e49e7628bc7a353a4cb108855541a5651bf64fbb28a7c5035ba0f48a9c73dabb2be0533d02e8fd5d0d5639a18b2803ba6bf527e1d145d5fd6406c437b79bcaad6c7bdf1cf4bd56a893c3eb9510335a7a798548c6753f74617bede88bef924ba4b334f8852476d90b26c5dc4c3668a2519266a562c6c8034a6",
+-      "derive_key": "dc3b6485f9d94935329442916b0d059685ba815a1fa2a14107217453a7fc9f0e66266db2ea7c96843f9d8208e600a73f7f45b2f55b9e6d6a7ccf05daae63a3fdd10b25ac0bd2e224ce8291f88c05976d575df998477db86fb2cfbbf91725d62cb57acfeb3c2d973b89b503c2b60dde85a7802b69dc1ac2007d5623cbea8cbfb6b181f5"
+-    },
+-    {
+-      "input_len": 8,
+-      "hash": "2351207d04fc16ade43ccab08600939c7c1fa70a5c0aaca76063d04c3228eaeb725d6d46ceed8f785ab9f2f9b06acfe398c6699c6129da084cb531177445a682894f9685eaf836999221d17c9a64a3a057000524cd2823986db378b074290a1a9b93a22e135ed2c14c7e20c6d045cd00b903400374126676ea78874d79f2dd7883cf5c",
+-      "keyed_hash": "be2f5495c61cba1bb348a34948c004045e3bd4dae8f0fe82bf44d0da245a060048eb5e68ce6dea1eb0229e144f578b3aa7e9f4f85febd135df8525e6fe40c6f0340d13dd09b255ccd5112a94238f2be3c0b5b7ecde06580426a93e0708555a265305abf86d874e34b4995b788e37a823491f25127a502fe0704baa6bfdf04e76c13276",
+-      "derive_key": "2b166978cef14d9d438046c720519d8b1cad707e199746f1562d0c87fbd32940f0e2545a96693a66654225ebbaac76d093bfa9cd8f525a53acb92a861a98c42e7d1c4ae82e68ab691d510012edd2a728f98cd4794ef757e94d6546961b4f280a51aac339cc95b64a92b83cc3f26d8af8dfb4c091c240acdb4d47728d23e7148720ef04"
+-    },
+-    {
+-      "input_len": 63,
+-      "hash": "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b1197012b1e7d9af4d7cb7bdd1f3bb49a90a9b5dec3ea2bbc6eaebce77f4e470cbf4687093b5352f04e4a4570fba233164e6acc36900e35d185886a827f7ea9bdc1e5c3ce88b095a200e62c10c043b3e9bc6cb9b6ac4dfa51794b02ace9f98779040755",
+-      "keyed_hash": "bb1eb5d4afa793c1ebdd9fb08def6c36d10096986ae0cfe148cd101170ce37aea05a63d74a840aecd514f654f080e51ac50fd617d22610d91780fe6b07a26b0847abb38291058c97474ef6ddd190d30fc318185c09ca1589d2024f0a6f16d45f11678377483fa5c005b2a107cb9943e5da634e7046855eaa888663de55d6471371d55d",
+-      "derive_key": "b6451e30b953c206e34644c6803724e9d2725e0893039cfc49584f991f451af3b89e8ff572d3da4f4022199b9563b9d70ebb616efff0763e9abec71b550f1371e233319c4c4e74da936ba8e5bbb29a598e007a0bbfa929c99738ca2cc098d59134d11ff300c39f82e2fce9f7f0fa266459503f64ab9913befc65fddc474f6dc1c67669"
+-    },
+-    {
+-      "input_len": 64,
+-      "hash": "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98fc9cc56cb831ffe33ea8e7e1d1df09b26efd2767670066aa82d023b1dfe8ab1b2b7fbb5b97592d46ffe3e05a6a9b592e2949c74160e4674301bc3f97e04903f8c6cf95b863174c33228924cdef7ae47559b10b294acd660666c4538833582b43f82d74",
+-      "keyed_hash": "ba8ced36f327700d213f120b1a207a3b8c04330528586f414d09f2f7d9ccb7e68244c26010afc3f762615bbac552a1ca909e67c83e2fd5478cf46b9e811efccc93f77a21b17a152ebaca1695733fdb086e23cd0eb48c41c034d52523fc21236e5d8c9255306e48d52ba40b4dac24256460d56573d1312319afcf3ed39d72d0bfc69acb",
+-      "derive_key": "a5c4a7053fa86b64746d4bb688d06ad1f02a18fce9afd3e818fefaa7126bf73e9b9493a9befebe0bf0c9509fb3105cfa0e262cde141aa8e3f2c2f77890bb64a4cca96922a21ead111f6338ad5244f2c15c44cb595443ac2ac294231e31be4a4307d0a91e874d36fc9852aeb1265c09b6e0cda7c37ef686fbbcab97e8ff66718be048bb"
+-    },
+-    {
+-      "input_len": 65,
+-      "hash": "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee0e16e0a4749d6811dd1d6d1265c29729b1b75a9ac346cf93f0e1d7296dfcfd4313b3a227faaaaf7757cc95b4e87a49be3b8a270a12020233509b1c3632b3485eef309d0abc4a4a696c9decc6e90454b53b000f456a3f10079072baaf7a981653221f2c",
+-      "keyed_hash": "c0a4edefa2d2accb9277c371ac12fcdbb52988a86edc54f0716e1591b4326e72d5e795f46a596b02d3d4bfb43abad1e5d19211152722ec1f20fef2cd413e3c22f2fc5da3d73041275be6ede3517b3b9f0fc67ade5956a672b8b75d96cb43294b9041497de92637ed3f2439225e683910cb3ae923374449ca788fb0f9bea92731bc26ad",
+-      "derive_key": "51fd05c3c1cfbc8ed67d139ad76f5cf8236cd2acd26627a30c104dfd9d3ff8a82b02e8bd36d8498a75ad8c8e9b15eb386970283d6dd42c8ae7911cc592887fdbe26a0a5f0bf821cd92986c60b2502c9be3f98a9c133a7e8045ea867e0828c7252e739321f7c2d65daee4468eb4429efae469a42763f1f94977435d10dccae3e3dce88d"
+-    },
+-    {
+-      "input_len": 127,
+-      "hash": "d81293fda863f008c09e92fc382a81f5a0b4a1251cba1634016a0f86a6bd640de3137d477156d1fde56b0cf36f8ef18b44b2d79897bece12227539ac9ae0a5119da47644d934d26e74dc316145dcb8bb69ac3f2e05c242dd6ee06484fcb0e956dc44355b452c5e2bbb5e2b66e99f5dd443d0cbcaaafd4beebaed24ae2f8bb672bcef78",
+-      "keyed_hash": "c64200ae7dfaf35577ac5a9521c47863fb71514a3bcad18819218b818de85818ee7a317aaccc1458f78d6f65f3427ec97d9c0adb0d6dacd4471374b621b7b5f35cd54663c64dbe0b9e2d95632f84c611313ea5bd90b71ce97b3cf645776f3adc11e27d135cbadb9875c2bf8d3ae6b02f8a0206aba0c35bfe42574011931c9a255ce6dc",
+-      "derive_key": "c91c090ceee3a3ac81902da31838012625bbcd73fcb92e7d7e56f78deba4f0c3feeb3974306966ccb3e3c69c337ef8a45660ad02526306fd685c88542ad00f759af6dd1adc2e50c2b8aac9f0c5221ff481565cf6455b772515a69463223202e5c371743e35210bbbbabd89651684107fd9fe493c937be16e39cfa7084a36207c99bea3"
+-    },
+-    {
+-      "input_len": 128,
+-      "hash": "f17e570564b26578c33bb7f44643f539624b05df1a76c81f30acd548c44b45efa69faba091427f9c5c4caa873aa07828651f19c55bad85c47d1368b11c6fd99e47ecba5820a0325984d74fe3e4058494ca12e3f1d3293d0010a9722f7dee64f71246f75e9361f44cc8e214a100650db1313ff76a9f93ec6e84edb7add1cb4a95019b0c",
+-      "keyed_hash": "b04fe15577457267ff3b6f3c947d93be581e7e3a4b018679125eaf86f6a628ecd86bbe0001f10bda47e6077b735016fca8119da11348d93ca302bbd125bde0db2b50edbe728a620bb9d3e6f706286aedea973425c0b9eedf8a38873544cf91badf49ad92a635a93f71ddfcee1eae536c25d1b270956be16588ef1cfef2f1d15f650bd5",
+-      "derive_key": "81720f34452f58a0120a58b6b4608384b5c51d11f39ce97161a0c0e442ca022550e7cd651e312f0b4c6afb3c348ae5dd17d2b29fab3b894d9a0034c7b04fd9190cbd90043ff65d1657bbc05bfdecf2897dd894c7a1b54656d59a50b51190a9da44db426266ad6ce7c173a8c0bbe091b75e734b4dadb59b2861cd2518b4e7591e4b83c9"
+-    },
+-    {
+-      "input_len": 129,
+-      "hash": "683aaae9f3c5ba37eaaf072aed0f9e30bac0865137bae68b1fde4ca2aebdcb12f96ffa7b36dd78ba321be7e842d364a62a42e3746681c8bace18a4a8a79649285c7127bf8febf125be9de39586d251f0d41da20980b70d35e3dac0eee59e468a894fa7e6a07129aaad09855f6ad4801512a116ba2b7841e6cfc99ad77594a8f2d181a7",
+-      "keyed_hash": "d4a64dae6cdccbac1e5287f54f17c5f985105457c1a2ec1878ebd4b57e20d38f1c9db018541eec241b748f87725665b7b1ace3e0065b29c3bcb232c90e37897fa5aaee7e1e8a2ecfcd9b51463e42238cfdd7fee1aecb3267fa7f2128079176132a412cd8aaf0791276f6b98ff67359bd8652ef3a203976d5ff1cd41885573487bcd683",
+-      "derive_key": "938d2d4435be30eafdbb2b7031f7857c98b04881227391dc40db3c7b21f41fc18d72d0f9c1de5760e1941aebf3100b51d64644cb459eb5d20258e233892805eb98b07570ef2a1787cd48e117c8d6a63a68fd8fc8e59e79dbe63129e88352865721c8d5f0cf183f85e0609860472b0d6087cefdd186d984b21542c1c780684ed6832d8d"
+-    },
+-    {
+-      "input_len": 1023,
+-      "hash": "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11a182d27a591b05592b15607500e1e8dd56bc6c7fc063715b7a1d737df5bad3339c56778957d870eb9717b57ea3d9fb68d1b55127bba6a906a4a24bbd5acb2d123a37b28f9e9a81bbaae360d58f85e5fc9d75f7c370a0cc09b6522d9c8d822f2f28f485",
+-      "keyed_hash": "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e890316d2e6d8b8c25b0a5b2180f94fb1a158ef508c3cde45e2966bd796a696d3e13efd86259d756387d9becf5c8bf1ce2192b87025152907b6d8cc33d17826d8b7b9bc97e38c3c85108ef09f013e01c229c20a83d9e8efac5b37470da28575fd755a10",
+-      "derive_key": "74a16c1c3d44368a86e1ca6df64be6a2f64cce8f09220787450722d85725dea59c413264404661e9e4d955409dfe4ad3aa487871bcd454ed12abfe2c2b1eb7757588cf6cb18d2eccad49e018c0d0fec323bec82bf1644c6325717d13ea712e6840d3e6e730d35553f59eff5377a9c350bcc1556694b924b858f329c44ee64b884ef00d"
+-    },
+-    {
+-      "input_len": 1024,
+-      "hash": "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af71cf8107265ecdaf8505b95d8fcec83a98a6a96ea5109d2c179c47a387ffbb404756f6eeae7883b446b70ebb144527c2075ab8ab204c0086bb22b7c93d465efc57f8d917f0b385c6df265e77003b85102967486ed57db5c5ca170ba441427ed9afa684e",
+-      "keyed_hash": "75c46f6f3d9eb4f55ecaaee480db732e6c2105546f1e675003687c31719c7ba4a78bc838c72852d4f49c864acb7adafe2478e824afe51c8919d06168414c265f298a8094b1ad813a9b8614acabac321f24ce61c5a5346eb519520d38ecc43e89b5000236df0597243e4d2493fd626730e2ba17ac4d8824d09d1a4a8f57b8227778e2de",
+-      "derive_key": "7356cd7720d5b66b6d0697eb3177d9f8d73a4a5c5e968896eb6a6896843027066c23b601d3ddfb391e90d5c8eccdef4ae2a264bce9e612ba15e2bc9d654af1481b2e75dbabe615974f1070bba84d56853265a34330b4766f8e75edd1f4a1650476c10802f22b64bd3919d246ba20a17558bc51c199efdec67e80a227251808d8ce5bad"
+-    },
+-    {
+-      "input_len": 1025,
+-      "hash": "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444f4c4a22b4b399155358a994e52bf255de60035742ec71bd08ac275a1b51cc6bfe332b0ef84b409108cda080e6269ed4b3e2c3f7d722aa4cdc98d16deb554e5627be8f955c98e1d5f9565a9194cad0c4285f93700062d9595adb992ae68ff12800ab67a",
+-      "keyed_hash": "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69362396b77fdc0d2634a552970843722066c3c15902ae5097e00ff53f1e116f1cd5352720113a837ab2452cafbde4d54085d9cf5d21ca613071551b25d52e69d6c81123872b6f19cd3bc1333edf0c52b94de23ba772cf82636cff4542540a7738d5b930",
+-      "derive_key": "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb5d31013a167509e9066273ab6e2123bc835b408b067d88f96addb550d96b6852dad38e320b9d940f86db74d398c770f462118b35d2724efa13da97194491d96dd37c3c09cbef665953f2ee85ec83d88b88d11547a6f911c8217cca46defa2751e7f3ad"
+-    },
+-    {
+-      "input_len": 2048,
+-      "hash": "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a9a60bf80001410ec9eea6698cd537939fad4749edd484cb541aced55cd9bf54764d063f23f6f1e32e12958ba5cfeb1bf618ad094266d4fc3c968c2088f677454c288c67ba0dba337b9d91c7e1ba586dc9a5bc2d5e90c14f53a8863ac75655461cea8f9",
+-      "keyed_hash": "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd10173b961cd574288194b23ece278c330fbb8585485e74967f31352a8183aa782b2b22f26cdcadb61eed1a5bc144b8198fbb0c13abbf8e3192c145d0a5c21633b0ef86054f42809df823389ee40811a5910dcbd1018af31c3b43aa55201ed4edaac74fe",
+-      "derive_key": "7b2945cb4fef70885cc5d78a87bf6f6207dd901ff239201351ffac04e1088a23e2c11a1ebffcea4d80447867b61badb1383d842d4e79645d48dd82ccba290769caa7af8eaa1bd78a2a5e6e94fbdab78d9c7b74e894879f6a515257ccf6f95056f4e25390f24f6b35ffbb74b766202569b1d797f2d4bd9d17524c720107f985f4ddc583"
+-    },
+-    {
+-      "input_len": 2049,
+-      "hash": "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b687952256303096de31d71d74103403822a2e0bc1eb193e7aecc9643a76b7bbc0c9f9c52e8783aae98764ca468962b5c2ec92f0c74eb5448d519713e09413719431c802f948dd5d90425a4ecdadece9eb178d80f26efccae630734dff63340285adec2aed3b51073ad3",
+-      "keyed_hash": "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5f9a88abfefdfa1e00b418971f2b39c64ca621e8eb37fceac57fd0c8fc8e117d43b81447be22d5d8186f8f5919ba6bcc6846bd7d50726c06d245672c2ad4f61702c646499ee1173daa061ffe15bf45a631e2946d616a4c345822f1151284712f76b2b0e",
+-      "derive_key": "2ea477c5515cc3dd606512ee72bb3e0e758cfae7232826f35fb98ca1bcbdf27316d8e9e79081a80b046b60f6a263616f33ca464bd78d79fa18200d06c7fc9bffd808cc4755277a7d5e09da0f29ed150f6537ea9bed946227ff184cc66a72a5f8c1e4bd8b04e81cf40fe6dc4427ad5678311a61f4ffc39d195589bdbc670f63ae70f4b6"
+-    },
+-    {
+-      "input_len": 3072,
+-      "hash": "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd29a3f6b0b978d6608335c09dc94ccf682f9951cdfc501bfe47b9c9189a6fc7b404d120258506341a6d802857322fbd20d3e5dae05b95c88793fa83db1cb08e7d8008d1599b6209d78336e24839724c191b2a52a80448306e0daa84a3fdb566661a37e11",
+-      "keyed_hash": "044a0e7b172a312dc02a4c9a818c036ffa2776368d7f528268d2e6b5df19177022f302d0529e4174cc507c463671217975e81dab02b8fdeb0d7ccc7568dd22574c783a76be215441b32e91b9a904be8ea81f7a0afd14bad8ee7c8efc305ace5d3dd61b996febe8da4f56ca0919359a7533216e2999fc87ff7d8f176fbecb3d6f34278b",
+-      "derive_key": "050df97f8c2ead654d9bb3ab8c9178edcd902a32f8495949feadcc1e0480c46b3604131bbd6e3ba573b6dd682fa0a63e5b165d39fc43a625d00207607a2bfeb65ff1d29292152e26b298868e3b87be95d6458f6f2ce6118437b632415abe6ad522874bcd79e4030a5e7bad2efa90a7a7c67e93f0a18fb28369d0a9329ab5c24134ccb0"
+-    },
+-    {
+-      "input_len": 3073,
+-      "hash": "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd39a27ae3b79d68d89da9bf25bc27139ae65a324918a5f9b7828181e52cf373c84f35b639b7fccbb985b6f2fa56aea0c18f531203497b8bbd3a07ceb5926f1cab74d14bd66486d9a91eba99059a98bd1cd25876b2af5a76c3e9eed554ed72ea952b603bf",
+-      "keyed_hash": "68dede9bef00ba89e43f31a6825f4cf433389fedae75c04ee9f0cf16a427c95a96d6da3fe985054d3478865be9a092250839a697bbda74e279e8a9e69f0025e4cfddd6cfb434b1cd9543aaf97c635d1b451a4386041e4bb100f5e45407cbbc24fa53ea2de3536ccb329e4eb9466ec37093a42cf62b82903c696a93a50b702c80f3c3c5",
+-      "derive_key": "72613c9ec9ff7e40f8f5c173784c532ad852e827dba2bf85b2ab4b76f7079081576288e552647a9d86481c2cae75c2dd4e7c5195fb9ada1ef50e9c5098c249d743929191441301c69e1f48505a4305ec1778450ee48b8e69dc23a25960fe33070ea549119599760a8a2d28aeca06b8c5e9ba58bc19e11fe57b6ee98aa44b2a8e6b14a5"
+-    },
+-    {
+-      "input_len": 4096,
+-      "hash": "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e9690289e9409ddb1b99768eafe1623da896faf7e1114bebeadc1be30829b6f8af707d85c298f4f0ff4d9438aef948335612ae921e76d411c3a9111df62d27eaf871959ae0062b5492a0feb98ef3ed4af277f5395172dbe5c311918ea0074ce0036454f620",
+-      "keyed_hash": "befc660aea2f1718884cd8deb9902811d332f4fc4a38cf7c7300d597a081bfc0bbb64a36edb564e01e4b4aaf3b060092a6b838bea44afebd2deb8298fa562b7b597c757b9df4c911c3ca462e2ac89e9a787357aaf74c3b56d5c07bc93ce899568a3eb17d9250c20f6c5f6c1e792ec9a2dcb715398d5a6ec6d5c54f586a00403a1af1de",
+-      "derive_key": "1e0d7f3db8c414c97c6307cbda6cd27ac3b030949da8e23be1a1a924ad2f25b9d78038f7b198596c6cc4a9ccf93223c08722d684f240ff6569075ed81591fd93f9fff1110b3a75bc67e426012e5588959cc5a4c192173a03c00731cf84544f65a2fb9378989f72e9694a6a394a8a30997c2e67f95a504e631cd2c5f55246024761b245"
+-    },
+-    {
+-      "input_len": 4097,
+-      "hash": "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb99505f91b0b5600a11251652eacfa9497b31cd3c409ce2e45cfe6c0a016967316c426bd26f619eab5d70af9a418b845c608840390f361630bd497b1ab44019316357c61dbe091ce72fc16dc340ac3d6e009e050b3adac4b5b2c92e722cffdc46501531956",
+-      "keyed_hash": "00df940cd36bb9fa7cbbc3556744e0dbc8191401afe70520ba292ee3ca80abbc606db4976cfdd266ae0abf667d9481831ff12e0caa268e7d3e57260c0824115a54ce595ccc897786d9dcbf495599cfd90157186a46ec800a6763f1c59e36197e9939e900809f7077c102f888caaf864b253bc41eea812656d46742e4ea42769f89b83f",
+-      "derive_key": "aca51029626b55fda7117b42a7c211f8c6e9ba4fe5b7a8ca922f34299500ead8a897f66a400fed9198fd61dd2d58d382458e64e100128075fc54b860934e8de2e84170734b06e1d212a117100820dbc48292d148afa50567b8b84b1ec336ae10d40c8c975a624996e12de31abbe135d9d159375739c333798a80c64ae895e51e22f3ad"
+-    },
+-    {
+-      "input_len": 5120,
+-      "hash": "9cadc15fed8b5d854562b26a9536d9707cadeda9b143978f319ab34230535833acc61c8fdc114a2010ce8038c853e121e1544985133fccdd0a2d507e8e615e611e9a0ba4f47915f49e53d721816a9198e8b30f12d20ec3689989175f1bf7a300eee0d9321fad8da232ece6efb8e9fd81b42ad161f6b9550a069e66b11b40487a5f5059",
+-      "keyed_hash": "2c493e48e9b9bf31e0553a22b23503c0a3388f035cece68eb438d22fa1943e209b4dc9209cd80ce7c1f7c9a744658e7e288465717ae6e56d5463d4f80cdb2ef56495f6a4f5487f69749af0c34c2cdfa857f3056bf8d807336a14d7b89bf62bef2fb54f9af6a546f818dc1e98b9e07f8a5834da50fa28fb5874af91bf06020d1bf0120e",
+-      "derive_key": "7a7acac8a02adcf3038d74cdd1d34527de8a0fcc0ee3399d1262397ce5817f6055d0cefd84d9d57fe792d65a278fd20384ac6c30fdb340092f1a74a92ace99c482b28f0fc0ef3b923e56ade20c6dba47e49227166251337d80a037e987ad3a7f728b5ab6dfafd6e2ab1bd583a95d9c895ba9c2422c24ea0f62961f0dca45cad47bfa0d"
+-    },
+-    {
+-      "input_len": 5121,
+-      "hash": "628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff96adaab0613a6146cdaabe498c3a94e529d3fc1da2bd08edf54ed64d40dcd6777647eac51d8277d70219a9694334a68bc8f0f23e20b0ff70ada6f844542dfa32cd4204ca1846ef76d811cdb296f65e260227f477aa7aa008bac878f72257484f2b6c95",
+-      "keyed_hash": "6ccf1c34753e7a044db80798ecd0782a8f76f33563accaddbfbb2e0ea4b2d0240d07e63f13667a8d1490e5e04f13eb617aea16a8c8a5aaed1ef6fbde1b0515e3c81050b361af6ead126032998290b563e3caddeaebfab592e155f2e161fb7cba939092133f23f9e65245e58ec23457b78a2e8a125588aad6e07d7f11a85b88d375b72d",
+-      "derive_key": "b07f01e518e702f7ccb44a267e9e112d403a7b3f4883a47ffbed4b48339b3c341a0add0ac032ab5aaea1e4e5b004707ec5681ae0fcbe3796974c0b1cf31a194740c14519273eedaabec832e8a784b6e7cfc2c5952677e6c3f2c3914454082d7eb1ce1766ac7d75a4d3001fc89544dd46b5147382240d689bbbaefc359fb6ae30263165"
+-    },
+-    {
+-      "input_len": 6144,
+-      "hash": "3e2e5b74e048f3add6d21faab3f83aa44d3b2278afb83b80b3c35164ebeca2054d742022da6fdda444ebc384b04a54c3ac5839b49da7d39f6d8a9db03deab32aade156c1c0311e9b3435cde0ddba0dce7b26a376cad121294b689193508dd63151603c6ddb866ad16c2ee41585d1633a2cea093bea714f4c5d6b903522045b20395c83",
+-      "keyed_hash": "3d6b6d21281d0ade5b2b016ae4034c5dec10ca7e475f90f76eac7138e9bc8f1dc35754060091dc5caf3efabe0603c60f45e415bb3407db67e6beb3d11cf8e4f7907561f05dace0c15807f4b5f389c841eb114d81a82c02a00b57206b1d11fa6e803486b048a5ce87105a686dee041207e095323dfe172df73deb8c9532066d88f9da7e",
+-      "derive_key": "2a95beae63ddce523762355cf4b9c1d8f131465780a391286a5d01abb5683a1597099e3c6488aab6c48f3c15dbe1942d21dbcdc12115d19a8b8465fb54e9053323a9178e4275647f1a9927f6439e52b7031a0b465c861a3fc531527f7758b2b888cf2f20582e9e2c593709c0a44f9c6e0f8b963994882ea4168827823eef1f64169fef"
+-    },
+-    {
+-      "input_len": 6145,
+-      "hash": "f1323a8631446cc50536a9f705ee5cb619424d46887f3c376c695b70e0f0507f18a2cfdd73c6e39dd75ce7c1c6e3ef238fd54465f053b25d21044ccb2093beb015015532b108313b5829c3621ce324b8e14229091b7c93f32db2e4e63126a377d2a63a3597997d4f1cba59309cb4af240ba70cebff9a23d5e3ff0cdae2cfd54e070022",
+-      "keyed_hash": "9ac301e9e39e45e3250a7e3b3df701aa0fb6889fbd80eeecf28dbc6300fbc539f3c184ca2f59780e27a576c1d1fb9772e99fd17881d02ac7dfd39675aca918453283ed8c3169085ef4a466b91c1649cc341dfdee60e32231fc34c9c4e0b9a2ba87ca8f372589c744c15fd6f985eec15e98136f25beeb4b13c4e43dc84abcc79cd4646c",
+-      "derive_key": "379bcc61d0051dd489f686c13de00d5b14c505245103dc040d9e4dd1facab8e5114493d029bdbd295aaa744a59e31f35c7f52dba9c3642f773dd0b4262a9980a2aef811697e1305d37ba9d8b6d850ef07fe41108993180cf779aeece363704c76483458603bbeeb693cffbbe5588d1f3535dcad888893e53d977424bb707201569a8d2"
+-    },
+-    {
+-      "input_len": 7168,
+-      "hash": "61da957ec2499a95d6b8023e2b0e604ec7f6b50e80a9678b89d2628e99ada77a5707c321c83361793b9af62a40f43b523df1c8633cecb4cd14d00bdc79c78fca5165b863893f6d38b02ff7236c5a9a8ad2dba87d24c547cab046c29fc5bc1ed142e1de4763613bb162a5a538e6ef05ed05199d751f9eb58d332791b8d73fb74e4fce95",
+-      "keyed_hash": "b42835e40e9d4a7f42ad8cc04f85a963a76e18198377ed84adddeaecacc6f3fca2f01d5277d69bb681c70fa8d36094f73ec06e452c80d2ff2257ed82e7ba348400989a65ee8daa7094ae0933e3d2210ac6395c4af24f91c2b590ef87d7788d7066ea3eaebca4c08a4f14b9a27644f99084c3543711b64a070b94f2c9d1d8a90d035d52",
+-      "derive_key": "11c37a112765370c94a51415d0d651190c288566e295d505defdad895dae223730d5a5175a38841693020669c7638f40b9bc1f9f39cf98bda7a5b54ae24218a800a2116b34665aa95d846d97ea988bfcb53dd9c055d588fa21ba78996776ea6c40bc428b53c62b5f3ccf200f647a5aae8067f0ea1976391fcc72af1945100e2a6dcb88"
+-    },
+-    {
+-      "input_len": 7169,
+-      "hash": "a003fc7a51754a9b3c7fae0367ab3d782dccf28855a03d435f8cfe74605e781798a8b20534be1ca9eb2ae2df3fae2ea60e48c6fb0b850b1385b5de0fe460dbe9d9f9b0d8db4435da75c601156df9d047f4ede008732eb17adc05d96180f8a73548522840779e6062d643b79478a6e8dbce68927f36ebf676ffa7d72d5f68f050b119c8",
+-      "keyed_hash": "ed9b1a922c046fdb3d423ae34e143b05ca1bf28b710432857bf738bcedbfa5113c9e28d72fcbfc020814ce3f5d4fc867f01c8f5b6caf305b3ea8a8ba2da3ab69fabcb438f19ff11f5378ad4484d75c478de425fb8e6ee809b54eec9bdb184315dc856617c09f5340451bf42fd3270a7b0b6566169f242e533777604c118a6358250f54",
+-      "derive_key": "554b0a5efea9ef183f2f9b931b7497995d9eb26f5c5c6dad2b97d62fc5ac31d99b20652c016d88ba2a611bbd761668d5eda3e568e940faae24b0d9991c3bd25a65f770b89fdcadabcb3d1a9c1cb63e69721cacf1ae69fefdcef1e3ef41bc5312ccc17222199e47a26552c6adc460cf47a72319cb5039369d0060eaea59d6c65130f1dd"
+-    },
+-    {
+-      "input_len": 8192,
+-      "hash": "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a635fe51a27db045a567c1ad51be5aa34c01c6651c4d9b5b5ac5d0fd58cf18dd61a47778566b797a8c67df7b1d60b97b19288d2d877bb2df417ace009dcb0241ca1257d62712b6a4043b4ff33f690d849da91ea3bf711ed583cb7b7a7da2839ba71309bbf",
+-      "keyed_hash": "dc9637c8845a770b4cbf76b8daec0eebf7dc2eac11498517f08d44c8fc00d58a4834464159dcbc12a0ba0c6d6eb41bac0ed6585cabfe0aca36a375e6c5480c22afdc40785c170f5a6b8a1107dbee282318d00d915ac9ed1143ad40765ec120042ee121cd2baa36250c618adaf9e27260fda2f94dea8fb6f08c04f8f10c78292aa46102",
+-      "derive_key": "ad01d7ae4ad059b0d33baa3c01319dcf8088094d0359e5fd45d6aeaa8b2d0c3d4c9e58958553513b67f84f8eac653aeeb02ae1d5672dcecf91cd9985a0e67f4501910ecba25555395427ccc7241d70dc21c190e2aadee875e5aae6bf1912837e53411dabf7a56cbf8e4fb780432b0d7fe6cec45024a0788cf5874616407757e9e6bef7"
+-    },
+-    {
+-      "input_len": 8193,
+-      "hash": "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3bb2282aa69be089359ea1154b9a9286c4a56af4de975a9aa4a5c497654914d279bea60bb6d2cf7225a2fa0ff5ef56bbe4b149f3ed15860f78b4e2ad04e158e375c1e0c0b551cd7dfc82f1b155c11b6b3ed51ec9edb30d133653bb5709d1dbd55f4e1ff6",
+-      "keyed_hash": "954a2a75420c8d6547e3ba5b98d963e6fa6491addc8c023189cc519821b4a1f5f03228648fd983aef045c2fa8290934b0866b615f585149587dda2299039965328835a2b18f1d63b7e300fc76ff260b571839fe44876a4eae66cbac8c67694411ed7e09df51068a22c6e67d6d3dd2cca8ff12e3275384006c80f4db68023f24eebba57",
+-      "derive_key": "af1e0346e389b17c23200270a64aa4e1ead98c61695d917de7d5b00491c9b0f12f20a01d6d622edf3de026a4db4e4526225debb93c1237934d71c7340bb5916158cbdafe9ac3225476b6ab57a12357db3abbad7a26c6e66290e44034fb08a20a8d0ec264f309994d2810c49cfba6989d7abb095897459f5425adb48aba07c5fb3c83c0"
+-    },
+-    {
+-      "input_len": 16384,
+-      "hash": "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde49d764c270176e53e97bdffa58d549073f2c660be0e81293767ed4e4929f9ad34bbb39a529334c57c4a381ffd2a6d4bfdbf1482651b172aa883cc13408fa67758a3e47503f93f87720a3177325f7823251b85275f64636a8f1d599c2e49722f42e93893",
+-      "keyed_hash": "9e9fc4eb7cf081ea7c47d1807790ed211bfec56aa25bb7037784c13c4b707b0df9e601b101e4cf63a404dfe50f2e1865bb12edc8fca166579ce0c70dba5a5c0fc960ad6f3772183416a00bd29d4c6e651ea7620bb100c9449858bf14e1ddc9ecd35725581ca5b9160de04060045993d972571c3e8f71e9d0496bfa744656861b169d65",
+-      "derive_key": "160e18b5878cd0df1c3af85eb25a0db5344d43a6fbd7a8ef4ed98d0714c3f7e160dc0b1f09caa35f2f417b9ef309dfe5ebd67f4c9507995a531374d099cf8ae317542e885ec6f589378864d3ea98716b3bbb65ef4ab5e0ab5bb298a501f19a41ec19af84a5e6b428ecd813b1a47ed91c9657c3fba11c406bc316768b58f6802c9e9b57"
+-    },
+-    {
+-      "input_len": 31744,
+-      "hash": "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47860cc51f2b0c28a7b77304bd55fe73af663c02d3f52ea053ba43431ca5bab7bfea2f5e9d7121770d88f70ae9649ea713087d1914f7f312147e247f87eb2d4ffef0ac978bf7b6579d57d533355aa20b8b77b13fd09748728a5cc327a8ec470f4013226f",
+-      "keyed_hash": "efa53b389ab67c593dba624d898d0f7353ab99e4ac9d42302ee64cbf9939a4193a7258db2d9cd32a7a3ecfce46144114b15c2fcb68a618a976bd74515d47be08b628be420b5e830fade7c080e351a076fbc38641ad80c736c8a18fe3c66ce12f95c61c2462a9770d60d0f77115bbcd3782b593016a4e728d4c06cee4505cb0c08a42ec",
+-      "derive_key": "39772aef80e0ebe60596361e45b061e8f417429d529171b6764468c22928e28e9759adeb797a3fbf771b1bcea30150a020e317982bf0d6e7d14dd9f064bc11025c25f31e81bd78a921db0174f03dd481d30e93fd8e90f8b2fee209f849f2d2a52f31719a490fb0ba7aea1e09814ee912eba111a9fde9d5c274185f7bae8ba85d300a2b"
+-    },
+-    {
+-      "input_len": 102400,
+-      "hash": "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085e01c59dab908c04c3342b816941a26d69c2605ebee5ec5291cc55e15b76146e6745f0601156c3596cb75065a9c57f35585a52e1ac70f69131c23d611ce11ee4ab1ec2c009012d236648e77be9295dd0426f29b764d65de58eb7d01dd42248204f45f8e",
+-      "keyed_hash": "1c35d1a5811083fd7119f5d5d1ba027b4d01c0c6c49fb6ff2cf75393ea5db4a7f9dbdd3e1d81dcbca3ba241bb18760f207710b751846faaeb9dff8262710999a59b2aa1aca298a032d94eacfadf1aa192418eb54808db23b56e34213266aa08499a16b354f018fc4967d05f8b9d2ad87a7278337be9693fc638a3bfdbe314574ee6fc4",
+-      "derive_key": "4652cff7a3f385a6103b5c260fc1593e13c778dbe608efb092fe7ee69df6e9c6d83a3e041bc3a48df2879f4a0a3ed40e7c961c73eff740f3117a0504c2dff4786d44fb17f1549eb0ba585e40ec29bf7732f0b7e286ff8acddc4cb1e23b87ff5d824a986458dcc6a04ac83969b80637562953df51ed1a7e90a7926924d2763778be8560"
+-    }
+-  ]
+-}

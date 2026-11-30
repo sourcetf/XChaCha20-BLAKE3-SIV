@@ -731,14 +731,19 @@ fn test_hex_encoding_decoding() {
     #[cfg(feature = "std")]
     assert_eq!(_result.to_string(), "expected 64 hex bytes, received 13");
 
-    let bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
-    let _result = crate::Hash::from_hex(bad_char).unwrap_err();
+    let first_bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
+    let _result = crate::Hash::from_hex(first_bad_char).unwrap_err();
     #[cfg(feature = "std")]
-    assert_eq!(_result.to_string(), "invalid hex character: 'Z'");
+    assert_eq!(_result.to_string(), "invalid hex character");
+
+    let last_bad_char = "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702eZ";
+    let _result = crate::Hash::from_hex(last_bad_char).unwrap_err();
+    #[cfg(feature = "std")]
+    assert_eq!(_result.to_string(), "invalid hex character");
 
     let _result = crate::Hash::from_hex([128; 64]).unwrap_err();
     #[cfg(feature = "std")]
-    assert_eq!(_result.to_string(), "invalid hex character: 0x80");
+    assert_eq!(_result.to_string(), "invalid hex character");
 }
 
 // This test is a mimized failure case for the Windows SSE2 bug described in
@@ -809,6 +814,17 @@ const fn test_hash_const_conversions() {
     _ = hash.as_bytes();
 }
 
+#[test]
+fn test_block_buffer_alignment() {
+    // ChunkState.buf and Output.block are Aligned64 so that wide vector stores
+    // into them (e.g. from memcpy) can store-to-load forward regardless of
+    // stack layout. See the comment on Aligned64 in lib.rs, the measurements in
+    // https://github.com/zooko/bench-hashes/issues/2, and the before/after
+    // benchmarks in https://github.com/BLAKE3-team/BLAKE3/pull/582.
+    assert_eq!(64, core::mem::align_of::<crate::Aligned64>());
+    assert_eq!(0, core::mem::offset_of!(crate::Aligned64, 0));
+}
+
 #[cfg(feature = "zeroize")]
 #[test]
 fn test_zeroize() {
@@ -822,11 +838,11 @@ fn test_zeroize() {
         chunk_state: crate::ChunkState {
             cv: [42; 8],
             chunk_counter: 42,
-            buf: [42; 64],
+            buf: crate::Aligned64([42; 64]),
             buf_len: 42,
             blocks_compressed: 42,
             flags: 42,
-            platform: crate::Platform::portable(),
+            platform: crate::Platform::Portable,
         },
         initial_chunk_counter: 42,
         key: [42; 8],
@@ -839,7 +855,10 @@ fn test_zeroize() {
     assert_eq!(hasher.chunk_state.buf_len, 0);
     assert_eq!(hasher.chunk_state.blocks_compressed, 0);
     assert_eq!(hasher.chunk_state.flags, 0);
-    assert_eq!(hasher.chunk_state.platform, crate::Platform::portable());
+    assert!(matches!(
+        hasher.chunk_state.platform,
+        crate::Platform::Portable
+    ));
     assert_eq!(hasher.initial_chunk_counter, 0);
     assert_eq!(hasher.key, [0; 8]);
     assert_eq!(&*hasher.cv_stack, &[[0u8; 32]; 0]);
@@ -847,11 +866,11 @@ fn test_zeroize() {
     let mut output_reader = crate::OutputReader {
         inner: crate::Output {
             input_chaining_value: [42; 8],
-            block: [42; 64],
+            block: crate::Aligned64([42; 64]),
             counter: 42,
             block_len: 42,
             flags: 42,
-            platform: crate::Platform::portable(),
+            platform: crate::Platform::Portable,
         },
         position_within_block: 42,
     };
@@ -862,7 +881,10 @@ fn test_zeroize() {
     assert_eq!(output_reader.inner.counter, 0);
     assert_eq!(output_reader.inner.block_len, 0);
     assert_eq!(output_reader.inner.flags, 0);
-    assert_eq!(output_reader.inner.platform, crate::Platform::portable());
+    assert!(matches!(
+        output_reader.inner.platform,
+        crate::Platform::Portable
+    ));
     assert_eq!(output_reader.position_within_block, 0);
 }
 
@@ -1056,29 +1078,6 @@ mod guts_tests {
         );
     }
 
-    // The root output of a single chunk does not depend on the chunk's *index*: the root
-    // compression counter is the output block counter (0 for the first block), as
-    // `reference_impl::Output::root_output_bytes` and the C library's `output_root_bytes`
-    // both implement. So `ChunkState::new(k).finalize(true)` must equal `hash()` of the
-    // same bytes for every k -- `hash()` is pinned against the official test vectors, so
-    // it is an independent oracle here, not a second reading of the same code.
-    //
-    // Negative control: making `Output::root_hash` pass `self.counter` instead of 0 (the
-    // local change this test was added to catch) makes every k != 0 case fail.
-    #[test]
-    fn test_root_hash_ignores_the_chunk_counter() {
-        let input = b"the root output of a chunk does not depend on its chunk index";
-        assert!(input.len() <= crate::CHUNK_LEN);
-        let expected = crate::hash(input);
-        for k in [0u64, 1, 2, 7, 1 << 32, u64::MAX] {
-            assert_eq!(
-                ChunkState::new(k).update(input).finalize(true),
-                expected,
-                "chunk counter {k}",
-            );
-        }
-    }
-
     #[test]
     fn test_parents() {
         let mut hasher = crate::Hasher::new();
@@ -1098,5 +1097,25 @@ mod guts_tests {
         let parent = parent_cv(&chunk0_cv, &chunk1_cv, false);
         let root = parent_cv(&parent, &chunk2_cv, true);
         assert_eq!(hasher.finalize(), root);
+    }
+}
+
+#[test]
+// There's a debug_assert that we fail for non-multiple-of-64 lengths.
+#[cfg_attr(debug_assertions, should_panic)]
+fn test_xof_many_rounds_down() {
+    let platform = crate::platform::Platform::detect();
+    for i in 0..=128 {
+        let mut out = [0; 128];
+        platform.xof_many(&[42; 8], &[99; 64], 64, 0, 0, &mut out[..i]);
+        if i < 64 {
+            assert_eq!(out, [0; 128]);
+        } else if i < 128 {
+            assert_ne!(out[..64], [0; 64]);
+            assert_eq!(out[64..], [0; 64]);
+        } else {
+            assert_ne!(out[..64], [0; 64]);
+            assert_ne!(out[64..], [0; 64]);
+        }
     }
 }

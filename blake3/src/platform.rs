@@ -1,4 +1,4 @@
-use crate::{BLOCK_LEN, CVWords, IncrementCounter, OUT_LEN, portable};
+use crate::{BLOCK_LEN, CVWords, IncrementCounter, portable};
 
 cfg_if::cfg_if! {
     if #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
@@ -40,14 +40,8 @@ cfg_if::cfg_if! {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Platform(PlatformKind);
-
-/// The implementation chosen by [`Platform::detect`] or one of its checked
-/// constructors. Private on purpose: a caller cannot name an ISA its CPU does not
-/// implement and hand it to a safe hashing method.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PlatformKind {
+#[derive(Clone, Copy, Debug)]
+pub enum Platform {
     Portable,
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     SSE2,
@@ -70,7 +64,7 @@ impl Platform {
     pub fn detect() -> Self {
         #[cfg(miri)]
         {
-            return Platform(PlatformKind::Portable);
+            return Platform::Portable;
         }
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -78,48 +72,48 @@ impl Platform {
             #[cfg(blake3_avx512_ffi)]
             {
                 if avx512_detected() {
-                    return Platform(PlatformKind::AVX512);
+                    return Platform::AVX512;
                 }
             }
             if avx2_detected() {
-                return Platform(PlatformKind::AVX2);
+                return Platform::AVX2;
             }
             if sse41_detected() {
-                return Platform(PlatformKind::SSE41);
+                return Platform::SSE41;
             }
             if sse2_detected() {
-                return Platform(PlatformKind::SSE2);
+                return Platform::SSE2;
             }
         }
         // We don't use dynamic feature detection for NEON. If the "neon"
         // feature is on, NEON is assumed to be supported.
         #[cfg(blake3_neon)]
         {
-            return Platform(PlatformKind::NEON);
+            return Platform::NEON;
         }
         #[cfg(blake3_wasm32_simd)]
         {
-            return Platform(PlatformKind::WASM32_SIMD);
+            return Platform::WASM32_SIMD;
         }
-        Platform(PlatformKind::Portable)
+        Platform::Portable
     }
 
     pub fn simd_degree(&self) -> usize {
-        let degree = match self.0 {
-            PlatformKind::Portable => 1,
+        let degree = match self {
+            Platform::Portable => 1,
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE2 => 4,
+            Platform::SSE2 => 4,
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 => 4,
+            Platform::SSE41 => 4,
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX2 => 8,
+            Platform::AVX2 => 8,
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX512 => 16,
+            Platform::AVX512 => 16,
             #[cfg(blake3_neon)]
-            PlatformKind::NEON => 4,
+            Platform::NEON => 4,
             #[cfg(blake3_wasm32_simd)]
-            PlatformKind::WASM32_SIMD => 4,
+            Platform::WASM32_SIMD => 4,
         };
         debug_assert!(degree <= MAX_SIMD_DEGREE);
         degree
@@ -133,31 +127,29 @@ impl Platform {
         counter: u64,
         flags: u8,
     ) {
-        match self.0 {
-            PlatformKind::Portable => {
-                portable::compress_in_place(cv, block, block_len, counter, flags)
-            }
+        match self {
+            Platform::Portable => portable::compress_in_place(cv, block, block_len, counter, flags),
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE2 => unsafe {
+            Platform::SSE2 => unsafe {
                 crate::sse2::compress_in_place(cv, block, block_len, counter, flags)
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
+            Platform::SSE41 | Platform::AVX2 => unsafe {
                 crate::sse41::compress_in_place(cv, block, block_len, counter, flags)
             },
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX512 => unsafe {
+            Platform::AVX512 => unsafe {
                 crate::avx512::compress_in_place(cv, block, block_len, counter, flags)
             },
             // No NEON compress_in_place() implementation yet.
             #[cfg(blake3_neon)]
-            PlatformKind::NEON => portable::compress_in_place(cv, block, block_len, counter, flags),
+            Platform::NEON => portable::compress_in_place(cv, block, block_len, counter, flags),
             #[cfg(blake3_wasm32_simd)]
-            PlatformKind::WASM32_SIMD => {
+            Platform::WASM32_SIMD => {
                 crate::wasm32_simd::compress_in_place(cv, block, block_len, counter, flags)
             }
         }
@@ -171,29 +163,29 @@ impl Platform {
         counter: u64,
         flags: u8,
     ) -> [u8; 64] {
-        match self.0 {
-            PlatformKind::Portable => portable::compress_xof(cv, block, block_len, counter, flags),
+        match self {
+            Platform::Portable => portable::compress_xof(cv, block, block_len, counter, flags),
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE2 => unsafe {
+            Platform::SSE2 => unsafe {
                 crate::sse2::compress_xof(cv, block, block_len, counter, flags)
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
+            Platform::SSE41 | Platform::AVX2 => unsafe {
                 crate::sse41::compress_xof(cv, block, block_len, counter, flags)
             },
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX512 => unsafe {
+            Platform::AVX512 => unsafe {
                 crate::avx512::compress_xof(cv, block, block_len, counter, flags)
             },
             // No NEON compress_xof() implementation yet.
             #[cfg(blake3_neon)]
-            PlatformKind::NEON => portable::compress_xof(cv, block, block_len, counter, flags),
+            Platform::NEON => portable::compress_xof(cv, block, block_len, counter, flags),
             #[cfg(blake3_wasm32_simd)]
-            PlatformKind::WASM32_SIMD => {
+            Platform::WASM32_SIMD => {
                 crate::wasm32_simd::compress_xof(cv, block, block_len, counter, flags)
             }
         }
@@ -220,256 +212,8 @@ impl Platform {
         flags_end: u8,
         out: &mut [u8],
     ) {
-        // `N` is the number of bytes per input, and every kernel below reads and
-        // compresses whole 64-byte blocks. A non-multiple silently leaves a tail
-        // unhashed (or, in the assembly, reads past it), so reject it in every build.
-        assert_eq!(
-            N % BLOCK_LEN,
-            0,
-            "hash_many inputs must be whole 64-byte blocks"
-        );
-        // The assembly kernels write `inputs.len() * OUT_LEN` bytes unconditionally.
-        // This used to be a `debug_assert`, so a safe caller passing a short `out`
-        // triggered an out-of-bounds write in release. Keep a real check on this safe
-        // API; the tree code always passes at least this much.
-        let out_needed = inputs
-            .len()
-            .checked_mul(OUT_LEN)
-            .expect("hash_many input count overflows usize");
-        assert!(
-            out.len() >= out_needed,
-            "hash_many output buffer is too short for the inputs"
-        );
-        // The C/assembly kernels process a full SIMD group and then a 4/2/1-wide
-        // tail. Their 2/4-wide loads read from `inputs[0]` at +16/+32/+48 bytes,
-        // which is past the end of a 64-byte block at a page boundary. This was
-        // reproduced with a guard page: two inputs, `Platform::detect()` = AVX512,
-        // STATUS_ACCESS_VIOLATION in the 2-wide tail.
-        //
-        // The over-read is not limited to 64-byte parent blocks: a 1 KiB chunk whose
-        // last block ends at a page boundary faults on the same +16/+32/+48 loads. An
-        // unconditional fallback to portable was safe but made every 4 KiB message's
-        // chunk hashing scalar (the audit measured 3.3x slower keyed BLAKE3 at 4 KiB).
-        // The tail is therefore routed by width: 8..=15 inputs use the safe 8-wide
-        // AVX-512 kernel on that platform, and the final 1..=7 use SSE2/SSE4.1, whose
-        // 16-byte loads end at +64.
-        let degree = self.simd_degree();
-        let full = (inputs.len() / degree) * degree;
-        if full > 0 {
-            self.hash_many_simd(
-                &inputs[..full],
-                key,
-                counter,
-                increment_counter,
-                flags,
-                flags_start,
-                flags_end,
-                &mut out[..full * OUT_LEN],
-            );
-        }
-        if full < inputs.len() {
-            let tail_counter = match increment_counter {
-                IncrementCounter::Yes => counter.wrapping_add(full as u64),
-                IncrementCounter::No => counter,
-            };
-            self.hash_many_tail(
-                &inputs[full..],
-                key,
-                tail_counter,
-                increment_counter,
-                flags,
-                flags_start,
-                flags_end,
-                &mut out[full * OUT_LEN..],
-            );
-        }
-    }
-
-    /// Hash fewer than one full SIMD group without the AVX2/AVX-512 over-read.
-    ///
-    /// The over-read is not specific to 64-byte inputs: the 32/64-byte loads of the
-    /// AVX2/AVX-512 2/4-wide tails can cross the end of the **last block of any input**,
-    /// and a 1 KiB chunk at a page boundary faults just as a 64-byte parent block did in
-    /// the audit's reproducer. The 16-byte loads of the SSE2/SSE4.1 kernels stay inside
-    /// the block (`+48..+64`), so the final 1..=7 x86 inputs use those 4-wide kernels.
-    /// An AVX-512 tail of 8..=15 first peels off one safe 8-wide group (`hash8` loads
-    /// also end at +64); complete groups still use the widest kernel. Non-x86 tails stay
-    /// portable.
-    fn hash_many_tail<const N: usize>(
-        &self,
-        inputs: &[&[u8; N]],
-        key: &CVWords,
-        counter: u64,
-        increment_counter: IncrementCounter,
-        flags: u8,
-        flags_start: u8,
-        flags_end: u8,
-        out: &mut [u8],
-    ) {
-        debug_assert!(!inputs.is_empty());
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            // AVX-512's 8-wide kernel is safe at both input widths: its loads are
-            // 16-byte vectors at +0/+16/+32/+48 of each 64-byte block, ending exactly
-            // at the block's last byte. The original D-01 over-read was in the 2/4-wide
-            // tails, not in `hash8`. Route 8..=15 inputs through it before falling back
-            // to SSE for the last 1..=7, which restores the 8..15-chunk batch
-            // throughput without reintroducing the guard-page fault.
-            #[cfg(blake3_avx512_ffi)]
-            if matches!(self.0, PlatformKind::AVX512) && inputs.len() >= 8 {
-                self.hash_many_simd(
-                    &inputs[..8],
-                    key,
-                    counter,
-                    increment_counter,
-                    flags,
-                    flags_start,
-                    flags_end,
-                    &mut out[..8 * OUT_LEN],
-                );
-                if inputs.len() == 8 {
-                    return;
-                }
-                let rest_counter = match increment_counter {
-                    IncrementCounter::Yes => counter.wrapping_add(8),
-                    IncrementCounter::No => counter,
-                };
-                return self.hash_many_tail(
-                    &inputs[8..],
-                    key,
-                    rest_counter,
-                    increment_counter,
-                    flags,
-                    flags_start,
-                    flags_end,
-                    &mut out[8 * OUT_LEN..],
-                );
-            }
-            match self.0 {
-                PlatformKind::SSE41 => unsafe {
-                    crate::sse41::hash_many(
-                        inputs,
-                        key,
-                        counter,
-                        increment_counter,
-                        flags,
-                        flags_start,
-                        flags_end,
-                        out,
-                    )
-                },
-                // AVX2 CPUs in practice all have SSE4.1, but the explicit `PlatformKind::AVX2`
-                // constructor does not require it. Falling back to the portable kernel
-                // when SSE4.1 is absent keeps the safe API from executing an unsupported
-                // instruction; on every AVX2 CPU the SSE4.1 path is still taken.
-                PlatformKind::AVX2 => {
-                    if sse41_detected() {
-                        unsafe {
-                            crate::sse41::hash_many(
-                                inputs,
-                                key,
-                                counter,
-                                increment_counter,
-                                flags,
-                                flags_start,
-                                flags_end,
-                                out,
-                            )
-                        }
-                    } else {
-                        portable::hash_many(
-                            inputs,
-                            key,
-                            counter,
-                            increment_counter,
-                            flags,
-                            flags_start,
-                            flags_end,
-                            out,
-                        )
-                    }
-                }
-                // The variant is absent when BLAKE3's Rust-only backends are selected
-                // (`pure`); AVX2 still exists there, and the SSE4.1 path is the safe
-                // 4-wide tail for it.
-                #[cfg(blake3_avx512_ffi)]
-                PlatformKind::AVX512 => {
-                    if sse41_detected() {
-                        unsafe {
-                            crate::sse41::hash_many(
-                                inputs,
-                                key,
-                                counter,
-                                increment_counter,
-                                flags,
-                                flags_start,
-                                flags_end,
-                                out,
-                            )
-                        }
-                    } else {
-                        portable::hash_many(
-                            inputs,
-                            key,
-                            counter,
-                            increment_counter,
-                            flags,
-                            flags_start,
-                            flags_end,
-                            out,
-                        )
-                    }
-                }
-                PlatformKind::SSE2 => unsafe {
-                    crate::sse2::hash_many(
-                        inputs,
-                        key,
-                        counter,
-                        increment_counter,
-                        flags,
-                        flags_start,
-                        flags_end,
-                        out,
-                    )
-                },
-                _ => portable::hash_many(
-                    inputs,
-                    key,
-                    counter,
-                    increment_counter,
-                    flags,
-                    flags_start,
-                    flags_end,
-                    out,
-                ),
-            }
-        }
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-        portable::hash_many(
-            inputs,
-            key,
-            counter,
-            increment_counter,
-            flags,
-            flags_start,
-            flags_end,
-            out,
-        );
-    }
-
-    fn hash_many_simd<const N: usize>(
-        &self,
-        inputs: &[&[u8; N]],
-        key: &CVWords,
-        counter: u64,
-        increment_counter: IncrementCounter,
-        flags: u8,
-        flags_start: u8,
-        flags_end: u8,
-        out: &mut [u8],
-    ) {
-        match self.0 {
-            PlatformKind::Portable => portable::hash_many(
+        match self {
+            Platform::Portable => portable::hash_many(
                 inputs,
                 key,
                 counter,
@@ -481,7 +225,7 @@ impl Platform {
             ),
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE2 => unsafe {
+            Platform::SSE2 => unsafe {
                 crate::sse2::hash_many(
                     inputs,
                     key,
@@ -495,7 +239,7 @@ impl Platform {
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 => unsafe {
+            Platform::SSE41 => unsafe {
                 crate::sse41::hash_many(
                     inputs,
                     key,
@@ -509,7 +253,7 @@ impl Platform {
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX2 => unsafe {
+            Platform::AVX2 => unsafe {
                 crate::avx2::hash_many(
                     inputs,
                     key,
@@ -524,7 +268,7 @@ impl Platform {
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX512 => unsafe {
+            Platform::AVX512 => unsafe {
                 crate::avx512::hash_many(
                     inputs,
                     key,
@@ -538,7 +282,7 @@ impl Platform {
             },
             // Assumed to be safe if the "neon" feature is on.
             #[cfg(blake3_neon)]
-            PlatformKind::NEON => unsafe {
+            Platform::NEON => unsafe {
                 crate::neon::hash_many(
                     inputs,
                     key,
@@ -552,7 +296,7 @@ impl Platform {
             },
             // Assumed to be safe if the "wasm32_simd" feature is on.
             #[cfg(blake3_wasm32_simd)]
-            PlatformKind::WASM32_SIMD => unsafe {
+            Platform::WASM32_SIMD => unsafe {
                 crate::wasm32_simd::hash_many(
                     inputs,
                     key,
@@ -576,59 +320,17 @@ impl Platform {
         flags: u8,
         out: &mut [u8],
     ) {
-        // The safe API accepts any output length, but the SIMD/assembly paths below
-        // write whole 64-byte blocks. A partial final block is computed with
-        // `compress_xof` and copied as a prefix; the assembly must never see it. (The
-        // single-block AVX-512 path writes a full block even when `out` is shorter:
-        // the audit measured up to 63 bytes past a 1..=63-byte slice in release, where
-        // the old `debug_assert` below was compiled out.)
-        if out.len() % BLOCK_LEN != 0 {
-            let mut block_index = 0u64;
-            let mut written = 0usize;
-            while written < out.len() {
-                let produced = self.compress_xof(
-                    cv,
-                    block,
-                    block_len,
-                    counter.wrapping_add(block_index),
-                    flags,
-                );
-                let take = core::cmp::min(BLOCK_LEN, out.len() - written);
-                out[written..written + take].copy_from_slice(&produced[..take]);
-                written += take;
-                block_index += 1;
-            }
-            return;
-        }
         debug_assert_eq!(0, out.len() % BLOCK_LEN, "whole blocks only");
         if out.is_empty() {
             // The current assembly implementation always outputs at least 1 block.
             return;
         }
-        // The unix AVX-512 `xof_many` multi-block path used to leave `block_len`/`flags`
-        // un-zero-extended, so dirty high bits in those ABI arguments produced wrong output
-        // blocks; the fork's D-03 work added the `movzx` at exactly those sites
-        // (`c/blake3_avx512_x86-64_unix.S:2696`, `:3631`, `:4517`), so that reason no longer
-        // holds -- this comment kept it after the fix, and PATCHES.md's D-02 row already says
-        // so. The Rust construction is kept deliberately: it is correct either way, it avoids
-        // a second code path, and the C library's `blake3_xof_many` still uses that assembly,
-        // where the `movzx` is what makes it safe. Only the single-block case calls the
-        // assembly here.
-        if out.len() > BLOCK_LEN {
-            let mut counter = counter;
-            for out_block in out.chunks_exact_mut(BLOCK_LEN) {
-                let out_array: &mut [u8; BLOCK_LEN] = out_block.try_into().unwrap();
-                *out_array = self.compress_xof(cv, block, block_len, counter, flags);
-                counter = counter.wrapping_add(1);
-            }
-            return;
-        }
-        match self.0 {
+        match self {
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(unix)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::AVX512 => unsafe {
+            Platform::AVX512 => unsafe {
                 crate::avx512::xof_many(cv, block, block_len, counter, flags, out)
             },
             _ => {
@@ -638,7 +340,7 @@ impl Platform {
                     // TODO: Use array_chunks_mut here once that's stable.
                     let out_array: &mut [u8; BLOCK_LEN] = out_block.try_into().unwrap();
                     *out_array = self.compress_xof(cv, block, block_len, counter, flags);
-                    counter = counter.wrapping_add(1);
+                    counter += 1;
                 }
             }
         }
@@ -647,13 +349,13 @@ impl Platform {
     // Explicit platform constructors, for benchmarks.
 
     pub fn portable() -> Self {
-        Self(PlatformKind::Portable)
+        Self::Portable
     }
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn sse2() -> Option<Self> {
         if sse2_detected() {
-            Some(Self(PlatformKind::SSE2))
+            Some(Self::SSE2)
         } else {
             None
         }
@@ -662,7 +364,7 @@ impl Platform {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn sse41() -> Option<Self> {
         if sse41_detected() {
-            Some(Self(PlatformKind::SSE41))
+            Some(Self::SSE41)
         } else {
             None
         }
@@ -671,7 +373,7 @@ impl Platform {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn avx2() -> Option<Self> {
         if avx2_detected() {
-            Some(Self(PlatformKind::AVX2))
+            Some(Self::AVX2)
         } else {
             None
         }
@@ -681,7 +383,7 @@ impl Platform {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn avx512() -> Option<Self> {
         if avx512_detected() {
-            Some(Self(PlatformKind::AVX512))
+            Some(Self::AVX512)
         } else {
             None
         }
@@ -690,13 +392,13 @@ impl Platform {
     #[cfg(blake3_neon)]
     pub fn neon() -> Option<Self> {
         // Assumed to be safe if the "neon" feature is on.
-        Some(Self(PlatformKind::NEON))
+        Some(Self::NEON)
     }
 
     #[cfg(blake3_wasm32_simd)]
     pub fn wasm32_simd() -> Option<Self> {
         // Assumed to be safe if the "wasm32_simd" feature is on.
-        Some(Self(PlatformKind::WASM32_SIMD))
+        Some(Self::WASM32_SIMD)
     }
 }
 
