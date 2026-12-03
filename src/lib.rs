@@ -75,13 +75,16 @@
 //!
 //! * Allocating: [`encrypt`] / [`decrypt`].
 //! * Allocating under a caller's length policy: [`decrypt_bounded`], which checks
-//!   the bound *before* allocating the plaintext buffer.  This is the entry point
-//!   for input whose length came from a network peer; see the note on [`decrypt`].
+//!   the ciphertext bound *before* allocating the plaintext buffer, and
+//!   [`decrypt_bounded_with_aad`], which additionally bounds the AAD with its own
+//!   limit (the AAD is not message-sized, so reusing the ciphertext bound for it
+//!   would reject a legitimate small message with a large context).  These are the
+//!   entry points for input whose length came from a network peer; see the note on
+//!   [`decrypt`].
 //! * Detached, in-place: [`encrypt_in_place_detached`] /
 //!   [`decrypt_in_place_detached`], for protocols that keep the tag separate or
 //!   want to avoid a second allocation.  They do not allocate the message buffer,
-//!   but they are **not allocation-free**, and an earlier revision of this line
-//!   said they were: `derive_tag` tries one contiguous buffer when
+//!   but they are **not allocation-free**: `derive_tag` tries one contiguous buffer when
 //!   `48 + aad.len() + msg.len()` lands in `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT`
 //!   (2 KiB..64 KiB; with an empty AAD that is message lengths 2000..=65488, and
 //!   every AAD byte moves both ends down by one),
@@ -156,9 +159,9 @@
 //! with them the derived key pair, the recovered message, the inner digest and the tag.  So
 //! the event is `≈ 2^-256` per candidate key, and a full sweep of the `2^256` key space
 //! expects `≈ 1` second key (existence `≈ 0.63`; a one-output game `≈ 0.368`) — key-search
-//! level, the same tier as the context route.  An earlier revision of this section said
-//! `2^-520` per candidate key (`≈ 2^-264` over the space) and "the width is what makes the
-//! scheme committing"; that prices only the *pure tag-collision* route, which is dominated
+//! level, the same tier as the context route.  The `2^-520` per-candidate-key figure
+//! (`≈ 2^-264` over the space, "the width is what makes the scheme committing") prices only
+//! the *pure tag-collision* route, which is dominated
 //! above 256 bits. At 32 bytes the pure tag-collision route ties the `subkey` route (both
 //! are `2^-256` per candidate, so their union expects `≈ 2` second keys), and below 32
 //! bytes it becomes the binding object: a 16-byte tag is `2^-128` per candidate and
@@ -218,9 +221,8 @@
 //!    three entry points that run the witness — `encrypt`, `decrypt` and
 //!    `decrypt_in_place_detached` — not in `src/witness.rs`, which contains no `Choice` and
 //!    no `Result` at all: it computes a tag and hands it back, and this module compares it.
-//!    (`encrypt_in_place_detached` has no witness code; an earlier revision of this sentence
-//!    named it and cited a `ct_eq` that is not there.) An earlier revision of this list said
-//!    "`witness`'s `Choice`/`Result` handling", which described code that does not exist
+//!    (`encrypt_in_place_detached` has no witness code and no `ct_eq`.) The list does not
+//!    name "`witness`'s `Choice`/`Result` handling", because that code does not exist
 //!    (`tests/ultra.rs::the_witness_shares_only_the_specification_with_the_crate` forbids
 //!    `subtle::` in that file, which is what keeps the two implementations independent).
 //!
@@ -306,9 +308,8 @@ extern crate alloc;
 // `alloc_zeroed` (fallible on purpose); `derive_tag`'s contiguous fast path tries
 // `try_reserve_exact` and falls back to the three-part hash when the allocator
 // refuses, and `locked`'s `Page::new` turns a null return into `Err(ENOMEM)` rather
-// than aborting. An earlier revision of this note said *every* allocation went
-// through `alloc_zeroed`; an audit listed the counterexamples, and the fast-path one
-// (which then used the aborting `Vec::with_capacity`) has since stopped aborting.
+// than aborting. Not *every* allocation goes through `alloc_zeroed`: the fast path
+// uses a non-aborting reservation.
 #[cfg(test)]
 use alloc::vec;
 use alloc::vec::Vec;
@@ -434,13 +435,11 @@ pub const KEY_LEN: usize = 32;
 ///
 /// # What this width does and does not buy
 ///
-/// The rationale used to read: *commitment is a collision property, so an `n`-bit tag caps it
-/// at `2^(n/2)`; 64 bytes gives exactly `2^256`, so 65 bytes gives `2^260`.* The decision was
-/// right — the tag has to be at least 32 bytes (256 bits) for the scheme to be
-/// *committing*; 32 bytes sits exactly at the 256-bit level — but
-/// the property it named was the wrong one, and the number was wrong with it. Commitment is a
-/// *target*; collisions are a separate matter where a 256-bit state, not the tag's width, sets
-/// the bound. Keyed BLAKE3's XOF output is
+/// The width is chosen for commitment, not collision resistance: an `n`-bit tag does not cap
+/// commitment at `2^(n/2)`. The tag has to be at least 32 bytes (256 bits) for the scheme to
+/// be *committing*; 32 bytes sits exactly at the 256-bit level. Commitment is a *target*;
+/// collisions are a separate matter where a 256-bit state, not the tag's width, sets the
+/// bound. Keyed BLAKE3's XOF output is
 /// `compress(cv, tail, |tail|, counter, flags | ROOT)` — a function of the **256-bit chaining
 /// value**, the final block, its length, the counter and the flags — so two inputs that agree on
 /// that state produce byte-identical tags *of any length*.
@@ -452,18 +451,17 @@ pub const KEY_LEN: usize = 32;
 ///   that is not the real one opens a given ciphertext by reproducing `subkey = HC(K′, N₁)`
 ///   under A2′,
 ///   at `≈ 2^-256` per candidate, so enumerating the whole `2^256` key space expects `≈ 1`
-///   second key (existence `≈ 0.63`; a one-output game `≈ 0.368`): key-search level. An
-///   earlier revision of this list said
-///   `2^-520` per candidate and `≈ 2^-264` over the space and attributed that to the width; it
-///   priced only the *pure tag-collision* route. What the width keeps is that that route is never
+///   second key (existence `≈ 0.63`; a one-output game `≈ 0.368`): key-search level. The
+///   `2^-520` per-candidate figure (`≈ 2^-264` over the space) prices only the *pure
+///   tag-collision* route and is not set by the width. What the width keeps is that that route is never
 ///   the cheapest one — a 32-byte tag would sit exactly at the 256-bit level, and a 16-byte one
 ///   (the short-tag SIV family's setting) would be `2^-128` per candidate. A revision therefore
 ///   cannot shorten the tag much without making the tag itself the binding object;
 /// * **collision resistance is `2^128`, not `2^260`** — the birthday bound of that chaining
 ///   value, since a colliding prefix with a held-fixed tail gives identical tags. That is the
 ///   SHA-256-collision class: still far out of reach of a practical attack, but *below* the
-///   256-bit key strength — the part of the old rationale that was simply false, and one
-///   place where a collision bound sits below the key (the attacker-chosen key and context
+///   256-bit key strength — one place where a collision bound sits below the key (the
+///   attacker-chosen key and context
 ///   routes in §4.5 are the other two);
 /// * **a *target* is still the security level away.** The state shortcut is a *birthday* search
 ///   over *pairs* of tags the adversary may both search; a tag that must be hit as given — a
@@ -598,10 +596,9 @@ const STACK_FRAME_BUDGET: usize = 16 * 1024;
 /// `enc_seed` for `derive_enc` after the decision, so wiping them ahead of it
 /// would have to wipe them on the accept path too, where they are live. What
 /// `encrypt` does guarantee is that each rejection wipes the material it has
-/// derived before returning — the same fail-closed shape, one step later. (An
-/// audit read the previously unqualified sentence back against `encrypt` and
-/// found it false as written: the wipes at the two rejection returns follow the
-/// `accept_or_reject` call they belong to.)
+/// derived before returning — the same fail-closed shape, one step later. (The
+/// wipes at the two rejection returns follow the `accept_or_reject` call they
+/// belong to, so an unqualified sentence would be false.)
 ///
 /// The two length variants are reported before any cryptography runs. That is a
 /// deliberate choice, not an oversight: message and AAD lengths are chosen by the
@@ -641,10 +638,12 @@ const STACK_FRAME_BUDGET: usize = 16 * 1024;
 #[non_exhaustive]
 pub enum Error {
     /// The plaintext (on encryption) or ciphertext (on decryption) is longer than
-    /// [`MAX_MSG_SIZE`] (256 GiB) — or, for [`decrypt_bounded`], longer than the
-    /// caller's own `max_len`.
+    /// [`MAX_MSG_SIZE`] (256 GiB) — or, for [`decrypt_bounded`] and
+    /// [`decrypt_bounded_with_aad`], longer than the caller's own ciphertext limit
+    /// (`max_len`).
     MessageTooLong,
-    /// The associated data is longer than [`MAX_MSG_SIZE`] (256 GiB).
+    /// The associated data is longer than [`MAX_MSG_SIZE`] (256 GiB) — or, for
+    /// [`decrypt_bounded_with_aad`], longer than the caller's own `max_aad`.
     AadTooLong,
     /// A buffer the operation needed could not be allocated: the ciphertext on
     /// [`encrypt`], the recovered plaintext on [`decrypt`] (and [`decrypt_bounded`]),
@@ -774,9 +773,8 @@ impl PartialEq<Vec<u8>> for Plaintext {
 
 /// Two decrypted values compare in constant time as well.
 ///
-/// This impl was missing on purpose in an earlier revision, on the reasoning that comparing
-/// two decrypted values is rarely what a caller wants. The reasoning was sound and the
-/// consequence was not: without it, `a == b` does not compile, and the fallback every caller
+/// Comparing two decrypted values is rarely what a caller wants, but omitting this impl
+/// is not the answer: without it, `a == b` does not compile, and the fallback every caller
 /// reaches for is `a.as_slice() == b.as_slice()` — a short-circuiting comparison, which is
 /// exactly the leak the rest of this file spends its constant-time budget closing. (An auditor
 /// hit the compile error while writing a test and took the fallback; that is the evidence.)
@@ -815,11 +813,10 @@ impl Drop for Plaintext {
         // capacity of exactly `n` -- the initialized part *is* the allocation. The
         // `capacity` tail is wiped anyway: `try_reserve_exact` is documented to give
         // *at least* the requested capacity, not exactly it, so a future allocator
-        // (or a constructor that grows the buffer) could leave plaintext in it. (This
-        // comment used to say `vec![0u8; n]`, which is the *infallible* allocation
-        // `alloc_zeroed` replaced -- the difference is the `Error::AllocationFailed`
-        // return rather than an abort, so a reader trusting the old text would have had
-        // the memory-exhaustion behaviour backwards.)
+        // (or a constructor that grows the buffer) could leave plaintext in it.
+        // (`alloc_zeroed`, unlike `vec![0u8; n]`, is fallible: it returns
+        // `Error::AllocationFailed` rather than aborting, so the caller sees the
+        // memory-exhaustion behaviour documented above.)
         crate::zeroize_slice(self.0.as_mut_slice());
         let (len, cap) = (self.0.len(), self.0.capacity());
         if cap > len {
@@ -965,8 +962,7 @@ impl Eq for Key {}
 ///   deliberately, with [`Key::from_bytes`], if the copy is meant to be a `Key`.
 /// * (`==` is *not* on this list: the `PartialEq` impl above means `key_a == key_b` uses
 ///   `subtle`; without that impl `==` would not compile at all, and the deref target's
-///   short-circuiting array comparison is reached only by writing `*key_a == *key_b`.
-///   An earlier revision of this comment warned that `==` would fall through to it.)
+///   short-circuiting array comparison is reached only by writing `*key_a == *key_b`.)
 impl core::ops::Deref for Key {
     type Target = [u8; KEY_LEN];
     #[inline]
@@ -1392,8 +1388,7 @@ pub mod locked {
         /// `VM_DONTDUMP` for the rest of the process's life. That is the fail-safe direction
         /// (an exclusion that outlives its use costs core-dump completeness; a secret in a
         /// core dump cannot be taken back), and it is stated here because "ignored" is
-        /// otherwise indistinguishable from "forgotten" -- an earlier revision of this doc
-        /// described only the range-ownership caveat and left this case unmentioned. The
+        /// otherwise indistinguishable from "forgotten". The
         /// condition needs `munlock` to succeed and the advice to fail, which on Linux needs
         /// an invalid address inside a range the caller asked this module to lock.
         ///
@@ -1496,9 +1491,9 @@ pub mod locked {
         ///
         /// A failure from `munlock` is otherwise ignored, as in `lock_range`: there is
         /// nothing useful a caller could do about it, and the caller is about to free or
-        /// reuse the range anyway. (An audit measured what "ignored" used to mean here: the
-        /// unlock was refused, the `MADV_DODUMP` went through regardless, and the page was
-        /// left locked *and* dumpable with the `VmLck` charge never returned.)
+        /// reuse the range anyway. (Measured: if the unlock is refused and the `MADV_DODUMP`
+        /// goes through regardless, the page is left locked *and* dumpable, with the `VmLck`
+        /// charge never returned.)
         ///
         /// # It owns the range, and clears a `VM_DONTDUMP` it did not set
         ///
@@ -1558,10 +1553,10 @@ pub mod locked {
                 // `madvise` but denies `munlock`), the advice is deliberately **not**
                 // restored: the pages stay excluded from core dumps and the `VmLck` quota
                 // stays charged, because a leaked dump exclusion is recoverable and a leaked
-                // key is not. An audit reproduced the previous shape under such a filter --
-                // it restored the advice anyway, leaving a page that was still locked and now
-                // dumpable, and the claim below ("the window in which a page is locked *and*
-                // dumpable never exists") was false there.
+                // key is not. The opposite shape (restoring the advice anyway) leaves a page
+                // that is still locked and now dumpable under such a filter, and the claim
+                // below ("the window in which a page is locked *and* dumpable never exists")
+                // would be false there.
             }
         }
 
@@ -1811,8 +1806,8 @@ pub mod locked {
             let fd = fd as usize;
             // Read to EOF rather than assuming the status text fits one 4 KiB read. `VmLck`
             // follows `Groups` and the namespace lines, so a process with many supplementary
-            // groups can push it past a single read; the old single-read version then
-            // reported `None`, which a caller cannot distinguish from the kernel refusing.
+            // groups can push it past a single read; a single-read parser would report
+            // `None`, which a caller cannot distinguish from the kernel refusing.
             let mut buf = alloc::vec::Vec::new();
             let mut chunk = [0u8; 4096];
             // Bounded like `page_size`'s read, and in the same shape: EINTR makes no
@@ -1876,7 +1871,7 @@ pub mod locked {
         /// Extract the `VmLck:` value (in bytes) from a `/proc/self/status` image.
         ///
         /// Parse bytes, not UTF-8. `comm` is writable through `prctl(PR_SET_NAME)` and
-        /// may hold non-UTF-8 bytes; decoding the whole file used to fail on those and
+        /// may hold non-UTF-8 bytes; decoding the whole file would fail on those and
         /// return `None`, indistinguishable from the kernel refusing to report. Only
         /// the `VmLck:` line is read, and only its ASCII digits are parsed. Split from
         /// `locked_bytes` so the parsing can be unit-tested with bytes a real process
@@ -1928,9 +1923,9 @@ pub mod locked {
 
             #[test]
             fn parses_vmlck_even_when_comm_is_not_utf8() {
-                // A `comm` of 0xFF 0xFE 0x80 made the old `str::from_utf8` decoding of
-                // the whole file fail, so a live, locked process reported `None` -- the
-                // same answer as "the kernel refused".
+                // A `comm` of 0xFF 0xFE 0x80 makes whole-file `str::from_utf8` decoding
+                // fail, so a live, locked process would report `None` -- the same answer
+                // as "the kernel refused".
                 let status = b"Name:\t\xff\xfe\x80\nState:\tS (sleeping)\nVmLck:\t   16 kB\n";
                 assert_eq!(parse_vmlck(status), Some(16 * 1024));
             }
@@ -2228,12 +2223,12 @@ pub mod locked {
     ///
     /// This is not an optimisation, it is what makes the lock mean anything.
     /// `mlock` is address-based: it locks the pages covering the address it is
-    /// given. An earlier version locked a `crate::Key` held in a local and then
-    /// returned `LockedKey(inner)` — and returning a 32-byte value *moves* it,
-    /// typically into the caller's frame or a return slot, so the lock was left
-    /// on the callee's dead stack slot while the live copy sat unprotected on an
-    /// unlocked page. The struct looked locked (`locked_bytes()` went up, the
-    /// test passed) and was not. Heap-allocating first means the `Page` can be
+    /// given. Locking a `crate::Key` held in a local and returning
+    /// `LockedKey(inner)` would *move* the 32-byte value, typically into the
+    /// caller's frame or a return slot, leaving the lock on the callee's dead
+    /// stack slot while the live copy sat unprotected on an unlocked page. The
+    /// struct would look locked (`locked_bytes()` goes up, the
+    /// test passes) and is not. Heap-allocating first means the `Page` can be
     /// moved as much as it likes without the key ever changing address.
     pub struct LockedKey(Page);
 
@@ -2482,8 +2477,8 @@ pub mod locked {
     impl LockedKey {
         pub(crate) fn flip_byte_for_test(&mut self, offset: usize) {
             // The whole page, not just key+tag: the unused remainder is a case the test needs
-            // to reach (a flip there must *not* be reported), and an earlier version asserted
-            // `offset < KEY_LEN + KEY_TAG_LEN` while its own doc claimed otherwise.
+            // to reach (a flip there must *not* be reported). The bound covers the whole
+            // page, not only `KEY_LEN + KEY_TAG_LEN`.
             assert!(
                 offset < self.0.len(),
                 "test offset must be inside the page ({} bytes), got {offset}",
@@ -2767,8 +2762,8 @@ fn zeroize_array<T: ZeroizePlain>(value: &mut T) {
 /// two tag keys (inner and outer), counter 1 the encryption seed.
 ///
 /// Three 256-bit values rather than one 64-byte block.  This does **not** widen the
-/// equal-material route, and an earlier revision of this comment claimed it did: all
-/// three are, for a fixed nonce, deterministic functions of the single 256-bit `subkey`,
+/// equal-material route: all three are, for a fixed nonce, deterministic functions of
+/// the single 256-bit `subkey`,
 /// so two keys that agree on the whole triple need a collision in `subkey` — a `2^128` birthday, the
 /// same order as the tag's own collision bound, **not** a 768-bit one.  What the
 /// three values buy is that no master key need enter any hash message (Thm 2's
@@ -2780,10 +2775,10 @@ fn zeroize_array<T: ZeroizePlain>(value: &mut T) {
 /// §4.5: `≈ 2^256`, a route rather than a bound).
 /// # Why this writes through the caller's slices
 ///
-/// It used to return `([u8; 32], [u8; 32], [u8; 32])`. A 96-byte aggregate return makes the
-/// compiler materialise an unnamed temporary for the return value — a copy no `zeroize_array`
-/// call can name, and therefore none can wipe — exactly the shape `derive_enc` was changed
-/// away from after a stack scan found the tail of its 44-byte return surviving a round trip.
+/// A 96-byte aggregate return would make the compiler materialise an unnamed temporary for the
+/// return value — a copy no `zeroize_array` call can name, and therefore none can wipe. A stack
+/// scan found exactly that shape for `derive_enc`'s 44-byte return, whose tail survived a round
+/// trip.
 /// Writing into the caller's buffers leaves the caller's own named locals as the only copies,
 /// and the caller already wipes them. (Not *provable* — a compiler may still spill — which is
 /// why `derive_enc`'s doc keeps the regression test as the check rather than an argument; this
@@ -2883,9 +2878,8 @@ fn blake3_keyed_multi(key: &[u8; 32], parts: &[&[u8]], out: &mut [u8]) {
     // closest split them (release keeps `k_in` whole, `k_out` short; debug keeps
     // `k_out` whole, `k_in` not at all) -- so an offline forgery still needs a
     // second source, but "which secret, how long, how many copies" is a property of
-    // the build rather than of the construction. An
-    // earlier revision of this comment said "no copy of the MAC key survives the call"
-    // without any of that.
+    // the build rather than of the construction. The claim is not simply "no copy of
+    // the MAC key survives the call"; that depends on all of the above.
     reader.zeroize();
     hasher.zeroize();
 }
@@ -2930,10 +2924,8 @@ const TAG_CONCAT_MIN: usize = 2_048;
 ///   restore the equal-material closure the single level's `K` provided: all three
 ///   derived values are, for a fixed nonce, functions of the single 256-bit `subkey`,
 ///   so giving two keys
-///   the same triple costs a `subkey` collision — a `2^128` birthday, not the
-///   768-bit one an earlier revision of this comment claimed.  In `v0.2` the
-///   `K`-in-input step made a subkey collision harmless (the tags still differed);
-///   here it is not harmless.  That is a route in the *attacker-chosen* commitment
+///   the same triple costs a `subkey` collision — a `2^128` birthday, not a 768-bit one.
+///   A subkey collision is not harmless here.  That is a route in the *attacker-chosen* commitment
 ///   game, which `SECURITY-ANALYSIS.md` §4.5 prices at `2^128` (the key route:
 ///   both openings recover the *same* plaintext); the *target* bound this crate
 ///   does claim — a given ciphertext, `≈ 2^-256` per candidate key, the `subkey`
@@ -3011,10 +3003,9 @@ fn derive_tag(
         .filter(|t| (TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT).contains(t));
     match window {
         // The contiguous buffer is a performance choice, so a refusal falls back to the
-        // three-part call instead of aborting. `Vec::with_capacity` aborts on refusal,
-        // and an earlier revision used it here with the justification "a refusal would
-        // mean the process has no memory left at all" -- an audit measured that this is
-        // false: with a budget just above the caller's own buffers, an unauthenticated
+        // three-part call instead of aborting. `Vec::with_capacity` would abort on
+        // refusal, on the false assumption that a refusal means the process has no
+        // memory left at all: with a budget just above the caller's own buffers, an unauthenticated
         // ~2 KiB input reaches this arm and the process dies with SIGABRT (core dump
         // included), which contradicts the entry points' contract that an allocator
         // refusal is `Error::AllocationFailed` rather than an abort, and skips every
@@ -3064,13 +3055,13 @@ fn derive_tag(
 ///
 /// # Why this writes through the caller's slices
 ///
-/// It used to return `([u8; 32], [u8; 12])`. Returning a 44-byte aggregate makes
+/// Returning a 44-byte aggregate would make
 /// the compiler materialise an unnamed temporary for the return value — a copy
 /// no `zeroize_array` call in this function can name, and therefore none can
 /// wipe. A stack scan (`tools/stack_residue.sh`'s method, run from a scratch copy
 /// with crate internals — neither `enc_key` nor `enc_nonce` is reachable from the
 /// public API, which is why the tool's own cases cannot search for them) found
-/// exactly that: the tail of this value, `material[16..44]` — the second
+/// exactly such a value: the tail, `material[16..44]` — the second
 /// half of `enc_key` together with the whole `enc_nonce` — survived in the frame
 /// after a full round trip, in all three build configurations. Writing into the
 /// caller's buffers leaves the caller's own named locals as the only copies, and
@@ -3232,9 +3223,9 @@ pub fn encrypt(
             // No `ciphertext` wipe on this path. The buffer comes from `alloc_zeroed` and
             // the keystream that would fill it runs *below* this return, so it is still
             // all zeros: a wipe here is `O(plaintext.len())` volatile stores on a path
-            // that must never be taken, protecting nothing. The statement that used to be
-            // here (and its copy in the `decision1` arm below) is deliberately removed
-            // rather than counted; `tests/security.rs` pins the absence so re-adding it is
+            // that must never be taken, protecting nothing. A wipe is deliberately absent
+            // here (and in the `decision1` arm below) rather than counted;
+            // `tests/security.rs` pins the absence so re-adding it is
             // a decision rather than a hygiene reflex.
             // `scrub_stack` is called on the *success* path below, after the last
             // derivation; this early return skips it, so the `witness::encrypt_tag` frame
@@ -3351,9 +3342,9 @@ pub fn encrypt_in_place_detached(
 /// still defeat both, which is the boundary the README's table states.
 ///
 /// **The second comparison is now in every configuration that builds the gates — `hardened` (the
-/// default) and everything above it — not only `dual-mac`.** It used to be
-/// gated on `dual-mac` — so the *default* build had one comparison shape and one shortened-loop
-/// fault was enough — until the costs were put side by side: this is one extra 65-byte fold,
+/// default) and everything above it — not only `dual-mac`.** Gating it on `dual-mac` would
+/// leave the *default* build with one comparison shape, where one shortened-loop
+/// fault is enough. The cost is one extra 65-byte fold,
 /// the fold alone measured at **1.4 ns** before the optimizer barrier (the barrier adds a
 /// fixed handful of instructions; together well under 0.5% of a 64-byte decryption, 1.32 us)
 /// against a measured change from
@@ -3361,7 +3352,7 @@ pub fn encrypt_in_place_detached(
 /// the default. (The `--no-default-features` build is deliberately the single-gate, single-shape
 /// baseline — it compiles neither this function nor `ct_eq_independent` — which is why the
 /// boundary is stated as "every configuration that builds the gates" rather than "every
-/// configuration": an earlier revision said the latter and the opt-out build did not satisfy it.)
+/// configuration", because the opt-out build does not satisfy the latter.)
 #[inline(always)]
 #[cfg(feature = "hardened")]
 fn second_gate_comparison(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
@@ -3432,9 +3423,8 @@ fn ct_eq_independent(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
 //
 //  * `tests/ctgrind.supp` suppresses this function and nothing else, so a
 //    secret-dependent branch anywhere else in the crate -- including inside
-//    `decrypt` and `decrypt_in_place_detached`, which an earlier revision
-//    suppressed whole and which therefore hid one -- is reported by memcheck and
-//    fails `tools/ctgrind.sh`. That script plants exactly such a branch in a
+//    `decrypt` and `decrypt_in_place_detached`, which are not suppressed -- is
+//    reported by memcheck and fails `tools/ctgrind.sh`. That script plants exactly such a branch in a
 //    throwaway copy and requires it to be caught before it reports a clean run.
 //  * the outcome is written through **two slots**, each initialised to a rejection by
 //    the caller before the call and each written by *its own* gate's flow, rather
@@ -3533,7 +3523,8 @@ fn accept_or_reject(
 /// one, and a service that trusts a length field off the wire can be made to
 /// allocate that much per request. [`decrypt_bounded`] takes a policy limit and
 /// enforces it *before* the allocation; that is the entry point for input whose
-/// length came from a network peer, and its limit covers the ciphertext, not the AAD.
+/// length came from a network peer, and its limit covers the ciphertext, not the AAD —
+/// [`decrypt_bounded_with_aad`] bounds the AAD as well, with its own limit.
 ///
 /// Returns the plaintext in a [`Plaintext`] that zeroizes on drop. A length refusal
 /// ([`Error::MessageTooLong`] or [`Error::AadTooLong`]) or an allocation refusal
@@ -3747,9 +3738,7 @@ pub fn decrypt(
 /// assert_eq!(plaintext, b"hello");
 ///
 /// // Longer than the policy: refused before any buffer is allocated. This pins the
-/// // error variant; an earlier revision of this example used `matches!` with the
-/// // rationale that `Plaintext` had no `PartialEq` against itself, which stopped
-/// // being true when that impl was added.
+/// // error variant with `matches!`.
 /// assert_eq!(
 ///     decrypt_bounded(&key, &nonce, b"", &ciphertext, &tag, 2),
 ///     Err(Error::MessageTooLong)
@@ -3769,6 +3758,57 @@ pub fn decrypt_bounded(
         return Err(Error::MessageTooLong);
     }
     decrypt(key, nonce, aad, ciphertext, tag)
+}
+
+/// [`decrypt_bounded`] with a **separate AAD limit**, both checked before the
+/// plaintext buffer is allocated.
+///
+/// [`decrypt_bounded`] bounds only the ciphertext — the plaintext-sized buffers. The
+/// AAD is caller data of an unrelated size, so reusing the ciphertext bound for it
+/// would reject a legitimate small message whose context is large. This variant takes
+/// the two policies independently: `max_len` for the ciphertext (identical in meaning
+/// to [`decrypt_bounded`]'s parameter) and `max_aad` for the associated data. An AAD
+/// longer than `max_aad` is refused with [`Error::AadTooLong`] *before* any
+/// allocation, so a service that reads the AAD off the wire — the case
+/// [`decrypt_bounded`] leaves to the caller — can bound it in the same call.
+///
+/// The two limits are independent: an input may exceed one, the other, or both. The
+/// AAD check runs here first; the ciphertext check runs inside the delegated
+/// [`decrypt_bounded`], which itself allocates nothing until both policies (and the
+/// format limit) have admitted the input.
+///
+/// ```
+/// # use xchacha20_blake3_siv::{decrypt_bounded_with_aad, encrypt, Error};
+/// # let key = [0x42u8; 32];
+/// # let nonce = [0x55u8; 24];
+/// # let (ciphertext, tag) = encrypt(&key, &nonce, b"header", b"hello").unwrap();
+/// // At most 64 KiB of ciphertext and 4 KiB of AAD.
+/// let plaintext =
+///     decrypt_bounded_with_aad(&key, &nonce, b"header", &ciphertext, &tag, 64 * 1024, 4096)
+///         .unwrap();
+/// assert_eq!(plaintext, b"hello");
+///
+/// // An AAD over its own bound is refused, before any allocation.
+/// assert_eq!(
+///     decrypt_bounded_with_aad(&key, &nonce, b"header", &ciphertext, &tag, 64 * 1024, 3),
+///     Err(Error::AadTooLong)
+/// );
+/// # Ok::<(), Error>(())
+/// ```
+#[must_use = "the returned plaintext must be handled"]
+pub fn decrypt_bounded_with_aad(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+    max_len: usize,
+    max_aad: usize,
+) -> Result<Plaintext, Error> {
+    if aad.len() > max_aad {
+        return Err(Error::AadTooLong);
+    }
+    decrypt_bounded(key, nonce, aad, ciphertext, tag, max_len)
 }
 
 /// Decrypt `buffer` in place, verifying the detached tag.
@@ -4069,8 +4109,7 @@ fn chacha20_rounds(s: &mut [u32; 16]) {
 /// The ChaCha20 state is initialized with the key, counter, and nonce.
 /// After 20 rounds, the state is added to the original state (ChaCha20's
 /// feed-forward addition -- *not* the Davies-Meyer construction, which is a
-/// block-cipher compression function and an earlier revision of this line
-/// misnamed) and serialized as a 64-byte keystream block.
+/// block-cipher compression function) and serialized as a 64-byte keystream block.
 fn chacha20_block_into(key: &[u8; 32], counter: u32, nonce: &[u8; 12], out: &mut [u8; 64]) {
     const CHACHA_CONST: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
 
@@ -4104,9 +4143,9 @@ fn chacha20_block_into(key: &[u8; 32], counter: u32, nonce: &[u8; 12], out: &mut
     }
 
     // Side-channel hygiene: wipe the key-derived state in place. It has to be these
-    // locals themselves -- an earlier version wrote `let mut orig = orig;
-    // zeroize_array(&mut orig);`, which wipes a *copy* (`[u32; 16]` is `Copy`) and
-    // leaves the original on the stack, i.e. no wipe at all.
+    // locals themselves: `let mut orig = orig; zeroize_array(&mut orig);` would
+    // wipe a *copy* (`[u32; 16]` is `Copy`) and leave the original on the stack,
+    // i.e. no wipe at all.
     crate::zeroize_array(&mut s);
     crate::zeroize_array(&mut orig);
 }
@@ -4656,7 +4695,7 @@ mod aarch64_simd {
 ///
 /// All keystream callers differ only here: the allocating API XORs a separate
 /// plaintext buffer, the detached API XORs the buffer into itself, and subkey
-/// derivation wants raw keystream. (The public AEAD surface has five entry points,
+/// derivation wants raw keystream. (The public AEAD surface has six entry points,
 /// but each reaches the core in one of these three shapes.) Making that a value
 /// rather than a flag keeps every caller on one dispatch path, so the SIMD kernels
 /// can never be bypassed by one entry point but not another.
@@ -4925,9 +4964,9 @@ mod tests {
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,
             b'A'..=b'F' => c - b'A' + 10,
-            // Loud, not zero: a typo in a KAT literal used to decode silently as
-            // 0x0, which turned a format mistake into a numeric mismatch. (The
-            // vector still failed; only the diagnosis suffered.)
+            // Loud, not zero: decoding a typo silently as 0x0 would turn a format
+            // mistake into a numeric mismatch. (The vector still fails; only the
+            // diagnosis suffers.)
             _ => panic!("invalid hex character in a test vector: {c:#04x}"),
         }
     }
@@ -4966,9 +5005,8 @@ mod tests {
         // crate's own subkey layout: the vector uses XChaCha20-Poly1305's `0^4`
         // padding, whereas `derive_material` deliberately places `SUBKEY_DOMAIN`
         // ("XSIV") there instead — see `test_subkey_domain_occupies_nonce_not_counter`
-        // for that.  An earlier version of this comment claimed the vector was
-        // "exactly our subkey derivation", which stopped being true when the
-        // domain constant was introduced.
+        // for that.  The vector is not "exactly our subkey derivation": the domain
+        // constant makes the layouts differ.
         let key = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
         let iv = hex("404142434445464748494a4b4c4d4e4f5051525354555657");
         let expected = hex("7b191f80f361f099094f6f4b8fb97df847cc6873a8f2b190dd73807183f907d5");
@@ -5003,8 +5041,7 @@ mod tests {
     // §2.2.1 vector and BLAKE3's official keyed vectors before it emits anything,
     // so it is not merely a restatement of
     // this code.  (The draft's §A.2.1 and §A.3.1 vectors are pinned by the KAT
-    // tests below rather than by the reference; an earlier revision of this
-    // comment credited the reference with all three draft vectors.)
+    // tests below rather than by the reference.)
 
     #[test]
     fn test_xchacha20_blake3_siv_kat_draft_key() {
@@ -5037,9 +5074,8 @@ mod tests {
     fn test_xchacha20_blake3_siv_kat_c2sp_key() {
         // A published c2sp.org/chacha20-poly1305-siv test-vector key (see `standard.txt`),
         // with that vector's 16-byte nonce in the first 16 nonce bytes and a fixed suffix
-        // in the last 8; exercises the empty-AAD path. (The sentence here used to read
-        // "test-vector key in the first 16 nonce bytes", which put the key in the wrong
-        // place: the key is the `key` array, the vector's nonce is what starts the nonce.)
+        // in the last 8; exercises the empty-AAD path. (The key is the `key` array, not
+        // part of the nonce; the vector's nonce starts the nonce.)
         let key: [u8; 32] = hex("1a1ea9537ef6e0587ac4d36d4c73e07b1526e18bf5bb008f63e4a49b2178a8d2")
             .try_into()
             .unwrap();
@@ -5127,11 +5163,9 @@ mod tests {
     /// length sweep; `test_simd_matches_scalar_counters` below is the counter
     /// sweep, at a subset of these lengths. Together they cover every length in
     /// that contiguous range at one counter and several counters at several
-    /// lengths, not the full cross product — an earlier revision of this comment
-    /// said "every length and counter" while neither test crossed the two.) An
-    /// earlier revision of the loop swept `0..=600` and then jumped to 1023, so
-    /// `601..=1022` were covered by no sweep in this pair; the loop now runs to
-    /// 2046 (the sampled points carry 2047..=2049), which costs about 2 MB of
+    /// lengths, not the full cross product.) The loop runs to
+    /// 2046 (the sampled points carry 2047..=2049) without a gap: `601..=1022` are
+    /// covered, which costs about 2 MB of
     /// keystream in total, and this doc says what is actually swept rather than
     /// "every length".
     #[test]
@@ -5362,9 +5396,7 @@ mod tests {
     /// the same dispatcher, so a kernel that is wrong in the same way on both sides
     /// still round-trips. The ciphertext is therefore recomputed here from
     /// `chacha20_block` (scalar, and anchored by the KATs) after re-deriving the
-    /// per-message key and nonce with the crate's own derivation. An earlier
-    /// revision of this comment claimed the recomputation while the body only
-    /// round-tripped.
+    /// per-message key and nonce with the crate's own derivation.
     #[test]
     fn test_aead_large_simd_path_roundtrip() {
         let key = [0x12u8; 32];
@@ -5419,9 +5451,8 @@ mod tests {
     /// A no-AVX2 x86_64 host was part of the original measurement (SSE2 only) but
     /// has no committed runner here, so it is not counted as a reproducible entry
     /// point; the SSE2 loop is covered by `test_x86_simd_kernels_match_scalar`
-    /// wherever the host can execute it. An earlier revision of this list named
-    /// `qemu-x86_64 -cpu Nehalem`, which no script or CI job in this repository
-    /// runs.
+    /// wherever the host can execute it. `qemu-x86_64 -cpu Nehalem` is not listed
+    /// because no script or CI job in this repository runs it.
     ///
     /// CI runs this test under qemu on aarch64, i686, powerpc64 and riscv64, so a
     /// change that makes one backend disagree with the others fails there rather
@@ -5503,15 +5534,13 @@ mod tests {
     // ── Zeroization, round trip and byte-flip checks (XChaCha20, 24-byte nonce) ──
     //
     // The property-based tests proper live in `tests/security.rs` (proptest); these
-    // are deterministic regression checks, which an earlier section title called
-    // "Property-based" while nothing here used a generator.
+    // are deterministic regression checks; nothing here uses a generator.
     /// Zeroization must clear *every* byte, including the leading bytes of a
     /// buffer that is not `usize`-aligned.
     ///
-    /// Regression guard: the previous implementation started its chunked loop
-    /// at the offset of the first aligned byte, so a buffer that was not
-    /// 8-byte aligned kept its first `8 - (addr % 8)` bytes intact — silently
-    /// leaving secret material un-wiped.
+    /// Regression guard: the chunked loop must start at byte 0, not at the first
+    /// aligned byte; otherwise a buffer that is not 8-byte aligned keeps its first
+    /// `8 - (addr % 8)` bytes intact — silently leaving secret material un-wiped.
     #[test]
     fn test_zeroize_covers_unaligned_prefix() {
         // Slice form, every possible misalignment.
@@ -5627,10 +5656,9 @@ mod tests {
     ///
     /// This is the property "nonce-misuse resistant" actually names, and the one a
     /// test can check: SIV derives the per-message key from the tag, so a ciphertext
-    /// authenticates only under the tag that was computed for it. The previous
-    /// version of this test asserted that two *nonces* give two tags -- nonce
-    /// sensitivity, which every correct AEAD has and which says nothing about what
-    /// happens when a nonce is reused.
+    /// authenticates only under the tag that was computed for it. Two *nonces*
+    /// giving two tags is nonce sensitivity, which every correct AEAD has and which
+    /// says nothing about what happens when a nonce is reused.
     #[test]
     fn test_message_swap_under_a_reused_nonce_is_rejected() {
         let key = [0u8; 32];
@@ -5748,11 +5776,11 @@ mod tests {
         // reproducing the 256-bit subkey, at ~2^-256 per candidate, so the whole 2^256
         // key space expects ~1 second key. What the width keeps is that its own route --
         // a candidate whose subkey misses yet whose tag still lands on the published tag
-        // (2^-|T| per candidate) -- is never the cheapest one. (An earlier comment here said "the birthday bound
-        // caps commitment at 2^(n/2) bits", which is the rationale §4.5 falsifies --
+        // (2^-|T| per candidate) -- is never the cheapest one. "The birthday bound
+        // caps commitment at 2^(n/2) bits" is not the right model --
         // commitment is not a birthday problem, and the tag's birthday is 2^128 over
         // its 256-bit chaining value regardless of width. See `SECURITY-ANALYSIS.md`
-        // §4.5 and the README's "Security level".)
+        // §4.5 and the README's "Security level".
         assert_eq!(TAG_LEN, 65);
     }
 
@@ -6085,8 +6113,8 @@ mod tests {
         let key = [0x5Au8; KEY_LEN];
 
         // (a) a flip in the key itself, at every key byte. A single fixed offset is not
-        // enough: an audit narrowed `integrity_tag` to `key[..8]`, and the old byte-7 flip
-        // still passed while bytes 8..31 were not covered.
+        // enough: narrowing `integrity_tag` to `key[..8]` leaves a byte-7 flip passing
+        // while bytes 8..31 are not covered.
         for off in 0..KEY_LEN {
             match crate::locked::LockedKey::new(&key) {
                 Ok(mut k) => {
@@ -6448,9 +6476,8 @@ mod tests {
     // hand-written composition can have: an input that never reaches the output
     // (a stuck region), an input that only reaches it after the first block, or a
     // keystream block reused in place of a fresh one.  It is **not** a regression
-    // test for the ChaCha20 round function or counter: an earlier revision of this
-    // paragraph claimed a missing round failed these, and mutation showed it stayed
-    // green (the tag still varies with the message, so the derived keystream does
+    // test for the ChaCha20 round function or counter: mutation showed a missing
+    // round leaves these green (the tag still varies with the message, so the derived keystream does
     // too).  The rounds are anchored by the KATs, which do fail on that mutation.
 
     /// Count differing bits between two equal-length byte slices.
@@ -6467,7 +6494,7 @@ mod tests {
     /// of its input (or a keystream that reused a block) would show up as a
     /// stuck region and fail the lower bound.
     ///
-    /// **What this does not cover**, despite an earlier revision's phrasing: it is
+    /// **What this does not cover**: it is
     /// not a regression test for the ChaCha20 round function or the block counter.
     /// Measured by mutation: corrupting `chacha20_block`'s round constant leaves this
     /// test green (the derived keys still vary with the message, so the tag still
@@ -6492,8 +6519,8 @@ mod tests {
         assert_ne!(tag0, tag1);
         // Per 64-byte block, not only over the whole message. A stuck 64-byte region
         // in a 256-byte message leaves 192 bytes moving at ~50% -- 37.5% of the whole,
-        // which passed the old 25% bound (measured by fixing the last block). A block
-        // that ignores the input now fails on its own.
+        // which passes a 25% bound (measured by fixing the last block). A block
+        // that ignores the input fails on its own.
         for (i, (a, b)) in ct0.chunks(64).zip(ct1.chunks(64)).enumerate() {
             let bits = differing_bits(a, b);
             assert!(
@@ -6686,7 +6713,7 @@ mod tests {
     #[test]
     fn test_random_fill_covers_whole_buffer() {
         // A *per-position, across-fills* rule, not a count and not "no byte equals the
-        // sentinel". Two earlier revisions each missed one end of the defect:
+        // sentinel". A weaker rule misses one end of the defect:
         //
         //   * `any(...)` accepted a `fill` that wrote a single byte -- the test named
         //     "whole buffer" could not see the defect it was named for;
@@ -6852,9 +6879,9 @@ mod tests {
     /// Every one of the 65 tag bytes must influence the ciphertext.
     ///
     /// The ciphertext is derived from the tag, and the tag is what carries the
-    /// commitment. The previous construction consumed only `tag[0..28]`, leaving
-    /// `tag[28..32]` unable to affect the ciphertext at all; `derive_enc` now
-    /// takes the whole tag, so all 520 bits are committed to.
+    /// commitment. `derive_enc` takes the whole tag; consuming only `tag[0..28]`
+    /// would leave `tag[28..32]` unable to affect the ciphertext at all. All 520
+    /// bits are committed to.
     #[test]
     fn test_every_tag_byte_reaches_the_ciphertext() {
         let enc_seed = [0x77u8; 32];
@@ -6990,16 +7017,15 @@ mod tests {
     /// The bit flipped rotates with the byte position (`1 << (pos % 8)`), so all eight
     /// bit positions occur across the sweep rather than bit 0 of every byte. It is one
     /// bit per byte, not every (byte, bit) pair: byte 0 gets bit 0, byte 8 bit 0 again.
-    /// (An earlier revision flipped `^= 1` at every position and its doc still said
-    /// "any bit", which the sweep did not test.)
+    /// Flipping `^= 1` at every position would not test "any bit".
     #[test]
     fn test_tag_covers_every_aad_and_message_byte() {
         let key = [0x71u8; 32];
         let nonce = [0x93u8; NONCE_LEN];
         let aad: Vec<u8> = (0..200u32).map(|i| (i % 256) as u8).collect();
         // Past BLAKE3's 1024-byte chunk boundary. The default build has no other
-        // per-position message sweep: truncating the message to 1024 bytes used to
-        // leave this test green and was caught only by the boundary digest (and by
+        // per-position message sweep: truncating the message to 1024 bytes would
+        // leave this test green and be caught only by the boundary digest (and by
         // `ultra`'s witness), so positions above 1024 are covered here.
         let msg: Vec<u8> = (0..1100u32).map(|i| (i % 251) as u8).collect();
 
@@ -7031,12 +7057,10 @@ mod tests {
     /// It also pins that *no master key is in either message*: a revision that
     /// put `K` back into the inner input would change `X` and fail here.
     ///
-    /// An earlier version of this test flipped one input byte and required all
-    /// 65 tag bytes to move. That is *probabilistic* — a single fixed byte
-    /// collision has probability 2^-8, so with 65 comparisons per case the test
-    /// had roughly a 22% chance of failing spuriously, and it did (tag byte 6 of
-    /// a real tag happened to be equal). It was replaced rather than loosened,
-    /// because exact equality is both stronger and deterministic.
+    /// Flipping one input byte and requiring all 65 tag bytes to move is
+    /// *probabilistic* — a single fixed byte collision has probability 2^-8, so
+    /// with 65 comparisons per case such a test has roughly a 22% chance of
+    /// failing spuriously. Exact equality is both stronger and deterministic.
     #[test]
     fn test_tag_matches_blake3_over_the_documented_input() {
         let k_in = [0x5Au8; 32];
@@ -7129,9 +7153,6 @@ mod tests {
 
     /// The length guard, tested directly.
     ///
-    /// (A truncated paragraph about `derive_tag`'s two hash call shapes used to sit
-    /// above this test — the test it described moved and kept its own copy of that
-    /// explanation, leaving the orphan glued to this one.)
     ///
     /// **64-bit only, and that is the point**: on a 32-bit target every possible
     /// `usize` is below `MAX_MSG_SIZE` (2^38), so the guard cannot fire at all and
@@ -7400,10 +7421,10 @@ mod tests {
     }
     /// `dual-mac` must actually add a second, independent tag derivation.
     ///
-    /// This is the *behavioural* form of what `tests/ultra.rs` used to assert by
-    /// grepping the source for `#[cfg(feature = "dual-mac")]` -- a string that is
-    /// present in every configuration, so that assertion could not fail even if
-    /// the feature turned on nothing.  Counting the derivations through the
+    /// This is the *behavioural* form of the check: grepping the source for
+    /// `#[cfg(feature = "dual-mac")]` cannot fail, because that string is
+    /// present in every configuration even if the feature turns on nothing.
+    /// Counting the derivations through the
     /// crate's own instrumentation observes the compiled artefact instead: one
     /// derivation to encrypt, and one for the decryption without the feature,
     /// two with it.
@@ -7458,9 +7479,8 @@ mod tests {
     /// which never see the message keystream); the tests that do move — the KATs'
     /// pinned ciphertexts and the boundary-corpus digest — report only that some
     /// ciphertext byte changed, not that the two ChaCha20 uses now coincide. This test
-    /// names the site. (An earlier revision led with "make
-    /// `derive_enc` ignore the tag"; that alone does *not* collapse them, since the two
-    /// keystreams are keyed differently to begin with.)
+    /// names the site. ("Make `derive_enc` ignore the tag" alone does *not* collapse
+    /// them, since the two keystreams are keyed differently to begin with.)
     ///
     /// This test computes both keystreams for a spread of `(key, nonce, message)` triples
     /// and requires them to differ. It cannot prove the general statement; it pins the

@@ -227,7 +227,7 @@ void blake3_compress_xof(const uint32_t cv[8],
 void blake3_xof_many(const uint32_t cv[8],
                      const uint8_t block[BLAKE3_BLOCK_LEN],
                      uint8_t block_len, uint64_t counter, uint8_t flags,
-                     uint8_t out[64], size_t outblocks) {
+                     uint8_t *out, size_t outblocks) {
   if (outblocks == 0) {
     // The current assembly implementation always outputs at least 1 block.
     return;

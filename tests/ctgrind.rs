@@ -8,11 +8,10 @@
 //! Both classes are measured here rather than assumed, by the negative control
 //! below: `secret_dependent_branch` (a branch on a poisoned byte) and
 //! `secret_dependent_index` (a load whose *address* comes from one) each produce a
-//! `COUNT_ERRORS` delta of 1 under valgrind. An earlier revision of this header,
-//! and of `secret_dependent_branch`'s doc, said the opposite for the index case --
+//! `COUNT_ERRORS` delta of 1 under valgrind. The opposite claim for the index case --
 //! that memcheck "tolerates undefined values flowing into address arithmetic" and
 //! that `TABLE[poisoned as usize]` is not reported, attributing that to a
-//! measurement in `secret_dependent_branch`, which only ever branched. Measured
+//! measurement in `secret_dependent_branch`, which only ever branched -- is wrong. Measured
 //! with this file's own client-request code on valgrind 3.26.0, at
 //! `-C opt-level=2/3`: the load is reported as `Use of uninitialised value of size
 //! 8`, attributed to the function doing the load, with delta 1. The two shapes

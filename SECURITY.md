@@ -37,7 +37,8 @@ Anything that breaks the properties claimed in `README.md`:
   not in `src/witness.rs`, which has no `Choice`), as one of the three secret-dependent
   branches it tolerates, and documents why it reveals no key bit under no-fault operation;
 - a reachable panic from attacker-controlled input. Allocation is a caller policy:
-  `decrypt_bounded` bounds the ciphertext, not the AAD, and capacity planning is
+  `decrypt_bounded` bounds the ciphertext and `decrypt_bounded_with_aad` bounds the
+  AAD too, but the *values* of those limits are the caller's, and capacity planning is
   explicitly out of scope (see below);
 - unsoundness in the `unsafe` blocks — see `README.md` for what Miri, Kani and the
   sanitizer runs cover, and note that every block carries a `// SAFETY:` comment

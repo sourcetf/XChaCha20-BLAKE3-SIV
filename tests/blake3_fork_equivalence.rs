@@ -37,16 +37,16 @@ fn platforms_to_test() -> Vec<Platform> {
                 .flatten(),
         );
     }
-    // `detect()` includes AVX-512 only on a CPU that supports it, and a hosted runner
-    // may not; naming the checked constructor explicitly means the 8-wide peel is
-    // exercised whenever the host can execute it, rather than silently skipped.
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        not(feature = "pure")
-    ))]
-    {
-        platforms.extend(Platform::avx512());
-    }
+    // AVX-512 is deliberately not added by name here: `Platform::detect()` above already
+    // returns the AVX-512 kernel whenever it is both compiled in and executable on this
+    // host (it is the widest case `detect` checks first), so a `Platform::avx512()` entry
+    // would never add a backend that `detect()` did not already include. Naming it also
+    // broke the build in the supported no-C-compiler fallback: that constructor only exists
+    // under `#[cfg(blake3_avx512_ffi)]`, which the fork's build script omits when it falls
+    // back to the portable Rust backends, while the test's `not(feature = "pure")` gate does
+    // not track that (BLAKE3 can fall back with `pure` off, e.g. on a host with no C
+    // compiler). The 8-wide AVX-512 peel is still exercised on every host that can run it,
+    // through `detect()`.
     platforms
 }
 
@@ -428,6 +428,30 @@ fn hash_many_counter_wraps_at_u64_max() {
             );
         }
     }
+}
+
+/// `Platform::hash_many` is a safe function whose only length control is the const
+/// generic `N`. Every kernel reads whole 64-byte blocks, and the AVX2/AVX-512 assembly
+/// over-reads when `N = 0`, so a full SIMD group of empty inputs used to reach the
+/// kernels and read past each slice (upstream 1.8.9 adds the same assertion). The
+/// guard-page tests below cover non-zero widths; this is the `N = 0` case.
+#[test]
+#[should_panic(expected = "at least one block")]
+fn hash_many_rejects_zero_byte_inputs() {
+    let empty: [u8; 0] = [];
+    let degree = Platform::detect().simd_degree();
+    let inputs: Vec<&[u8; 0]> = (0..degree).map(|_| &empty).collect();
+    let mut out = vec![0u8; degree * 32];
+    Platform::detect().hash_many(
+        &inputs,
+        &[0u32; 8],
+        0,
+        IncrementCounter::Yes,
+        0,
+        0,
+        0,
+        &mut out,
+    );
 }
 
 /// The vendored fork must be reached through a `path` dependency edge, not resolved from

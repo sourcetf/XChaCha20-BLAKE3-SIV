@@ -69,9 +69,9 @@ fn timing_guard() -> std::sync::MutexGuard<'static, ()> {
 // directly — and one hard fact about this host has to be stated up front,
 // because it bounds what these tests can conclude:
 //
-//   **`Instant::now()` costs ~35 ns here** (re-measured; an earlier revision of
-//   this file said ~40,000 ns, which was wrong by three orders of magnitude and
-//   made the screen look far weaker than it is). `_rdtsc` would add ~7 ns on top of
+//   **`Instant::now()` costs ~35 ns here** (re-measured; a figure of ~40,000 ns
+//   would be wrong by three orders of magnitude and would make the screen look far
+//   weaker than it is). `_rdtsc` would add ~7 ns on top of
 //   that and is not used. The tests print the resolution they achieve: a few to a
 //   few tens of ns/op (the tag test's doc records the measured range, ~8-57 ns/op,
 //   and this file's own last release run at 24 ns/op for that test; ~168 ns/op under
@@ -117,8 +117,8 @@ fn timing_guard() -> std::sync::MutexGuard<'static, ()> {
 // constant-time comparison is clock-free and lives elsewhere: `tools/ctgrind.sh`,
 // which is blocking in the Deep checks (`verify.sh --deep`/`--all`, where a skip is
 // fatal, and the `Deep checks` workflow's ctgrind job), plus the instruction-level
-// sweep in `tools/fi_instruction.sh`. An earlier revision of this comment claimed
-// "hundreds of ns ... visible even here", which the tag test's own doc contradicts.
+// sweep in `tools/fi_instruction.sh`. "Hundreds of ns ... visible even here" would
+// contradict the tag test's own doc.
 
 /// Operations per timed sample: enough that the clock's own cost is a small
 /// fraction of a sample, which at tens of nanoseconds per call is already true.

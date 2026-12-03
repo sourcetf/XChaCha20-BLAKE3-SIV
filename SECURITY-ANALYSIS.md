@@ -97,10 +97,10 @@ Two structural remarks that the rest of the document depends on:
 * the tag is computed in **two levels** (the NMAC shape), and **no hash message contains `K`**:
   the inner hash absorbs the public context under `k_in`, the outer turns that digest into the
   tag under `k_out`. SIV does not require this, and it is what makes the tag's PRF/collision
-  claim an ordinary keyed-BLAKE3 cascade (§3, Thm 2) rather than a key-dependent-input step. An earlier
-  revision (`v0.2`) used a *single* level with `K` in its input, which bound the key more directly
-but needed an assumption — L3.6 — that no reduction covered; §2.1 records the change. The
-equal-material route the old layout closed is **not** closed here: all three separate derived
+  claim an ordinary keyed-BLAKE3 cascade (§3, Thm 2) rather than a key-dependent-input step. A
+  single level with `K` in its input would bind the key more directly
+but needs an assumption — L3.6 — that no reduction covers; §2.1 records the change. The
+equal-material route is **not** closed here: all three separate derived
 values (`k_in`, `k_out`, `enc_seed`) are, for a fixed nonce, functions of the single 256-bit
 `subkey` (the 96-bit `sn` is fixed too), so it is a `2^128` subkey birthday in the
 attacker-chosen game (§4.5/§4.10), not a structural win.
@@ -176,9 +176,9 @@ that is not about a primitive, and it is the one that is fully discharged here. 
 checked from the other side by Kani, see §7.)
 
 **A5 (standard model).** No related-key, nonce-respecting-only, or quantum-model claims are made
-here except where §6 or §8.1 states them explicitly. An earlier revision of this construction also
+here except where §6 or §8.1 states them explicitly. The single-level construction also
 declared one *correlation* — the master key both keyed the tag derivation and appeared in the
-tag's input — as L3.6. Revision `v0.3` removed it: the tag is now two levels (NMAC-shaped) and no
+tag's input — as L3.6. The two-level tag removes it (NMAC-shaped) and no
 hash message contains the master key, so the tag/encryption assumptions are A1–A4; the target
 key-commitment statements additionally use A2′. §2.1 keeps L3.6 and its separation as the record
 of *why* that revision was made.
@@ -355,7 +355,7 @@ value the reduction is not given. (Concretely: the reduction's oracle is `B3(k*,
 uniform and unknown; to answer a query it must build `D(K) ‖ … ‖ K ‖ …`, which needs `K`, and
 `D` is not invertible without `K`.)
 
-What a separation can show here is narrower than an earlier revision of this paragraph claimed.
+What a separation can show here is narrower than it may appear.
 Take any keyed hash `B3'` that is L3.3-secure but *notices* its input: `B3'(k, x) = 0` if `k`
 occurs in `x`, and `B3(k, x)` otherwise. For a fixed query string that function is still a PRF —
 the bad event is that the key occurs anywhere in `x`, at most `|x|` starting positions, so it
@@ -564,8 +564,7 @@ subkey event dominates; (c) **768 bits of output is not 768 bits of entropy, and
 distinction matters here**: the triple is a deterministic function of `(subkey, sn)`, with the
 256-bit subkey as the bottleneck, so an adversary who searches *keys* finds two that agree on the whole triple
 at a `2^128` subkey birthday over a `2^256` key space — the same order as the tag's own `2^128`
-collision bound, **not** a `2^384` event. (An earlier revision of this document claimed
-`2^384`; the triple has no more entropy than the subkey, and the codomain width is irrelevant
+collision bound, **not** a `2^384` event. (The triple has no more entropy than the subkey, and the codomain width is irrelevant
 when the domain is 256 bits.) This is the route into the *attacker-chosen* commitment game
 discussed in §4.5, and it is the reason the two-level tag is not, by itself, a commitment
 improvement over `v0.2` — see Thm 2's commitment bullet.
@@ -631,8 +630,7 @@ they are stated separately:
   tag**: the attempt succeeds with probability `≈ 2^-256` per candidate key, and enumerating the
   whole `2^256` key space expects `≈ 1` second key — *existence* `P(≥ 1) = 1 − e^-1 ≈ 0.63` — i.e.
   key-search level; a game that requires the adversary to output one key different from `K₁`
-  without being given `K₁` wins with `E[N/(1+N)] = e^-1 ≈ 0.368` (an earlier revision quoted `0.63`
-  for both). (The
+  without being given `K₁` wins with `E[N/(1+N)] = e^-1 ≈ 0.368`. (The
   *pure tag-collision* route — a candidate whose `subkey` misses and whose computation still
   lands on the published `T₁` — is `2^-520` per candidate and is dominated by it. An earlier
   revision of this bullet quoted that one alone, as
@@ -649,8 +647,7 @@ they are stated separately:
   and `2^520` does not describe that game. **Its bound is not derived here** — §4.5, "The two
   commitment games", keeps the two apart and prices the salamander's cheapest known construction
   at the key-search level (`≈ 2^256`): a construction, not a bound. What keeps a *chosen*-key
-  search from being cheaper **is not** the width of the derived material, and an earlier revision
-  of this document said it was. The route is a search over keys the adversary chooses for two that agree
+  search from being cheaper **is not** the width of the derived material. The route is a search over keys the adversary chooses for two that agree
   on the **whole** derived material (`k_in`, `k_out`, `enc_seed`), which gives equal tags and equal
   keystreams — one ciphertext opening under both, to the *same* plaintext (the bullet below is
   about exactly that qualification). Through `v0.2` the single-level tag defeated that
@@ -658,10 +655,9 @@ they are stated separately:
   *different tags*, at the price of L3.6. The two-level tag does not bind `K`, and deriving three
   values instead of one does **not** compensate, because all three are functions of the single
   256-bit `subkey` (Thm 1, consequence (c)): the route is a `subkey` collision at a `2^128`
-  birthday, the same order as the tag's own collision bound — **not** the `2^384` an earlier
-  revision claimed.
-* **What that route does and does not give, stated precisely**, because an earlier revision of
-  this bullet called it "a complete salamander at `2^128`" and that overstates it. Equal derived
+  birthday, the same order as the tag's own collision bound — **not** `2^384`.
+* **What that route does and does not give, stated precisely**: "a complete salamander at
+  `2^128`" overstates it. Equal derived
   material means equal keystreams, so the two keys decrypt the one ciphertext to the *same*
   plaintext. What falls at `2^128` is therefore **key commitment** — one `(C, T)` valid under two
   distinct keys, complete and immediate — and it is **not** a *salamander* in the literature's
@@ -676,8 +672,8 @@ they are stated separately:
   equation becomes `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`. Equal tag keys make the second tag
   `G(k_out, X(k_in₂, M₂))`, so equal tags reduce to equal **256-bit inner digests**; each
   candidate hits that with probability `2^-256`, ≈`2^256` candidates find one, and `KS₁ ≠ KS₂`
-  generically gives `M₁ ≠ M₂`. An earlier revision of this bullet *searched* the 520-bit tag
-  space for the fixed point, `≈ 2^520` — an overestimate by `2^264`, because choosing the message
+  generically gives `M₁ ≠ M₂`. Searching the 520-bit tag
+  space for the fixed point costs `≈ 2^520` — an overestimate by `2^264`, because choosing the message
   chooses the tag: only the digest is searched. It is not a proof that `2^256` is optimal, and
   this document does not claim one; what it establishes is that the salamander's object is the
   same 256-bit digest as every other route here, so the route sits at the key-search level. So
@@ -769,17 +765,16 @@ query can be computed **offline under a guessed key** `K′`, and it is accepted
 bullet (§3, §4.5; the `subkey` reproduction is the key-direction assumption A2′) — while the
 alternative is a **fresh-tag guess** at `2^-520` (a PRF output hit directly, at a point
 determined by the guessed `T` itself). The displayed bound keeps both routes, `q·2^-256` and
-`q·2^-520`; the fresh-tag term is dominated and may be omitted. An earlier revision printed
-only `q·2^-520` and called it the per-query bound; the key-guess route dominates it. The
+`q·2^-520`; the fresh-tag term is dominated and may be omitted. Printing
+only `q·2^-520` as the per-query bound would omit the key-guess route, which dominates it. The
 **strength**
 headline is unaffected: it is the minimum of the two, `min(2^256 key search, 2^520 tag guess) =
 2^256`, and the key-guess route is a key search.
 
-An earlier revision of this document wrote `Adv^{A3} + Adv^{L3.6}` in place of `3·Adv^{A3}` and
-`q²/2^521` in place of `q²/2^257`. The `q²/2^521` treated the 65-byte tag as 65 independent
-random bits, which §4.5 shows it is not; the `Adv^{L3.6}` was the *v0.2* tag's extra assumption,
-now removed rather than priced. Both corrections lower nothing that was not already lower: the
-`q²/2^257` term is `2^-129` at `q = 2^64`.
+The bound uses `3·Adv^{A3}` and `q²/2^257`. `q²/2^521` would treat the 65-byte tag as 65 independent
+random bits, which §4.5 shows it is not; `Adv^{L3.6}` would price the single-level tag's extra
+assumption, which the two-level tag removes. Neither change lowers anything that was not already
+lower: the `q²/2^257` term is `2^-129` at `q = 2^64`.
 
 *Proof (reduction chain, five hops).*
 
@@ -817,8 +812,8 @@ now removed rather than priced. Both corrections lower nothing that was not alre
    `2^-520` tail). The pure alternative — no key guess at all — is a **fresh-tag guess**,
    `2^-520`, a PRF output hit directly. So the
    per-query acceptance is at most `2^-256 + 2^-520`, i.e. `q · 2^-256 + q · 2^-520` over `q`
-   queries, and the key-guess term dominates. (An earlier revision quoted the `2^-520` route
-   alone and called it the per-query bound.) Hitting a tag the oracle already produced is a
+   queries, and the key-guess term dominates. (Quoting the `2^-520` route
+   alone would understate the per-query bound.) Hitting a tag the oracle already produced is a
    *target* as well, and the chaining-value shortcut of §4.5 does not apply: it makes pairs of
    *searchable* tags collide cheaply, and here the value to hit is fixed by someone else. The
    self-referential dependence `M'(T)` does not help: inverting it is as hard as inverting the
@@ -965,8 +960,8 @@ Adv^{priv}_{multi}(Q, q) ≤ Q · Adv^{priv}_{single}(q),      Adv^{auth}_{multi
 so Thm 4's bound gains the factor `Q` on every term, and in particular the collision term becomes
 `Q · q²/2^257`. At `Q = 2^32` devices and `q = 2^32` messages each — 2^64 messages in total, well
 past any real deployment — that is `2^(32+64-257) = 2^-161`, and the forgery term is dominated
-by the key-guess route, `Q·q·2^-256 = 2^-192` (an earlier revision quoted the fresh-tag-guess
-route alone, `Q·q·2^-520 = 2^-456`, which is not the leading term): the multi-user loss is not
+by the key-guess route, `Q·q·2^-256 = 2^-192` (the fresh-tag-guess
+route alone, `Q·q·2^-520 = 2^-456`, is not the leading term): the multi-user loss is not
 what a deployment size costs.
 
 Two things do *not* follow that factor, and one that does is worth naming separately:
@@ -1072,9 +1067,9 @@ does not rely on that: even a Merkle–Damgård MAC under this encoding would be
 
 ### 4.5 Tag width, and the numbers it does and does not buy
 
-**What was claimed, and why it was wrong.** The rationale used to read: *commitment is a
+**What the width does not do.** The rationale *commitment is a
 collision property, so an `n`-bit tag caps it at `2^(n/2)`; 64 bytes gives exactly `2^256`, so
-65 bytes gives `2^260`.* Two things are wrong with that. It treats commitment as a birthday
+65 bytes gives `2^260`* is wrong in two ways. It treats commitment as a birthday
 problem, where a commitment attack must hit the tag *it published* and is therefore a target
 (see the commitment bullet of Thm 2) — the argument names the wrong property even though its
 conclusion, "the tag must be wider than 32 bytes", is right for a different reason, given
@@ -1135,10 +1130,10 @@ margin** (the model-dependent BHT row below is the one exception, at ≈`2^85`).
 | Quantum: BHT collision finding on the 256-bit state | ≈`2^85` — model-dependent (it needs large quantum memory), and a property of *any* 256-bit state, SHA-256's collisions included; see the note below |
 
 **The two commitment games, kept apart — and the one priced by construction rather than by a
-bound.** Two different games are both called "commitment", and they do not share a number. An
-earlier revision of this document put the literature's names (`CMT-1`/`CMT-3`, invisible
-salamanders) next to a `2^520` and left the reader to assume the number belonged to the named
-game. It does not — and, as the first bullet below now records, `2^520` is not the *target*
+bound.** Two different games are both called "commitment", and they do not share a number. Putting
+the literature's names (`CMT-1`/`CMT-3`, invisible
+salamanders) next to a `2^520` would let the reader assume the number belonged to the named
+game. It does not — and, as the first bullet below records, `2^520` is not the *target*
 game's number either.
 
 * **The *target* game.** The adversary is *given* a ciphertext/tag
@@ -1165,8 +1160,8 @@ is free to collect tags for `q` inputs *it chooses* and look for a **collision**
 is `q²/2^257` with birthday point **`2^128`** — the chaining-value birthday of the table's first
 row, not a 520-bit target. So the collision route that the target bound does not price is exactly
 the route the attacker-chosen game offers, at `2^128`. **What is not derived is a bound on the
-completions; each route is priced, and "the rest" is narrower than an earlier revision of this
-section said.** The completion depends on which route is being completed, and there are three:
+completions; each route is priced, and "the rest" is narrower than it may appear.**
+The completion depends on which route is being completed, and there are three:
 
 * **Two keys whose derived material agrees** (a `subkey` collision). Tags and keystreams agree,
   so the completion is *immediate*: one `(C, T)` opens under both keys to the *same* plaintext.
@@ -1201,8 +1196,8 @@ which is where a reader looking for "what would settle it" should go.
 
 **Five consequences, stated plainly.**
 
-* **The width is *not* what sets the target commitment bound — the 256-bit `subkey` is, and an
-  earlier revision of this section said otherwise.** A candidate key that is not the real one opens
+* **The width is *not* what sets the target commitment bound — the 256-bit `subkey` is.** A
+  candidate key that is not the real one opens
   a given ciphertext by reproducing the 256-bit `subkey = HC(K′, N₁)` (under A2′; that one value fixes `k_in`,
   `k_out` and `enc_seed`, and with them the derived key pair, the recovered message, the inner
   digest and the tag. So the attempt succeeds with probability `≈ 2^-256`, and enumerating the whole
@@ -1215,8 +1210,8 @@ which is where a reader looking for "what would settle it" should go.
   reached the right *decision* — a tag must not be short enough for its own guess route to become
   the binding object, which happens below 256 bits — through a *property* this construction does
   not have: the number to quote is the `subkey` preimage, `≈ 2^-256` per candidate key, not
-  `2^-520` per candidate and `≈ 2^-264` over the key space, and not the `2^260` birthday the width
-  was once claimed to set.
+  `2^-520` per candidate and `≈ 2^-264` over the key space, and not a `2^260` birthday, which the
+  width does not set.
 * **What the width does *not* buy is collision resistance**, which is `2^128` either way, forgery,
   which is `2^256` either way (bounded by key search, which no tag length raises), or the target
   commitment bound above, which is `subkey`-bound. The width is kept because the format is frozen
@@ -1273,10 +1268,10 @@ scan of every keystream call site (`tests/counter_range.rs`), and a Kani harness
 
 ### 4.7 Tag truncation
 
-An earlier revision consumed only the first 28 tag bytes in the key derivation, so the last
-four bytes of the tag could not affect the ciphertext — the commitment was nominally 256
-bits and actually 224 (that revision's tag was 32 bytes; the 65-byte tag arrived with `v0.2`,
-and the truncated derivation went with it). `derive_enc` now takes the whole tag, `test_every_tag_byte_reaches_the_ciphertext`
+Consuming only the first 28 tag bytes in the key derivation would leave the last
+four bytes of the tag unable to affect the ciphertext — commitment nominally 256
+bits and actually 224 (with a 32-byte tag; the 65-byte tag fixes the arithmetic).
+`derive_enc` takes the whole tag, `test_every_tag_byte_reaches_the_ciphertext`
 checks all 65 positions, and a Kani harness proves every byte is consumed. The same class of
 bug in the *tag* input is caught by `test_tag_covers_every_aad_and_message_byte` and by the
 Kani layout harnesses.
@@ -1416,14 +1411,13 @@ the sixth conjecture, L3.6, stated in §2.1 with its separation and its falsifie
 deliberately *not* counted as a composition hazard, because it was a statement inside a single
 primitive (no ChaCha20 object and no BLAKE3 object were related by it), which is why the sentence
 above read "no assumption that relates the two primitives" rather than "no assumption at all".
-Revision `v0.3` removes the conjunct: the two-level tag puts no `K` in any hash message, so there
-is no longer an encoding-introduced assumption, and the sentence above is now the stronger "no
-assumption of its own" in the plain sense. That removal is **not free**, and an earlier revision
-of this paragraph described it as one. The route the old layout closed — a chosen-key search for
-two keys with equal derived material, which gives one ciphertext opening under both — is closed by
-`v0.2`'s `K`-in-input step and is *not* closed by the two-level tag: for a fixed nonce, all three
-derived values are functions of the single 256-bit `subkey`, so the route costs a `2^128` subkey birthday, not the
-`2^384` an earlier revision claimed (Thm 1 consequence (c), Thm 2's commitment bullet). The
+The two-level tag removes the conjunct: no hash message contains `K`, so there
+is no encoding-introduced assumption, and the sentence above is the stronger "no
+assumption of its own" in the plain sense. That removal is **not free**: a chosen-key search for
+two keys with equal derived material, which gives one ciphertext opening under both, is *not*
+closed by the two-level tag — for a fixed nonce, all three
+derived values are functions of the single 256-bit `subkey`, so the route costs a `2^128` subkey birthday, not
+`2^384` (Thm 1 consequence (c), Thm 2's commitment bullet). The
 derivation does stay a standard cascade rather than a key-dependent-input step, which is the
 L3.6 removal; the commitment trade is the price, recorded rather than glossed.
 
@@ -1476,8 +1470,7 @@ both with the two openings sharing a plaintext, while the *different-message* ro
 salamander proper) is priced by construction at the key-search level — fix `k_out₁ = k_out₂`,
 choose `M₁`, search ≈`2^256` candidates for the 256-bit inner-digest equality — with no optimality
 claim; that distinction is recorded there and
-in §4.5, and an earlier revision of this sentence called the whole row "a complete completion",
-which it is not.)
+in §4.5; the whole row is not "a complete completion".)
 
 ### 5.1 The falsification procedures: what an attacker runs, and what it costs
 
@@ -1707,7 +1700,7 @@ target bounds are §4.5's, and each harness named in the last column is describe
 | Class | `opt-out` | `hardened` | `ultra` | Evidence |
 | --- | --- | --- | --- | --- |
 | Timing: branch on a secret | defended in the AEAD path — constant-time by construction, with no secret-dependent branch apart from the documented decision there; `locked`'s `check_integrity` fail-stop branches on a key-derived tag but is never taken under no-fault operation and is outside the code ctgrind runs (no `LockedKey` in `tests/ctgrind.rs`) | defended; more constant-time work | defended | ctgrind in three configurations, `tests/variable_latency.rs`, the timing screens (advisory in CI, strict under `verify.sh --deep`) |
-| Timing: secret-dependent index or memory access | defended — no tables and no secret-dependent index by construction (ARX, no lookup tables) | same | same | the structural argument (no table in the source), `tools/cache_profile.sh --trace` (identical address traces for two keys, both phases), and ctgrind — which *does* report a load whose address comes from a poisoned byte (measured, and asserted separately by the negative control in `tests/ctgrind.rs`; an earlier revision of this row said the opposite) |
+| Timing: secret-dependent index or memory access | defended — no tables and no secret-dependent index by construction (ARX, no lookup tables) | same | same | the structural argument (no table in the source), `tools/cache_profile.sh --trace` (identical address traces for two keys, both phases), and ctgrind — which *does* report a load whose address comes from a poisoned byte (measured, and asserted separately by the negative control in `tests/ctgrind.rs`) |
 | Cache-timing (Prime+Probe, Flush+Reload, Evict+Time) | defended — no tables, no secret-dependent indices | same | same | `tools/cache_profile.sh` (instruction counts invariant for two keys, and identical address traces in `--trace` mode, both phases) |
 | Microarchitectural / speculative (Spectre family, port contention, execution-unit timing) | not defended | not defended | not defended — **and the crate contributes no gadget** | Two statements, kept apart because they are different claims. (i) *Here*: the constant-time discipline leaves no secret-dependent index or memory access, and the AEAD path's one secret-dependent branch (the decision) has a **public** outcome, so speculating past it reveals what the caller learns anyway — as does `locked`'s integrity fail-stop, which fires only on detected corruption — there is no `if (secret_index < len) { table[secret_index] }` shape to build a gadget from (the ARX structural argument, and `cache_profile.sh`'s trace mode). Software measures for gadgets — index masking (`array_index_nospec`), `lfence`/`csdb` barriers, LLVM's Speculative Load Hardening — exist and are the right answer *for code that has a gadget*; adding a barrier here would serialize a comparison whose result is already public. (ii) *Elsewhere*: no library can bound the CPU's speculation in other code, nor the non-speculative microarchitectural channels (port contention, and the Hertzbleed-class power/frequency channel that constant-time code does not address at all) |
 | Power / EM (SPA, DPA, CPA, templates) | not defended | not defended | not defended, **but partly by construction — and the exception is narrower than this row first said** | needs proximity and equipment, and software algorithms for it exist — §8.5 names them (masking, hiding, fresh re-keying, leakage-resilient designs) with the model each is proven in. Fresh re-keying (Medwed–Standaert) is *already the shape of this construction* for the **payload cipher**: `enc_key`/`enc_nonce` are derived from the tag, so they are per message, and traces of the XOR pass cannot be averaged across messages (the same nonce *and* message replays one trace; a different message is a different key). **That argument does not extend to the other BLAKE3 uses, and the exception is nonce reuse.** The derived tag keys `k_in`/`k_out` and `enc_seed` are functions of `(K, N)` alone (Thm 1) — they must be, or the tag would not be deterministic in `(K, N, A, M)` — so `q` messages under one nonce hand the attacker `q` traces of **the tag passes and the enc-KDF under fixed keys with varying, attacker-chosen input**: exactly the setup CPA/DPA averages. The surface grows with the number of messages under a reused nonce, and for the tag pass it grows with the *message length*, since the tag hashes the whole message under `k_in`. Under a nonce-respecting deployment every key but the master key is per message, and the residual is the per-nonce derivation (HChaCha20 plus two ChaCha20 blocks, ~2 blocks, under `K`) — which is what this row claimed for *all* cases, and was wrong. Three consequences: for DPA, nonce reuse is worse than the "leak of equality" the misuse story describes; a nonce collision between two messages does the same thing, so the README's low-entropy-nonce warning covers this class too; and the exposure is **inherent to the frozen format** — a revision could re-key the tag's inner key *from the message* (`T = B3(k_out, DOM_TAG ‖ B3(k_in, A ‖ M))` is still deterministic in the quadruple) and remove it, at the price of changing every tag, which is a revision decision rather than a cleanup. No leakage assessment has been run, so this is a structural argument, not a measurement |
@@ -1788,8 +1781,8 @@ that no configuration currently covers:
   theatre.
 * **Power / EM** — *software mitigations exist and are not claimed*: masking with fresh
   randomness is the known answer, at 10–100x cost, with the compiler free to undo it, and with a
-  claim whose falsification needs a leakage-assessment lab (§8.5 — the earlier revision of this
-  bullet said "unfalsifiable", which was wrong: TVLA and ISO 17825 exist, this repository just
+  claim whose falsification needs a leakage-assessment lab (§8.5 — "unfalsifiable" would be
+  wrong: TVLA and ISO 17825 exist, this repository just
   has no hardware to run them on). The one mitigation that *is* here needs no lab to see: the
   per-tag key derivation is fresh re-keying, so **payload** traces cannot be averaged — with the
   nonce-reuse exception §8.2's row now spells out, where the tag pass and the enc-KDF run under
@@ -1865,10 +1858,9 @@ other, and where the measurement is missing the claim is not made.
 
 * P. Rogaway, T. Shrimpton, *Deterministic Authenticated-Encryption: A Provable-Security
   Treatment of the Key-Wrap Problem*, EUROCRYPT 2006 (full version: IACR ePrint 2006/221) —
-  the DAE/SIV construction and its theorem. (The title was given here as "…of the
-  MAC-then-Encrypt Approach" in an earlier revision, which is not a paper: corrected after an
-  auditor checked the citation. This document's §3 uses NRS14's MRAE formulation of that
-  theorem.)
+  the DAE/SIV construction and its theorem. (The title is not "…of the
+  MAC-then-Encrypt Approach", which is not a paper. This document's §3 uses NRS14's MRAE
+  formulation of that theorem.)
 * C. Namprempre, P. Rogaway, T. Shrimpton, *Reconsidering Generic Composition*,
   EUROCRYPT 2014 — the MRAE formulation used in §3, which revisits and generalises the DAE
   result of RS06.

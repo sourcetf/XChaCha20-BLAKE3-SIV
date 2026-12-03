@@ -80,9 +80,8 @@ use crate::{DOM_ENC, DOM_PRE, DOM_TAG, NONCE_LEN, SUBKEY_DOMAIN, TAG_LEN};
 /// `parent_output(..).chaining_value()` — which no caller names — is zeroed on the way out.
 ///
 /// Two groups are *named* and still not wiped, enumerated with what is done about each in
-/// the two bullets below. (An earlier revision of this doc said "every buffer it names",
-/// then a later one spliced the correction into the middle of that sentence; the list is
-/// what matters and both wrong versions are gone.)
+/// the two bullets below. (The list is what matters: it names the buffers that are not
+/// wiped, not "every buffer it names".)
 ///
 ///   * **By-value return temporaries**, which no wipe in the callee can name: a `[u32; 8]`
 ///     CV, the `[u8; 32]` from `hchacha20`, and the 65-byte tags `tag`/`decrypt`/
@@ -1034,8 +1033,8 @@ mod tests {
     /// `test_random_helpers_produce_usable_output`, `test_tag_binds_both_derived_keys`) as
     /// `AuthenticationFailed` from the `ultra` encrypt/decrypt cross-check rather than as a
     /// named site; `tests/ultra.rs::ultra_still_round_trips_rejects_a_forgery_and_generates_keys`
-    /// fails the same way. (An earlier revision pinned the exact pass/fail counts; they
-    /// drifted as tests were added, so the mutation's *effect* is what is stated.) What this test adds is the unit-level witness of the unpacking:
+    /// fails the same way. (The exact pass/fail counts drift as tests are added, so the
+    /// mutation's *effect* is what is stated.) What this test adds is the unit-level witness of the unpacking:
     /// the failure
     /// lands on the `hchacha20` comparison itself, with both values, so the word order
     /// is named where it lives instead of surfacing as "the witness disagrees". It runs

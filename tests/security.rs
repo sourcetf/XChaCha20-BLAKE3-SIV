@@ -25,8 +25,8 @@ mod common;
 
 use proptest::prelude::*;
 use xchacha20_blake3_siv::{
-    decrypt, decrypt_bounded, decrypt_in_place_detached, encrypt, encrypt_in_place_detached, Error,
-    KEY_LEN, NONCE_LEN, TAG_LEN,
+    decrypt, decrypt_bounded, decrypt_bounded_with_aad, decrypt_in_place_detached, encrypt,
+    encrypt_in_place_detached, Error, KEY_LEN, NONCE_LEN, TAG_LEN,
 };
 
 // ── Allocation counting ───────────────────────────────────────────────
@@ -753,6 +753,77 @@ fn decrypt_bounded_enforces_the_callers_limit() {
             .unwrap()
             .as_slice(),
         decrypt(&key, &nonce, b"aad", &ciphertext, &tag)
+            .unwrap()
+            .as_slice()
+    );
+}
+
+/// `decrypt_bounded_with_aad` refuses an over-long **AAD** before allocating, and keeps
+/// the ciphertext bound of `decrypt_bounded` independent of the AAD bound.
+///
+/// The AAD is not message-sized, so it gets its own limit: an input can exceed `max_aad`
+/// while its ciphertext fits `max_len`, and vice versa. Both refusals must be
+/// allocation-free, and at or above the bounds the round trip must still hold.
+#[test]
+fn decrypt_bounded_with_aad_enforces_both_limits() {
+    let key = [0x5Au8; 32];
+    let nonce = [0x2Cu8; NONCE_LEN];
+    let aad = b"a context whose length is known to the test";
+    let message = b"a message whose length is known to the test";
+    let (ciphertext, tag) = encrypt(&key, &nonce, aad, message).unwrap();
+
+    // AAD over its own bound: refused, and nothing is allocated first.
+    for max_aad in [0usize, aad.len() - 1] {
+        let before = allocations_on_this_thread();
+        let refused =
+            decrypt_bounded_with_aad(&key, &nonce, aad, &ciphertext, &tag, usize::MAX, max_aad);
+        let after = allocations_on_this_thread();
+        assert!(
+            matches!(refused, Err(Error::AadTooLong)),
+            "a max_aad={max_aad} bound must refuse a {}-byte AAD",
+            aad.len()
+        );
+        assert_eq!(
+            after,
+            before,
+            "the AAD refusal at max_aad={max_aad} allocated {} time(s): the AAD bound must \
+             be checked before `decrypt_bounded` allocates the plaintext",
+            after - before
+        );
+    }
+
+    // The ciphertext bound is independent: a tight `max_len` still refuses an input whose
+    // AAD fits, with the ciphertext's own error variant.
+    assert_eq!(
+        decrypt_bounded_with_aad(
+            &key,
+            &nonce,
+            aad,
+            &ciphertext,
+            &tag,
+            message.len() - 1,
+            usize::MAX,
+        ),
+        Err(Error::MessageTooLong)
+    );
+
+    // At both bounds (and above) the round trip succeeds and recovers the plaintext.
+    for (max_len, max_aad) in [(message.len(), aad.len()), (usize::MAX, usize::MAX)] {
+        let accepted =
+            decrypt_bounded_with_aad(&key, &nonce, aad, &ciphertext, &tag, max_len, max_aad)
+                .unwrap();
+        assert_eq!(
+            accepted, message,
+            "max_len={max_len}, max_aad={max_aad} should accept the honest input"
+        );
+    }
+
+    // And it agrees with `decrypt` when both bounds admit the input.
+    assert_eq!(
+        decrypt_bounded_with_aad(&key, &nonce, aad, &ciphertext, &tag, usize::MAX, usize::MAX)
+            .unwrap()
+            .as_slice(),
+        decrypt(&key, &nonce, aad, &ciphertext, &tag)
             .unwrap()
             .as_slice()
     );
@@ -3924,12 +3995,12 @@ fn every_documented_wipe_has_a_witness() {
     // overloading to hide behind, so the direct check is enough: no function item inside a
     // wipe-bearing body may be named after a wipe it performs.
     //
-    // **The markers come from the same table as the counts.** An earlier revision drove
-    // this check from a hand-written list of five entry points while the `Site` table above
-    // already knew about thirteen -- so `derive_material`, `derive_tag`, `derive_enc`,
+    // **The markers come from the same table as the counts.** Driving this check from a
+    // hand-written list of five entry points would leave most of the `Site` table above
+    // unchecked -- so `derive_material`, `derive_tag`, `derive_enc`,
     // `blake3_keyed_multi` and `random::fill_from` (the core derivation chain, and the only
     // place `stack_residue.sh` cannot reach) could each carry a shadowing no-op and stay
-    // green (found by a later pass and reproduced here). Two lists that describe the same
+    // green. Two lists that describe the same
     // set drift; one list cannot.
     //
     // A *`use` import* does the same thing without declaring anything in the body: a
@@ -4032,9 +4103,7 @@ fn every_documented_wipe_has_a_witness() {
     // `wipe`/`wipe_words` helpers (42 sites, pinned by `witness_wipe_sites_are_pinned`
     // below) and `src/proofs.rs` calls seven `crate::zeroize_*` functions inside Kani
     // harnesses, but a comment claiming "the whole crate" while reading one file is
-    // exactly the kind of scope mismatch this file exists to catch (a later pass pointed
-    // that out). An earlier revision of this comment said the witness had no wipe calls
-    // and that `proofs.rs` had two; both numbers were wrong.
+    // exactly the kind of scope mismatch this file exists to catch.
     let stripped_witness = strip_comments(include_str!("../src/witness.rs"));
     let witness_source = {
         // Cut the module body if there is one; `witness.rs` has one, but stay robust.
@@ -5016,6 +5085,7 @@ fn counted_definitions_are_unique() {
         "pub fn encrypt_in_place_detached(",
         "pub fn decrypt(",
         "pub fn decrypt_bounded(",
+        "pub fn decrypt_bounded_with_aad(",
         "pub fn decrypt_in_place_detached(",
     ] {
         assert_eq!(

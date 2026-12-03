@@ -62,8 +62,8 @@ getrandom = { version = "0.4", optional = true, default-features = false }
 #     `failed to find tool "aarch64-linux-musl-gcc"` (exit 101) rather than
 #     falling back to the Rust backends. That is the `aarch64-unknown-linux-musl`
 #     build used to execute the crate's own SIMD code under qemu, where BLAKE3's
-#     backend makes no difference to what is tested. (An audit checked the
-#     `i686-unknown-linux-musl` case this comment used to name: with no i686/musl C
+#     backend makes no difference to what is tested. (On `i686-unknown-linux-musl`
+#     with no i686/musl C
 #     compiler installed, BLAKE3's build script probes and *does* fall back to its
 #     Rust backends and the plain build succeeds -- the x86_64 branch probes the
 #     same way and falls back too, so only aarch64 is a hard failure -- and the
@@ -107,7 +107,7 @@ blake3 = { version = "1.8.7", path = "blake3", default-features = false, feature
 # `zeroize_slice`) for the secrets it owns, and those do not go through this
 # dependency.
 # 1.5 is the floor: `Key` implements `ZeroizeOnDrop`, which was introduced in
-# zeroize 1.5. The manifest used to say `"1"`, which claimed compatibility with
+# zeroize 1.5. A `"1"` requirement would claim compatibility with
 # versions whose API this crate does not compile against.
 zeroize = { version = "1.5", default-features = false }
 
@@ -146,10 +146,9 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # For the digest-based large-vector fixture: the test hashes `ciphertext || tag`
 # with the same vendored BLAKE3 fork the library uses.
 #
-# These two entries repeat the `[dependencies]` above on purpose, and what they are *not*
-# for is the reason the comment here used to give -- "Integration tests cannot see the
-# crate's own dependencies" is false: a `[dependencies]` edge is in scope for every target
-# of the package, integration tests included (measured with a scratch crate whose
+# These two entries repeat the `[dependencies]` above on purpose: "integration tests cannot
+# see the crate's own dependencies" would be false -- a `[dependencies]` edge is in scope for
+# every target of the package, integration tests included (measured with a scratch crate whose
 # `tests/it.rs` used only its `[dependencies]`). They are kept because the dev edge is the
 # one a test author reaches for, and because `tests/blake3_fork_equivalence.rs::
 # the_vendored_fork_is_wired_in_by_path` requires *both* `blake3` entries to carry

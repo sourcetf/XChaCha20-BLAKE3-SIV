@@ -135,6 +135,7 @@ mod wasm32_simd;
 #[cfg(feature = "traits-preview")]
 pub mod traits;
 
+mod hex;
 #[cfg(feature = "std")]
 mod io;
 mod join;
@@ -278,10 +279,9 @@ impl Hash {
     /// [`ArrayString`]: https://docs.rs/arrayvec/0.5.1/arrayvec/struct.ArrayString.html
     pub fn to_hex(&self) -> ArrayString<{ 2 * OUT_LEN }> {
         let mut s = ArrayString::new();
-        let table = b"0123456789abcdef";
         for &b in self.0.iter() {
-            s.push(table[(b >> 4) as usize] as char);
-            s.push(table[(b & 0xf) as usize] as char);
+            s.push(hex::nibble_to_hex_constant_time_ish(b >> 4) as char);
+            s.push(hex::nibble_to_hex_constant_time_ish(b & 0xf) as char);
         }
         s
     }
@@ -296,23 +296,27 @@ impl Hash {
     /// Note that `Hash` also implements `FromStr`, so `Hash::from_hex("...")`
     /// is equivalent to `"...".parse()`.
     pub fn from_hex(hex: impl AsRef<[u8]>) -> Result<Self, HexError> {
-        fn hex_val(byte: u8) -> Result<u8, HexError> {
-            match byte {
-                b'A'..=b'F' => Ok(byte - b'A' + 10),
-                b'a'..=b'f' => Ok(byte - b'a' + 10),
-                b'0'..=b'9' => Ok(byte - b'0'),
-                _ => Err(HexError(HexErrorInner::InvalidByte(byte))),
-            }
-        }
         let hex_bytes: &[u8] = hex.as_ref();
         if hex_bytes.len() != OUT_LEN * 2 {
             return Err(HexError(HexErrorInner::InvalidLen(hex_bytes.len())));
         }
         let mut hash_bytes: [u8; OUT_LEN] = [0; OUT_LEN];
+        let mut accumulator = 0;
         for i in 0..OUT_LEN {
-            hash_bytes[i] = 16 * hex_val(hex_bytes[2 * i])? + hex_val(hex_bytes[2 * i + 1])?;
+            // Invalid hex characters return -1.
+            let high_nibble: i32 = hex::hex_to_nibble_constant_time_ish(hex_bytes[2 * i]);
+            accumulator |= high_nibble;
+            let low_nibble: i32 = hex::hex_to_nibble_constant_time_ish(hex_bytes[2 * i + 1]);
+            accumulator |= low_nibble;
+            // `wrapping_add` is unnecessary for valid hex, but in the invalid case we add 0xff.
+            hash_bytes[i] = ((high_nibble as u8) << 4).wrapping_add(low_nibble as u8);
         }
-        Ok(Hash::from(hash_bytes))
+        // If we saw any -1's above, fail.
+        if accumulator < 0 {
+            Err(HexError(HexErrorInner::InvalidByte))
+        } else {
+            Ok(Hash::from(hash_bytes))
+        }
     }
 }
 
@@ -405,19 +409,15 @@ pub struct HexError(HexErrorInner);
 
 #[derive(Clone, Debug)]
 enum HexErrorInner {
-    InvalidByte(u8),
+    InvalidByte,
     InvalidLen(usize),
 }
 
 impl fmt::Display for HexError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.0 {
-            HexErrorInner::InvalidByte(byte) => {
-                if byte < 128 {
-                    write!(f, "invalid hex character: {:?}", byte as char)
-                } else {
-                    write!(f, "invalid hex character: 0x{:x}", byte)
-                }
+            HexErrorInner::InvalidByte => {
+                write!(f, "invalid hex character")
             }
             HexErrorInner::InvalidLen(len) => {
                 write!(f, "expected 64 hex bytes, received {}", len)
@@ -1091,6 +1091,10 @@ pub struct Hasher {
     // we don't know whether more input is coming. This is different from how
     // the reference implementation does things.
     cv_stack: ArrayVec<CVBytes, { MAX_DEPTH + 1 }>,
+    // Set by `Zeroize for Hasher`. A zeroized hasher has lost its key and mode
+    // flags, so `reset` cannot reconstruct a valid state; using it instead of
+    // silently hashing with an all-zero key is a panic (upstream issue #605).
+    zeroized: bool,
 }
 
 impl Hasher {
@@ -1100,7 +1104,16 @@ impl Hasher {
             chunk_state: ChunkState::new(key, 0, flags, Platform::detect()),
             initial_chunk_counter: 0,
             cv_stack: ArrayVec::new(),
+            zeroized: false,
         }
+    }
+
+    #[inline]
+    fn assert_not_zeroized(&self) {
+        assert!(
+            !self.zeroized,
+            "this Hasher was zeroized and cannot be reused; construct a new one"
+        );
     }
 
     /// Construct a new `Hasher` for the regular hash function.
@@ -1132,7 +1145,12 @@ impl Hasher {
     ///
     /// This is functionally the same as overwriting the `Hasher` with a new
     /// one, using the same key or context string if any.
+    ///
+    /// A hasher that was zeroized (the `zeroize` feature) cannot be reset: its
+    /// key and mode flags are gone, so `reset` panics rather than produce a
+    /// hasher that silently hashes with an all-zero key.
     pub fn reset(&mut self) -> &mut Self {
+        self.assert_not_zeroized();
         // `set_input_offset` sets this for hazmat callers; reset must restore it too,
         // or a reset followed by hazmat use mixes counters and can panic in debug or
         // wrap in release (upstream D-04).
@@ -1228,6 +1246,7 @@ impl Hasher {
     }
 
     fn update_with_join<J: join::Join>(&mut self, mut input: &[u8]) -> &mut Self {
+        self.assert_not_zeroized();
         let input_offset = self.initial_chunk_counter * CHUNK_LEN as u64;
         if let Some(max) = hazmat::max_subtree_len(input_offset) {
             let remaining = max - self.count();
@@ -1421,6 +1440,7 @@ impl Hasher {
     /// This method is idempotent. Calling it twice will give the same result.
     /// You can also add more input and finalize again.
     pub fn finalize(&self) -> Hash {
+        self.assert_not_zeroized();
         assert_eq!(
             self.initial_chunk_counter, 0,
             "set_input_offset must be used with finalize_non_root",
@@ -1436,6 +1456,7 @@ impl Hasher {
     ///
     /// [`OutputReader`]: struct.OutputReader.html
     pub fn finalize_xof(&self) -> OutputReader {
+        self.assert_not_zeroized();
         assert_eq!(
             self.initial_chunk_counter, 0,
             "set_input_offset must be used with finalize_non_root",
@@ -1494,6 +1515,7 @@ impl Hasher {
     /// ```
     #[cfg(feature = "std")]
     pub fn update_reader(&mut self, reader: impl std::io::Read) -> std::io::Result<&mut Self> {
+        self.assert_not_zeroized();
         io::copy_wide(reader, self)?;
         Ok(self)
     }
@@ -1566,6 +1588,7 @@ impl Hasher {
     /// ```
     #[cfg(feature = "mmap")]
     pub fn update_mmap(&mut self, path: impl AsRef<std::path::Path>) -> std::io::Result<&mut Self> {
+        self.assert_not_zeroized();
         let mut file = std::fs::File::open(path.as_ref())?;
         if let Some(mmap) = io::maybe_mmap_file(&mut file)? {
             self.update(&mmap);
@@ -1621,6 +1644,7 @@ impl Hasher {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> std::io::Result<&mut Self> {
+        self.assert_not_zeroized();
         let mut file = std::fs::File::open(path.as_ref())?;
         if let Some(mmap) = io::maybe_mmap_file(&mut file)? {
             self.update_rayon(&mmap);
@@ -1672,12 +1696,16 @@ impl Zeroize for Hasher {
             chunk_state,
             initial_chunk_counter,
             cv_stack,
+            zeroized,
         } = self;
 
         key.zeroize();
         chunk_state.zeroize();
         initial_chunk_counter.zeroize();
         cv_stack.zeroize();
+        // Not secret, and must survive the wipe: it is what makes a later
+        // `update`/`reset`/`finalize` panic instead of hashing with the zero key.
+        *zeroized = true;
     }
 }
 
@@ -1708,6 +1736,9 @@ impl Zeroize for Hasher {
 pub struct OutputReader {
     inner: Output,
     position_within_block: u8,
+    // Set by `Zeroize for OutputReader`; a later `fill` would otherwise emit
+    // bytes derived from the zeroed state (upstream issue #605 for `Hasher`).
+    zeroized: bool,
 }
 
 impl OutputReader {
@@ -1715,7 +1746,16 @@ impl OutputReader {
         Self {
             inner,
             position_within_block: 0,
+            zeroized: false,
         }
+    }
+
+    #[inline]
+    fn assert_not_zeroized(&self) {
+        assert!(
+            !self.zeroized,
+            "this OutputReader was zeroized and cannot be reused; construct a new one"
+        );
     }
 
     // This helper function handles both the case where the output buffer is
@@ -1750,7 +1790,11 @@ impl OutputReader {
     /// reading further, the behavior is unspecified.
     ///
     /// [`Read::read`]: #method.read
+    ///
+    /// A reader that was zeroized (the `zeroize` feature) cannot be reused:
+    /// `fill` panics rather than emit bytes derived from an all-zero state.
     pub fn fill(&mut self, mut buf: &mut [u8]) {
+        self.assert_not_zeroized();
         if buf.is_empty() {
             return;
         }
@@ -1809,6 +1853,7 @@ impl OutputReader {
     /// [`Seek::seek`]: #method.seek
     /// [`SeekFrom::Start`]: https://doc.rust-lang.org/std/io/enum.SeekFrom.html
     pub fn set_position(&mut self, position: u64) {
+        self.assert_not_zeroized();
         self.position_within_block = (position % BLOCK_LEN as u64) as u8;
         self.inner.counter = position / BLOCK_LEN as u64;
     }
@@ -1864,9 +1909,11 @@ impl Zeroize for OutputReader {
         let Self {
             inner,
             position_within_block,
+            zeroized,
         } = self;
 
         inner.zeroize();
         position_within_block.zeroize();
+        *zeroized = true;
     }
 }

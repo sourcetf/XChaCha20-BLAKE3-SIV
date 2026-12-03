@@ -257,7 +257,7 @@ def main(argv=None):
     # by decoder desynchronisation in shared code, and the three builds contain different
     # code, so `ultra` having a larger total than `hardened` says nothing about the layers;
     # both README.md ("not comparable between configurations") and tests/README.md say so.
-    # An earlier revision of this script gated on that comparison, which made the bits
+    # Gating on that comparison would make the bits
     # verdict fail by construction on any correct sweep whose totals happened not to be
     # ordered -- a gate that always fails is read as noise and gets switched off, which is
     # the failure mode this repository keeps removing. The comparable quantity is the

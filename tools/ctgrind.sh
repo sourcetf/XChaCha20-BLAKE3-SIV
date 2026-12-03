@@ -51,8 +51,10 @@
 #             negative control was not detected, the four filters did not all
 #             match, the planted-leak self-test was not reported, the suppression
 #             file was missing or widened, or no test binary was built -- the
-#             output says which); 3 could not run (no valgrind -- the caller must
-#             report that as a skipped stage, not as a pass); 99 a leak was
+#             output says which); 3 could not run (no valgrind, or a valgrind that
+#             does not name inlined frames from this rustc's DWARF, which is what
+#             the self-test's second plant proves and cannot do there -- the caller
+#             must report that as a skipped stage, not as a pass); 99 a leak was
 #             detected.
 set -euo pipefail
 
@@ -401,9 +403,9 @@ fi
 #
 # The entry in tests/ctgrind.supp names one function, and this is what proves the
 # claim rather than asserting it: a secret-dependent branch planted *inside*
-# `decrypt` must make the check above fail. That is the shape an earlier revision
-# permitted -- its entries named `decrypt` and `decrypt_in_place_detached`
-# themselves -- and the leak planted here is the one that passed then: a
+# `decrypt` must make the check above fail. Suppression entries that named
+# `decrypt` and `decrypt_in_place_detached` themselves would permit this, and
+# the leak planted here is one such entries would let through: a
 # data-dependent trip count, which cannot be compiled into the branchless
 # `setcc`/`cmov` forms memcheck ignores (see the measurements in tests/ctgrind.rs
 # and `secret_dependent_branch` there).
@@ -413,7 +415,15 @@ fi
 # report must name the helper, because without the inline information valgrind
 # attributes the branch to `accept_or_reject` -- the one function the suppression
 # permits -- and the leak vanishes. See the name check below for why the
-# count-based check cannot stand in for it.
+# count-based check cannot stand in for it. The flag being set is not enough on
+# every host: valgrind 3.18.1 (Ubuntu 22.04) does not name inlined frames from
+# rustc's DWARF at all -- measured with rustc 1.100 and both `-C dwarf-version=4`
+# and the DWARF 5 default: the helper's DIE is in the binary, its line is right,
+# and the printed frame is still `accept_or_reject`, so the one suppression
+# entry covers the branch. The name check below therefore distinguishes *why*
+# the name is missing: if the helper's DIE is in the binary's debug info, the
+# flag did its job and this valgrind cannot read it (exit 3, a host limitation);
+# if not, the build really did lose the flag (exit 1, the failure below).
 #
 # The plants are a throwaway copy: the tree under test is never modified, and the
 # copy is removed on exit. Without this stage a clean result would mean "no branch
@@ -434,9 +444,9 @@ import sys
 p = sys.argv[1] + "/src/lib.rs"
 s = open(p).read()
 # Plant 1: in both decrypt entry points (`decrypt_in_place_detached` carries this
-# line too), a data-dependent trip count. This is the shape an earlier revision of
-# the suppression file permitted -- its entries named `decrypt` and
-# `decrypt_in_place_detached` themselves -- and it is a branch in a *named symbol*
+# line too), a data-dependent trip count. This is the shape a suppression file that
+# named `decrypt` and
+# `decrypt_in_place_detached` themselves would permit -- it is a branch in a *named symbol*
 # either way, so it does not depend on the debuginfo flag.
 old = "    let auth_ok = computed_tag.ct_eq(tag);\n"
 plant = old + """
@@ -549,6 +559,38 @@ EOF
     *_selftest_inlined_secret_branch*) helper_named=1 ;;
   esac
   if [ "$helper_named" -ne 1 ]; then
+    # Distinguish a host whose valgrind cannot name inlined frames from a build
+    # that lost `-C debuginfo=2`. Both make the name missing; only the second is a
+    # defect here. The planted binary is built with `strip=none`, so the helper's
+    # DWARF DIE can be looked for directly, independently of what valgrind prints:
+    # `readelf --debug-dump=info` (the helper is inlined, so no symbol exists to
+    # find it in `.symtab`) names it in the abstract-origin/subprogram DIEs.
+    # Measured on valgrind 3.18.1 + rustc 1.100: present, and still not named.
+    # A temporary file rather than a pipe: `readelf | grep -q` lets grep exit at
+    # its match, and under `set -o pipefail` the writer's SIGPIPE then fails the
+    # pipeline -- the trap the two `printf | grep -q` sites above already note.
+    have_inline_die=0
+    dwarf_dump="$(mktemp)"
+    if command -v readelf >/dev/null 2>&1 \
+       && readelf --debug-dump=info "$planted_bin" >"$dwarf_dump" 2>/dev/null \
+       && grep -q '_selftest_inlined_secret_branch' "$dwarf_dump"; then
+      have_inline_die=1
+    fi
+    rm -f "$dwarf_dump"
+    if [ "$have_inline_die" -eq 1 ]; then
+      echo "SKIPPED: $VG_VERSION does not name inlined frames from this rustc's" >&2
+      echo "         DWARF, so the second plant cannot be satisfied here." >&2
+      echo "         The helper IS in the binary's debug info (readelf finds its" >&2
+      echo "         DIE): -C debuginfo=2 is in the build, and the branch is still" >&2
+      echo "         printed as accept_or_reject, which the one suppression entry" >&2
+      echo "         covers. Without the inline naming the entry cannot be shown to" >&2
+      echo "         permit only the decision, so this host cannot certify the" >&2
+      echo "         check -- the constant-time pass above stands, the control does" >&2
+      echo "         not run. Use a valgrind that names inlined frames (3.22 on" >&2
+      echo "         Ubuntu 24.04 does; this 3.18.1 does not -- measured). Exit 3" >&2
+      echo "         is this script's \"could not run\", not a pass." >&2
+      exit 3
+    fi
     echo "FAIL: the secret-dependent branch planted in the #[inline(always)] helper" >&2
     echo "      called from accept_or_reject was NOT reported under the helper's name." >&2
     echo "      Without DWARF inline information (-C debuginfo=2 on both build sites" >&2

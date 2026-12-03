@@ -73,7 +73,9 @@ pub unsafe fn hash_many<const N: usize>(
 }
 
 // Unsafe because this may only be called on platforms supporting AVX-512.
-#[cfg(unix)]
+// Cygwin builds the Windows assembly, which has no `xof_many` kernel; the C
+// dispatcher makes the same exclusion (`!defined(__CYGWIN__)`).
+#[cfg(all(unix, not(target_os = "cygwin")))]
 pub unsafe fn xof_many(
     cv: &CVWords,
     block: &[u8; BLOCK_LEN],
@@ -125,7 +127,7 @@ pub mod ffi {
             flags_end: u8,
             out: *mut u8,
         );
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "cygwin")))]
         pub fn blake3_xof_many_avx512(
             cv: *const u32,
             block: *const u8,
@@ -158,7 +160,7 @@ mod test {
         crate::test::test_hash_many_fn(hash_many, hash_many);
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "cygwin")))]
     #[test]
     fn test_xof_many() {
         if !crate::platform::avx512_detected() {
@@ -175,7 +177,7 @@ mod test {
     // "xof_many: don't write anything for zero outputs" added the `num_outputs == 0`
     // guard to `blake3_avx512_x86-64_unix.S` after 1.8.7). Pin that guard: the assembly
     // must leave the buffer untouched when it is asked for no blocks.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "cygwin")))]
     #[test]
     fn test_xof_many_zero_blocks_writes_nothing() {
         if !crate::platform::avx512_detected() {

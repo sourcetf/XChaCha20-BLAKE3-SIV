@@ -25,8 +25,8 @@
 //!      and the empty-AAD substitution: a tag made under one AAD must not
 //!      authenticate under an empty-vs-non-empty swap. A build that ignored its key
 //!      entirely (or dropped the nonce, or treated `[]` as "no AAD to check") is
-//!      self-consistent under every other arm and used to be invisible to this
-//!      target; only the KATs caught it.
+//!      self-consistent under every other arm and otherwise invisible to this
+//!      target; only the KATs catch it.
 //!   3. **Arbitrary wire bytes neither panic nor authenticate wrongly.** A tag and
 //!      ciphertext taken straight from the fuzzer — not the output of `encrypt` —
 //!      are fed to `decrypt`, once with an empty AAD and once with a non-empty one.
@@ -53,10 +53,10 @@
 //! `Key::generate_*` constructors (off in this configuration) are entropy plumbing
 //! rather than a property of the input space and are not exercised. Message lengths
 //! are capped by libFuzzer's `-max_len` (4096 by default, 8192 in CI), so a fault
-//! that only appears on messages above that cap needs the flag raised. The
-//! >65535-byte AAD/plaintext split region is unreachable at *any* `-max_len`: the
-//! split selector below is 16 bits, so `split <= 65535` regardless of the cap. Raise
-//! the selector to four bytes before claiming that region is covered.
+//! that only appears on messages above that cap needs the flag raised. The AAD/
+//! plaintext split selector is drawn from four bytes, so it is not itself a cap: at
+//! a `-max_len` above 65535 the split can reach that whole range too, and the split
+//! region simply tracks whatever cap the run sets.
 //!
 //! Structured rather than raw: the first two bytes choose which field to corrupt,
 //! so the fuzzer spends its budget on meaningful cases instead of discarding
@@ -88,14 +88,16 @@ fuzz_target!(|data: &[u8]| {
 
     // Split the remainder into AAD and plaintext at a fuzzer-chosen point, so
     // both are usually non-empty and their relative sizes vary freely. The selector is
-    // drawn from *two* bytes: with one, `split <= 255` and no input could produce an AAD
-    // longer than 255 bytes, so those lengths were unreachable while the header claimed
-    // they were exercised widely (an audit decoded the corpus and found the cap).
-    let (aad, pt) = if rest.len() < 2 {
+    // drawn from *four* bytes, so `split` spans the full 32-bit range rather than
+    // `<= 65535`: with fewer bytes the >65535 split region was unreachable at *any*
+    // `-max_len`, while the header claimed those lengths were exercised widely (an
+    // audit decoded the corpus and found the cap). Four bytes removes the selector as
+    // a cap, so the split region now tracks whatever `-max_len` the run sets.
+    let (aad, pt) = if rest.len() < 4 {
         (&rest[..0], &rest[..0])
     } else {
-        let sel = rest[0] as usize | ((rest[1] as usize) << 8);
-        let body = &rest[2..];
+        let sel = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        let body = &rest[4..];
         let split = sel % (body.len() + 1);
         (&body[..split], &body[split..])
     };

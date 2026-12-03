@@ -346,10 +346,9 @@ PY
 # buffer is the caller's, so leaving the unverified plaintext in it is visible.
 #
 # The wipes live in the *callers*, after each serial check (`zeroize_slice(buffer)`
-# in the two decrypt entry points); `accept_or_reject` itself does not wipe. An
-# earlier revision of this comment said the decision wiped on rejection, which was
-# the shape before the wipes moved to the call sites. A fault that skips the
-# decision call never reaches the earlier one, so this patch removes every
+# in the two decrypt entry points); `accept_or_reject` itself does not wipe.
+# The decision does not wipe on rejection; the call sites do. A fault that skips the
+# decision call never reaches those wipes, so this patch removes every
 # `zeroize_slice(buffer);` site; removing only one would leave a defect that is not
 # a defect, and the row would read "expected fail, got pass" (which is how the
 # first version of this row failed, on a wipe no test could see).

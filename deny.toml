@@ -91,7 +91,7 @@ feature-depth = 1
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
 # Use cargo-deny's default cache under CARGO_HOME. A machine-specific absolute
-# `db-path` (this file used to name `/tmp/adb/dbs`) is not portable and trusts a
+# `db-path` (e.g. `/tmp/adb/dbs`) is not portable and trusts a
 # path outside the repository.
 db-urls = ["https://github.com/rustsec/advisory-db"]
 # A list of advisory IDs to ignore. Note that ignored advisories will still

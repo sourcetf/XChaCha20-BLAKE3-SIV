@@ -131,8 +131,7 @@ const DIVISION_METHODS: &[&str] = &[
 ///   about the environment, and its arms are what zero the buffer on the error path);
 /// * the `derive_tag` window `match`, on the public message/AAD lengths;
 /// * `x86_simd`/`aarch64_simd` CPU-feature detection and the scalar fallback: a CPU fact,
-///   and `usize` width (there is no `soft_impl` module in `src/`; an earlier revision of
-///   this list named one);
+///   and `usize` width (there is no `soft_impl` module in `src/`);
 /// * the fallible-allocation and slice-copy helpers, on lengths.
 ///
 /// History, because this tripwire has moved repeatedly and been right each time. The
@@ -229,8 +228,13 @@ const DIVISION_METHODS: &[&str] = &[
 /// constant, so it turns on whether a syscall made progress, never on the content of a
 /// key, nonce, AAD or message. `page_size`'s bound is a term of its own exit test, so it
 /// adds no `if` there either -- the count is unchanged.
+///
+/// `if` 51 -> 52 when `decrypt_bounded_with_aad` gained its pre-allocation AAD bound:
+/// the new branch compares the AAD length against the caller's `max_aad`, a public
+/// length, the same class as `decrypt_bounded`'s ciphertext check. Its remaining work
+/// is delegated to `decrypt_bounded`, so no other count moves.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    ("if", 51),
+    ("if", 52),
     ("while", 14),
     ("for", 25),
     ("loop", 3),

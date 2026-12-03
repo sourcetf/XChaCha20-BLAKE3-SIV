@@ -27,13 +27,12 @@ linker = "rust-lld"
 # correctness reference every other backend is held to.  It also has no
 # `has_avx2()`-style runtime detection, so the dispatch is compile-time only.
 #
-# Linking works, with four details — an earlier revision of this comment said it
-# did not, and that was wrong (an audit linked it and ran the suite):
+# Linking works, with four details:
 #
 #   * an alias `libgcc_s.a` -> the shipped `libunwind.a`, the same trick the
 #     ppc64 path uses (rustc asks for the unwinder under the other name);
 #   * `-C link-self-contained=yes`, which is what actually pulls the shipped crt
-#     objects and libc in.  (The old comment dismissed it; the `-L` below is
+#     objects and libc in.  (`-L` below is
 #     necessary but *not* sufficient: without this flag the link still succeeds
 #     and produces a binary whose entry point is 0, which segfaults before its
 #     first syscall.  Measured both ways.)
@@ -53,12 +52,12 @@ linker = "rust-lld"
 # measures — while `ctgrind` is the one binary that *cannot* run, for the same
 # reason it is excluded on every cross target: it shells out to valgrind, which
 # cannot run under qemu.  The executed set includes
-# `tests/ultra.rs` (8/8, the one that used to hang) and `tests/locked.rs`
+# `tests/ultra.rs` (8/8) and `tests/locked.rs`
 # (11/11 at this revision -- the two source-shape scans run everywhere, and a
 # locking case only *skips* where the platform refuses a lock, printing a
 # `SKIPPED [<test>]` line; it never reports a pass).  One
-# more flag is required because of a weak-symbol interaction, and it is the reason
-# the earlier revision of this comment reported a hang instead:
+# more flag is required because of a weak-symbol interaction, and without it
+# the suite hangs:
 #
 #   * `-C link-arg=--undefined=getrandom`.  The `libc` crate declares musl's
 #     `getrandom` **weak**, and a weak undefined reference does not make the

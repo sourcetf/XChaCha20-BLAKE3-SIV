@@ -228,6 +228,7 @@ impl HasherExt for Hasher {
     }
 
     fn set_input_offset(&mut self, offset: u64) -> &mut Hasher {
+        self.assert_not_zeroized();
         assert_eq!(self.count(), 0, "hasher has already accepted input");
         assert_eq!(
             offset % CHUNK_LEN as u64,
@@ -241,6 +242,7 @@ impl HasherExt for Hasher {
     }
 
     fn finalize_non_root(&self) -> ChainingValue {
+        self.assert_not_zeroized();
         assert_ne!(self.count(), 0, "empty subtrees are never valid");
         self.final_output().chaining_value()
     }

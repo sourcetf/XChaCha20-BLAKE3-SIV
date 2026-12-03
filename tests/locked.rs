@@ -7,9 +7,9 @@
 //! on, and `tests/ultra.rs` covers the bundled case.
 //!
 //! The judgment is per-*mapping*, deliberately. `mlock` locks pages, so "locked memory
-//! went up" is satisfied by locking anything at all — including, as an earlier revision
-//! did, a stack local that was then moved into the return value, which left the caller's
-//! key on an unlocked page while the totals looked right. `/proc/self/smaps` reports
+//! went up" is satisfied by locking anything at all — including a stack local that is
+//! then moved into the return value, which leaves the caller's
+//! key on an unlocked page while the totals look right. `/proc/self/smaps` reports
 //! `Locked:` for the mapping that *contains the key's address*, which is the claim.
 
 #![cfg(feature = "locked")]
@@ -136,9 +136,8 @@ fn allow_unlocked() -> bool {
 /// own `!SUPPORTED` / refusal branches (`a_refused_lock_is_reported_and_returns_the_
 /// allowance`, `unlocking_restores_core_dump_inclusion`,
 /// `deny_debugging_is_enforced_by_the_kernel_and_reversible`), and each of those prints
-/// its own `SKIPPED [<name>]` line. An earlier revision of this comment counted "six
-/// tests" for all the silent `ok`s there are, which undercounted the surface the printed
-/// skip has to cover.
+/// its own `SKIPPED [<name>]` line. Counting "six tests" undercounts the surface the
+/// printed skip has to cover.
 fn lock_or_skip(test: &str) -> Option<LockedKey> {
     let allowed = allow_unlocked();
     if !SUPPORTED {

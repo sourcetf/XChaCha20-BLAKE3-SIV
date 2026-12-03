@@ -731,14 +731,19 @@ fn test_hex_encoding_decoding() {
     #[cfg(feature = "std")]
     assert_eq!(_result.to_string(), "expected 64 hex bytes, received 13");
 
-    let bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
-    let _result = crate::Hash::from_hex(bad_char).unwrap_err();
+    let first_bad_char = "Z4e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9";
+    let _result = crate::Hash::from_hex(first_bad_char).unwrap_err();
     #[cfg(feature = "std")]
-    assert_eq!(_result.to_string(), "invalid hex character: 'Z'");
+    assert_eq!(_result.to_string(), "invalid hex character");
+
+    let last_bad_char = "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702eZ";
+    let _result = crate::Hash::from_hex(last_bad_char).unwrap_err();
+    #[cfg(feature = "std")]
+    assert_eq!(_result.to_string(), "invalid hex character");
 
     let _result = crate::Hash::from_hex([128; 64]).unwrap_err();
     #[cfg(feature = "std")]
-    assert_eq!(_result.to_string(), "invalid hex character: 0x80");
+    assert_eq!(_result.to_string(), "invalid hex character");
 }
 
 // This test is a mimized failure case for the Windows SSE2 bug described in
@@ -831,6 +836,7 @@ fn test_zeroize() {
         initial_chunk_counter: 42,
         key: [42; 8],
         cv_stack: [[42; 32]; { crate::MAX_DEPTH + 1 }].into(),
+        zeroized: false,
     };
     hasher.zeroize();
     assert_eq!(hasher.chunk_state.cv, [0; 8]);
@@ -854,6 +860,7 @@ fn test_zeroize() {
             platform: crate::Platform::portable(),
         },
         position_within_block: 42,
+        zeroized: false,
     };
 
     output_reader.zeroize();
@@ -864,6 +871,61 @@ fn test_zeroize() {
     assert_eq!(output_reader.inner.flags, 0);
     assert_eq!(output_reader.inner.platform, crate::Platform::portable());
     assert_eq!(output_reader.position_within_block, 0);
+}
+
+// A zeroized `Hasher` has lost its key and mode flags, so reusing it would hash with
+// an all-zero key and silently return a wrong digest (upstream issue #605). Every
+// entry point that would consume that state must panic instead.
+
+#[cfg(feature = "zeroize")]
+#[test]
+#[should_panic(expected = "was zeroized")]
+fn test_zeroized_hasher_update_panics() {
+    use zeroize::Zeroize;
+
+    let mut hasher = crate::Hasher::new_keyed(&[9; 32]);
+    hasher.update(b"secret");
+    hasher.zeroize();
+    // Zeroizing twice stays valid; only reuse is rejected.
+    hasher.zeroize();
+    hasher.update(b"more");
+}
+
+#[cfg(feature = "zeroize")]
+#[test]
+#[should_panic(expected = "was zeroized")]
+fn test_zeroized_hasher_reset_panics() {
+    use zeroize::Zeroize;
+
+    let mut hasher = crate::Hasher::new();
+    hasher.zeroize();
+    hasher.reset();
+}
+
+#[cfg(feature = "zeroize")]
+#[test]
+#[should_panic(expected = "was zeroized")]
+fn test_zeroized_output_reader_fill_panics() {
+    use zeroize::Zeroize;
+
+    let mut reader = crate::Hasher::new().finalize_xof();
+    reader.zeroize();
+    let mut out = [0u8; 64];
+    reader.fill(&mut out);
+}
+
+#[cfg(feature = "zeroize")]
+#[test]
+#[should_panic(expected = "was zeroized")]
+fn test_zeroized_hasher_finalize_panics() {
+    use zeroize::Zeroize;
+
+    let hasher = {
+        let mut hasher = crate::Hasher::new();
+        hasher.zeroize();
+        hasher
+    };
+    let _ = hasher.finalize();
 }
 
 #[test]

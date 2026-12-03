@@ -482,8 +482,7 @@ jobs:
     # configurations, one of which (`ultra`) has the largest swept region -- measured at
     # 3m18s on four cores of a fast machine and considerably longer on a shared runner,
     # which is why `--quick` narrows the *ranges* rather than coarsening the sample (it
-    # sweeps every byte of the decision function at stride 1; an earlier revision of this
-    # comment repeated an older stride-13 description) and why its cap is the largest below.
+    # sweeps every byte of the decision function at stride 1) and why its cap is the largest below.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

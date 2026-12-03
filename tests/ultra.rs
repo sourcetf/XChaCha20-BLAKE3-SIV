@@ -838,18 +838,23 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
     for entry in [
         "pub fn decrypt(",
         "pub fn decrypt_bounded(",
+        "pub fn decrypt_bounded_with_aad(",
         "pub fn decrypt_in_place_detached(",
         "pub fn encrypt(",
     ] {
         // `body_of` reads the already comment-free `non_test_source`, so the doc comment on
         // `decrypt` that names `witness::decrypt` cannot stand in for the call.
         let b = body_of(&body, entry);
-        // `decrypt_bounded` delegates to `decrypt`, so it carries no witness call of its own
-        // and must not: a second one would mean the tag is computed twice on that path.
-        if entry == "pub fn decrypt_bounded(" {
+        // The two bounded entry points delegate to `decrypt`, so they carry no witness call
+        // of their own and must not: a second one would mean the tag is computed twice on
+        // that path.
+        if matches!(
+            entry,
+            "pub fn decrypt_bounded(" | "pub fn decrypt_bounded_with_aad("
+        ) {
             assert!(
                 !b.contains("witness::"),
-                "decrypt_bounded delegates to decrypt; it must not cross-check again"
+                "{entry} delegates to decrypt; it must not cross-check again"
             );
             continue;
         }

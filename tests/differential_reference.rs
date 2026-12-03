@@ -408,8 +408,8 @@ fn differential_every_aad_bit_is_authenticated() {
 /// produces. These rows check that claim against the reference implementation
 /// instead. The switch is on the *total* `48 + aad + msg`, so with this fixture's
 /// empty AAD the boundary in message lengths is 65488 (the last contiguous-path
-/// message here) and 65489 (the first three-part one); an earlier revision of this
-/// comment said 64 KiB/65 537, which ignored the 48-byte head.
+/// message here) and 65489 (the first three-part one); the 48-byte head is why the
+/// byte bound is not the message bound.
 ///
 /// The digest is plain BLAKE3 over `ciphertext || tag` — a comparison device, so
 /// deliberately not the keyed construction whose output it is checking.
@@ -542,9 +542,8 @@ const SPREAD_LEN_CUTOFF: usize = 100_000;
 /// fixture's two ~1 MiB rows uncapped — 21 message positions each plus 19 AAD positions
 /// on `(1 000 000, 12 345)`, 488 comparisons — takes this test from 6.0 s to 64.7 s
 /// (debug, single test); with the row cap it takes 18-23 s across three runs
-/// (18.4, 20.2, 22.6 s). (An earlier revision of this comment said "a 64-position
-/// spread over the 1 MiB row would add ~17 s": 17-18 s is the *21-position* sample,
-/// and a 64-position spread is ~51 s.) The spread positions the cap drops would have
+/// (18.4, 20.2, 22.6 s). (17-18 s is the *21-position* sample;
+/// a 64-position spread is ~51 s.) The spread positions the cap drops would have
 /// covered the middle of a field above 100 000 bytes, which the 100 000-byte row's
 /// uncapped spread still covers in
 /// full, and which the property tests and the sampled differential probe at random.

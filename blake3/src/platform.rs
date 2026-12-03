@@ -228,6 +228,10 @@ impl Platform {
             0,
             "hash_many inputs must be whole 64-byte blocks"
         );
+        // Some assembly kernels over-read in the N = 0 case (upstream 1.8.9 adds
+        // this same check), and `hash_many` is a safe function. N is a const
+        // generic, so this assertion compiles out for normal callers.
+        assert_ne!(N, 0, "hash_many inputs must be at least one block");
         // The assembly kernels write `inputs.len() * OUT_LEN` bytes unconditionally.
         // This used to be a `debug_assert`, so a safe caller passing a short `out`
         // triggered an out-of-bounds write in release. Keep a real check on this safe
@@ -626,7 +630,7 @@ impl Platform {
         match self.0 {
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
-            #[cfg(unix)]
+            #[cfg(all(unix, not(target_os = "cygwin")))]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             PlatformKind::AVX512 => unsafe {
                 crate::avx512::xof_many(cv, block, block_len, counter, flags, out)

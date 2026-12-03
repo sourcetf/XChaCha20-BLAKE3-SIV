@@ -990,8 +990,7 @@ fn tag_is_keyed_hash_of_the_whole_context() {
     // to the inner hash and which to the outer one, so a `derive_tag` that swapped
     // `k_in` and `k_out` (or truncated the output) still returns something here.
     // `tag_matches_the_model_with_*` is the harness that reconstructs the expected tag
-    // and compares all `TAG_LEN` bytes; an earlier revision of this comment claimed this
-    // macro did that, and it did not.
+    // and compares all `TAG_LEN` bytes; this macro does not.
     macro_rules! shape {
         ($a:expr, $m:expr) => {{
             // The value is unused on purpose: the proof is the stub's per-call
@@ -1189,10 +1188,10 @@ fn tag_matches_the_independent_witness_on_a_concrete_input() {
 ///
 /// The perturbed byte position is **symbolic** in each key (every position in `0..32`),
 /// not fixed at byte 0: a fixed position would let an implementation that read only
-/// `k[0]` pass, which an audit noted of the earlier revision.
+/// `k[0]` pass.
 ///
-/// **What this does not establish**, despite what an earlier version of this doc
-/// claimed: it asserts only that *some* tag byte moved, so an implementation that filled
+/// **What this does not establish**: it asserts only that *some* tag byte moved, so an
+/// implementation that filled
 /// a prefix of the output and left the rest constant passes. The stronger "all 65 bytes
 /// move" form is not usable here — asking CBMC to unroll the model's positional fold over
 /// a whole field exceeded 18 minutes (measured, twice). The full-width property is covered
@@ -1286,10 +1285,9 @@ fn derive_enc_reads_every_tag_byte() {
     }
     assert!(diff != 0);
 
-    // (`tag` is consumed by `derive_enc` above, so it needs no artificial use. An
-    // earlier revision had `tag[0] = tag[0];` here with a comment claiming it kept the
-    // binding alive; the value was already live, so it was a no-op that read as though
-    // the proof depended on it.)
+    // (`tag` is consumed by `derive_enc` above, so it needs no artificial use. A
+    // `tag[0] = tag[0];` here would read as though the proof depended on it, but the
+    // value is already live, so it is a no-op.)
 }
 
 /// `derive_enc`'s output, compared against the model on a **concrete** input.
@@ -1351,8 +1349,7 @@ fn derive_enc_matches_the_model_on_a_concrete_input() {
 /// `len > 4`) is outside this symbolic harness, which is why the in-crate sweeps
 /// `test_tag_covers_every_aad_and_message_byte` (200-byte AAD, 1100-byte message)
 /// and `test_tag_depends_on_every_aad_byte` (1100-byte AAD) run the real BLAKE3
-/// over every position. (An earlier revision of this line said "three-byte and
-/// four-byte inputs"; the three-byte inputs are in
+/// over every position. (The three-byte inputs are in
 /// `tag_changes_when_the_key_changes`, not here.)
 #[kani::proof]
 #[kani::stub(blake3_keyed_multi, model_blake3_keyed_multi)]

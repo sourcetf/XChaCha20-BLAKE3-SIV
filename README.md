@@ -44,7 +44,10 @@ recover the plaintext itself. See the `# Allocation` note on
 > itself: `decrypt_bounded(key, nonce, aad, ciphertext, tag, max_len)` enforces the
 > caller's ciphertext limit *before* the allocation, and `MAX_MSG_SIZE` is public so a
 > length can be rejected before the body is even read. `max_len` does **not** bound the
-> AAD; cap that separately. Both allocating entry points allocate
+> AAD; when the AAD is also untrusted,
+> `decrypt_bounded_with_aad(key, nonce, aad, ciphertext, tag, max_len, max_aad)` bounds
+> it with its own `max_aad` limit, checked before any allocation. Both allocating entry
+> points allocate
 > *fallibly* — a refusal is `Error::AllocationFailed`, not a process `abort` — but a
 > request the kernel accepts can still be killed when the buffer is written to, and no
 > in-process library can catch that. This is the misuse this crate cannot catch on the
@@ -107,9 +110,9 @@ Three details are load-bearing rather than incidental:
    node L3.6: the reduction cannot be written, and a separation shows the general
    key-dependent-input shape is genuinely stronger than the PRF assumption). Two
    levels remove the
-   correlation outright. They do **not** widen the equal-material route, though an
-   earlier revision of this file said they did: for a fixed nonce, all three derived
-   values are functions of the single 256-bit `subkey`, so two keys agreeing on the triple need
+   correlation outright. They do **not** widen the equal-material route: for a fixed nonce,
+   all three derived values are functions of the single 256-bit `subkey`, so two keys agreeing
+   on the triple need
    a `subkey` collision — a `2^128` birthday, the same order as the tag's own
    collision bound, not a 768-bit one. In `v0.2` the `K`-in-input step made such a
    collision harmless; here it is not, so a subkey collision yields one ciphertext
@@ -119,10 +122,9 @@ Three details are load-bearing rather than incidental:
    decrypting to the *same* plaintext — and the different-message salamander by a
    construction at the key-search level (`≈ 2^256`), with no bound derived for it. The *target*
    bound — a given ciphertext, `≈ 2^-256` per candidate key (a
-   `subkey` preimage, not a tag hit) — did move with this revision, and an earlier version
-   of this sentence called it "unchanged": `v0.2`'s tag message held `K′`, so a matching
-   `subkey` was not enough there and the whole key space held no second key; the two-level
-   tag is what makes the subkey preimage the route — `≈ 1` second key, key-search level
+   `subkey` preimage, not a tag hit) — follows from the two-level tag: a matching `subkey`
+   is enough because no tag message holds `K′` (if one did, the whole key space would hold
+   no second key), making the subkey preimage the route — `≈ 1` second key, key-search level
    (`test_tag_binds_both_derived_keys`).
 
 3. **Both lengths are encoded, and every field is fixed width.** BLAKE3 is not
@@ -223,7 +225,7 @@ to `main`, so there is always a stable revision to name.
 | --- | --- | --- |
 | Confidentiality (plaintext recovery) | 256-bit | the ChaCha20 key |
 | Forgery resistance | **256-bit** | BLAKE3 keyed mode as a PRF over a 256-bit key; a *target* problem, so no birthday search applies |
-| Context commitment (AAD, nonce fixed) | **key-holder target: `≈ 2^256`; attacker-chosen: `2^128`, completion immediate** | The AAD enters the tag's *hash input* (`X`), not the tag's *key*, so the 65-byte width does **not** set this bound: a second AAD that reproduces a given `X` is a preimage of BLAKE3's 256-bit chaining value (`≈ 2^256`), and two *chosen* AADs whose `X` values collide are a `2^128` birthday — after which the tag, and therefore the derived keystream, are equal, so both openings share one plaintext and no fixed point is needed. **This row is AAD-only.** A nonce change also re-derives `k_in`/`k_out`/`enc_seed` *and* is itself hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route (`2^-512` per nonce), hence ≤`2^-320` over the 2^192 nonce space; the direct 520-bit tag match is `2^-328`. If the game also requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A `subkey` collision alone does not complete because the nonce bytes in `X` still differ. The 2^256 figure is not a nonce-only bound. An earlier revision of this row wrote `2^-520` per candidate key and "the width is what sets it", which is the *key*-search game, not this one — see below |
+| Context commitment (AAD, nonce fixed) | **key-holder target: `≈ 2^256`; attacker-chosen: `2^128`, completion immediate** | The AAD enters the tag's *hash input* (`X`), not the tag's *key*, so the 65-byte width does **not** set this bound: a second AAD that reproduces a given `X` is a preimage of BLAKE3's 256-bit chaining value (`≈ 2^256`), and two *chosen* AADs whose `X` values collide are a `2^128` birthday — after which the tag, and therefore the derived keystream, are equal, so both openings share one plaintext and no fixed point is needed. **This row is AAD-only.** A nonce change also re-derives `k_in`/`k_out`/`enc_seed` *and* is itself hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route (`2^-512` per nonce), hence ≤`2^-320` over the 2^192 nonce space; the direct 520-bit tag match is `2^-328`. If the game also requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A `subkey` collision alone does not complete because the nonce bytes in `X` still differ. The 2^256 figure is not a nonce-only bound. The `2^-520` per-candidate-key figure is the *key*-search game, not this one — see below |
 | Key commitment **against a given ciphertext** (the target game) | `≈ 2^-256` per candidate key under A2′ — `≈ 1` second key over the whole key space, key-search level | reproducing the 256-bit `subkey = HC(K′, N₁)`: that one value determines `k_in`, `k_out` and `enc_seed`, hence the derived key pair, the recovered message, the inner digest and the tag alike — so the object is 256-bit and **the tag width does not set this bound**, exactly as in the context row above. The pure `2^-520` tag-collision route is dominated by it. The key enters the tag through `k_in` (the inner digest) and `k_out` (the tag's own derivation); `enc_seed` does **not** enter the tag at all — it keys the KDF *whose input is the tag*, which is how the tag binds the keystream material too. The literature's CMT-3 is *attacker-chosen*, not this — see below |
 | Commitment in the **attacker-chosen** games (invisible salamanders, CMT-1/CMT-3) | **two priced routes at `2^128`, both with identical plaintexts (key half and context half), and the different-message salamander priced by construction at the key-search level (`≈ 2^256`) — no bound derived** | the adversary outputs both keys (or contexts), both messages and `(C,T)`, so `2^520` does not describe it. A `subkey` collision at `2^128` gives two keys whose derived material, tag and keystream all coincide — one `(C,T)` valid under both, decrypting to the **same** plaintext (the key half). A collision of the inner digest `X` between two *chosen AADs* under one key and one nonce does the same for the context half: equal tag, equal KDF output, equal keystream, one plaintext, completion immediate. The salamander — two *different* messages — needs `KS₁ ≠ KS₂`, hence two keys; the cheapest construction this file can find never searches the tag space: equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates, key-search level — a construction, not a bound. `SECURITY-ANALYSIS.md` §4.5, Thm 2 and §8.1 |
 | Tag collision resistance (the DAE bound's collision term) | **2^128 worst case** | the *chaining value*, not the tag: keyed BLAKE3's output is a function of its 256-bit state, so a state collision gives byte-identical tags of any length. The worst case is a repeated nonce; distinct nonces make `k_out` differ and improve the bound to `2^-512`-class per pair |
@@ -259,17 +261,17 @@ attacker has to make a *given* ciphertext open under a second key, which means r
 256-bit `subkey` that the tag and the keystream are both derived from — a target at `≈ 2^-256`
 per candidate key, i.e. key-search level, and *not* a number the width sets (see the bullets
 below).
-Second, the collision resistance the old rationale was reaching for is not `2^260` either:
+Second, collision resistance is not `2^260` either:
 keyed BLAKE3's XOF output is
 `compress(cv, tail, |tail|, counter, flags | ROOT)`, a function of the **256-bit chaining
 value** (plus the final block and the flags), so two inputs that agree on that state produce
 *byte-identical tags of any length*. Colliding that state is `2^128` by birthday, and no tag
 width can raise it. `SECURITY-ANALYSIS.md` §4.5 carries the argument.
 
-Two consequences, stated here because the old claim invited the opposite reading:
+Two consequences:
 
-* the width is **not** what sets the target bound, and an earlier revision of this section said
-  it was: a candidate key that is not the real one opens a given ciphertext by reproducing the
+* the width is **not** what sets the target bound: a candidate key that is not the real one
+  opens a given ciphertext by reproducing the
   256-bit `subkey = HC(K′, N₁)`, which determines `k_in`, `k_out`, `enc_seed`, the derived key
   pair, the recovered message, the inner digest and the tag alike — so it succeeds with
   probability `≈ 2^-256`, and enumerating the whole `2^256` key space expects **`≈ 1` second key**
@@ -284,18 +286,18 @@ Two consequences, stated here because the old claim invited the opposite reading
   link: a
   32-byte tag would put it exactly at the 256-bit level, and a 16-byte one at `2^128`, which is the
   non-committing failure mode of the short-tag SIV family (`AES-GCM-SIV`). So the width stays —
-  the format is frozen, and below 256 bits the tag becomes the binding object — but not for the
-  reason this section used to give;
+  the format is frozen, and below 256 bits the tag becomes the binding object — but not because
+  the width sets a commitment bound;
 * what the width does **not** buy is collision resistance (`2^128` either way, state-bound),
   forgery resistance (`2^256` either way, key-search-bound), or the *target* commitment bound
   (`2^256` either way, `subkey`-bound). `2^128` is still far out of reach of
   a practical attack, but it is **below** the construction's 256-bit key strength — so "the tag
   commits more strongly than the key" was never true, and the table now says so.
 
-**Two games are both called "commitment", and neither of them is a `2^520` question.** This is a
-distinction the table above now draws explicitly, because an earlier revision of this file put the
-literature's names next to the number and let the reader assume it covered them — and, in the
-target row, applied that number to a game whose object is a 256-bit `subkey` rather than the
+**Two games are both called "commitment", and neither of them is a `2^520` question.** The
+table above draws this distinction explicitly: the literature's names sit next to numbers that
+do not cover them — in the target row, the number applies to a game whose object is a 256-bit
+`subkey` rather than the
 520-bit tag:
 
 * **The target game** — the adversary is *given* a ciphertext/tag, say a published one, and must
@@ -335,17 +337,17 @@ target row, applied that number to a game whose object is a 256-bit `subkey` rat
     collision with the 64-bit `N₂` held equal (`2^-256`, which fixes `k_out` and `enc_seed`
     together) plus the `X` collision the `N₁` change still requires (`2^-256`): `2^-512` per
     pair, `2^256` by birthday. The one `(C, T)` therefore does not decrypt to the same `M` at the
-    price of the tag collision alone. This is CMT-3's context half; earlier revisions here and
-    in §4.5 priced only the key route and called *all* of the remainder a fixed point, which is
-    true of the different-message case alone.)
+    price of the tag collision alone. This is CMT-3's context half; pricing only the key route
+    would call *all* of the remainder a fixed point, which is true of the different-message case
+    alone.)
   * the **salamander** route — two *different* messages — is priced at the key-search level by a
     construction, not by a bound: it needs `KS₁ ≠ KS₂`, hence two keys with different material,
     and the cheapest construction `SECURITY-ANALYSIS.md` can find never searches the 520-bit tag
     space — equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then *choose* `M₁` (the
     first opening is satisfied by construction: `T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`) and
     search ≈`2^256` candidates for one whose second opening collides in the 256-bit inner digest,
-    `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. The earlier
-    `≈ 2^520` on the fixed-point route searched the tag space and was an overestimate by `2^264`;
+    `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. A
+    `≈ 2^520` fixed-point route searches the tag space and overestimates by `2^264`;
     no optimality claim is made.
   On top of that, the colliding-*tag* search is `q²/2^257` with birthday point `2^128` (the state
   collision above). So the construction's commitment in those games has three priced routes — two
@@ -375,11 +377,10 @@ the attack.
 being a secure PRF and collision-resistant, and on ChaCha20 being a secure
 stream cipher. Those are standard, heavily analysed assumptions — but they are
 assumptions, not theorems, and this particular *composition* has no public
-specification and has not been independently analysed. The one assumption an
-earlier revision of this crate added on top of those — binding the key into the
-tag's *input* as well as into its key derivation, which put a derived key and the
-value it is derived from in one hash call — is **gone** as of revision `v0.3`: the
-tag is now two levels and no hash message contains the master key, so the assumption
+specification and has not been independently analysed. The construction does not
+bind the key into the tag's *input* in addition to its key derivation: that would
+put a derived key and the value it is derived from in one hash call. The
+tag is two levels and no hash message contains the master key, so the assumption
 list is the primitives' own: three irreducible PRF conjectures — ChaCha20, HChaCha20 and keyed
 BLAKE3 — plus **A2′**, HChaCha20's key-direction collision/preimage resistance, which the PRF
 statement in the nonce direction does not imply and which the target key-commitment claim uses.
@@ -411,9 +412,7 @@ the suite still passed) and `the_key_material_block_is_not_the_message_keystream
 
 **What no tool here detects: variable-latency operations on secrets.** ctgrind
 reports both a branch on poisoned data and an *address* derived from a poisoned byte —
-the negative control in `tests/ctgrind.rs` measures each class separately, since an
-earlier revision of these docs claimed memcheck ignored the second and that was never
-true; a division, a
+the negative control in `tests/ctgrind.rs` measures each class separately; a division, a
 remainder or a float operation has neither a branch nor a secret-dependent index, and its latency varies inside the ALU with
 the operand. Measured, not assumed: with a division by a secret-derived byte planted
 inside `decrypt`, ctgrind passes and the release timing screen reports t = 0.22 / 0.48
@@ -504,9 +503,9 @@ something — it must *fail* when the second gate is replaced by a copy of the f
 | A fault that corrupts one decision *value* | **defended** — the two gates write two independent slots and the caller rejects if either says so; one corrupted slot leaves the other. `tools/fi_check.sh`'s `one-check-neutralised` row is this attack, and it is rejected |
 | Single fault on the decision (a skipped branch, or a corrupted gate *value*) | **defended** — `tools/fi_check.sh` runs this as a campaign row on the hardened build |
 | A single corrupted byte or bit **inside the decision function** | **defended, and measured**: `tools/fi_instruction.sh` sweeps every byte of the compiled `accept_or_reject` — both fault models, three configurations — and attributes each accepting fault to the symbol it sits in. Accepting faults inside the decision: **0 in the `hardened` build and 0 in `ultra`, in both models**. The opt-out build has **4** in the bit-flip model, which is the control that the sweep reaches the decision at all: its single `test`/`je` pair is one flipped bit away from falling through into the accept store, and that is precisely the defect the second gate removes |
-| A single corrupted byte or bit **anywhere in the swept code** (the two *decrypt* entry points — `decrypt` and `decrypt_in_place_detached` — and the decision) | **measured, and not zero — the mechanism is not the gate**: last full local sweep, `(total, inside the decision)` — opt-out `17, 0` (nop) and `163, 4` (bits); `hardened` `1, 0` and `5, 0`; `ultra` `0, 0` and `5, 0`. (Those numbers are from the local full re-run after both the mapping bug and the driver's aggregation bug were fixed, on the code as of that re-run: the aggregation used to `cat` the shards' accepted-offset files, whose last lines had no trailing newline, so the printed total was `true count − (files with entries − 1)` — 4 printed as 3, 15 as 7. `tools/fi_instruction.sh`'s own header still quotes the *earlier* post-mapping-fix run of the same region — hardened `1` in 5526 (nop) and `13` in 44208 (bits), opt-out `9` in 4268 and `152` in 34144, no `ultra` row — which is a different revision, not a disagreement; the counts also move with the code, which is why they are dated "last full local sweep" rather than quoted as constants.) The accepting sites outside the decision are in the shared KDF/MAC/SIMD code, and several are the middle byte of a multi-byte instruction, where corruption desynchronises the decoder and the following bytes execute as different instructions — no source structure prevents that. **The raw totals are not comparable across configurations**, and an earlier revision of this table compared them as if they were: `ultra`'s entry points contain more code than `hardened`'s (the witness call, an extra gate operand, a ciphertext copy), so a longer region naturally collects more accepting bytes even when every one of them is outside the decision. What is comparable is the decision-scoped count, which is why that is what the tool gates on. For scale, the same technique over RustCrypto's `XChaCha20Poly1305` measures 13 of 1081 (nop) and 106 of 8648 (bits) — on a *different region*, its whole tag-verification function rather than a decision helper of 18–25 bytes, so the two are not like-for-like either |
+| A single corrupted byte or bit **anywhere in the swept code** (the two *decrypt* entry points — `decrypt` and `decrypt_in_place_detached` — and the decision) | **measured, and not zero — the mechanism is not the gate**: last full local sweep, `(total, inside the decision)` — opt-out `17, 0` (nop) and `163, 4` (bits); `hardened` `1, 0` and `5, 0`; `ultra` `0, 0` and `5, 0`. (Those numbers are from the local full re-run after both the mapping bug and the driver's aggregation bug were fixed, on the code as of that re-run: a plain `cat` of the shards' accepted-offset files undercounts when their last lines lack a trailing newline: the printed total is `true count − (files with entries − 1)` (4 printed as 3, 15 as 7). `tools/fi_instruction.sh`'s own header still quotes the *earlier* post-mapping-fix run of the same region — hardened `1` in 5526 (nop) and `13` in 44208 (bits), opt-out `9` in 4268 and `152` in 34144, no `ultra` row — which is a different revision, not a disagreement; the counts also move with the code, which is why they are dated "last full local sweep" rather than quoted as constants.) The accepting sites outside the decision are in the shared KDF/MAC/SIMD code, and several are the middle byte of a multi-byte instruction, where corruption desynchronises the decoder and the following bytes execute as different instructions — no source structure prevents that. **The raw totals are not comparable across configurations:** `ultra`'s entry points contain more code than `hardened`'s (the witness call, an extra gate operand, a ciphertext copy), so a longer region naturally collects more accepting bytes even when every one of them is outside the decision. What is comparable is the decision-scoped count, which is why that is what the tool gates on. For scale, the same technique over RustCrypto's `XChaCha20Poly1305` measures 13 of 1081 (nop) and 106 of 8648 (bits) — on a *different region*, its whole tag-verification function rather than a decision helper of 18–25 bytes, so the two are not like-for-like either |
 | A fault inside the constant-time comparison itself (a shortened loop, a corrupted bound) | **closed in every configuration that builds the gates — `hardened` (the default) and above — but not in the opt-out build**: the second gate compares the two tags through *two differently written* constant-time comparisons — `subtle`'s per-byte loop and an 8-byte fold into a `u64` — so a fault that shortens one shape leaves the other saying "different", and a forgery needs two faults aimed at two shapes.  The `--no-default-features` build compiles neither the fold nor a second gate, so it keeps its single shape and the accepting sites its own row above reports; that is what "opt-out" means, and the layer table says so — quantified by an audit that NOP-ed the accumulator instruction *inside* that 65-byte comparison loop: **100% of forgeries accepted on the opt-out build** (random tags, mutated tags, ciphertext-bit flips and no-op probes alike) with legitimate inputs still accepted, while the `hardened` and `ultra` builds fail closed on the same patch.  **Hand-modelled, not by a committed tool**: no script in `tools/` shortens those loops — the campaign's faults are source-level changes of other kinds (`tools/mutation_check.sh` plants a `==` where `ct_eq` was, which is not a shortened loop) and `tools/fi_instruction.sh` sweeps the compiled bytes uniformly rather than aiming at a loop bound — so the counts in this row came from cutting the comparison down by hand in a throwaway copy.  Hand-measured against that fault: an accept after **2,573 attempts** when both comparisons were the same shape (which was the `hardened` build until the fold was made unconditional within the gate-building builds), and **no forgery in 2,000,000 attempts** with both shapes present.  The fold alone measured **1.4 ns** before the optimizer barrier was added; the barrier is a fixed handful of instructions.  Two faults still defeat both, which is the boundary this row states rather than hides — and an audit's full fault matrix put numbers on it: a shortened second comparison **plus** an inverted first gate accepts 0.37–0.43% of forgeries on `hardened` and 0 of 2,000,000 on `ultra`, while two site pairs (`c2+ini1`, `ci0+ci1`) that are **invisible one at a time** jointly accept every probe — including the honest ciphertext — in all three configurations |
-| A fault that replaces the computed tag with a constant, or with the received tag | **not defended by `hardened`, closed by `ultra`/`dual-mac`**: with only `hardened` this is the strongest fault model in the table and it defeats the two gates *together* — either gate is `computed_tag ? tag`, so forcing `computed_tag` to equal `tag` satisfies both at once, and two gates over one value are one gate for this attack, not two witnesses. That half is pinned rather than hidden: `tools/fi_check.sh`'s `computed-tag-replaced` row applies exactly this fault to the hardened build and requires it to be accepted, so a change in either direction is noticed. `dual-mac`, part of `ultra`, closes it by doing the thing an earlier revision of this row said was not done here: computing the tag a second time through the shared `derive_tag` path (catching a post-derivation rewrite of the stored value, not a fault inside the derivation) — a second MAC pass, and the tag pass is a large part of a short message — and requiring the recomputation to agree with the stored value **and** with the received tag (`recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag)`, in both decrypt entry points). A rewritten stored tag then disagrees with the recomputation, and `tools/fi_check.sh`'s `dual-mac-blocks-tag-substitution` row runs that same source fault on the `ultra` build and is rejected there. A byte-level probe of the same fault is **profile-dependent**, and worth recording as such: zeroing `derive_tag`'s stores makes a zero tag acceptable on an LTO-off `hardened` build, while under this crate's shipping profile (LTO on) that patch no longer produces a constant tag and all three configurations stay fail-closed — the mechanism claim above is pinned by the *source-level* `computed-tag-replaced` row, not by that probe. The residual is the rest of this row's boundary: two faults, one in each derivation, or one aimed at the arithmetic both derivations share (`derive_tag` and the keyed BLAKE3 under it), still defeat it — that is a synchronized two-glitch bench or precision injection, and the answer for a deployment that faces it is a hardware countermeasure — dual-rail logic, an HSM — rather than software |
+| A fault that replaces the computed tag with a constant, or with the received tag | **not defended by `hardened`, closed by `ultra`/`dual-mac`**: with only `hardened` this is the strongest fault model in the table and it defeats the two gates *together* — either gate is `computed_tag ? tag`, so forcing `computed_tag` to equal `tag` satisfies both at once, and two gates over one value are one gate for this attack, not two witnesses. That half is pinned rather than hidden: `tools/fi_check.sh`'s `computed-tag-replaced` row applies exactly this fault to the hardened build and requires it to be accepted, so a change in either direction is noticed. `dual-mac`, part of `ultra`, closes it by computing the tag a second time through the shared `derive_tag` path (catching a post-derivation rewrite of the stored value, not a fault inside the derivation) — a second MAC pass, and the tag pass is a large part of a short message — and requiring the recomputation to agree with the stored value **and** with the received tag (`recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag)`, in both decrypt entry points). A rewritten stored tag then disagrees with the recomputation, and `tools/fi_check.sh`'s `dual-mac-blocks-tag-substitution` row runs that same source fault on the `ultra` build and is rejected there. A byte-level probe of the same fault is **profile-dependent**, and worth recording as such: zeroing `derive_tag`'s stores makes a zero tag acceptable on an LTO-off `hardened` build, while under this crate's shipping profile (LTO on) that patch no longer produces a constant tag and all three configurations stay fail-closed — the mechanism claim above is pinned by the *source-level* `computed-tag-replaced` row, not by that probe. The residual is the rest of this row's boundary: two faults, one in each derivation, or one aimed at the arithmetic both derivations share (`derive_tag` and the keyed BLAKE3 under it), still defeat it — that is a synchronized two-glitch bench or precision injection, and the answer for a deployment that faces it is a hardware countermeasure — dual-rail logic, an HSM — rather than software |
 | Two independent faults | not defended — this is where the attacker's cost moves to a synchronized two-glitch bench |
 | A targeted fault inside the tag computation, making it produce the attacker's tag | not defended — precision injection, laboratory grade |
 | Key recovery by differential fault analysis of ChaCha20 | not defended — laboratory grade, and harder against ARX than against AES |
@@ -522,10 +521,9 @@ limits must be caught, by the decision detector and by the security suite. The `
 mutants in the two-comparison expression are excluded as **equivalent under fault-free
 testing**, and that exclusion is itself informative: the two comparisons inside a gate
 always agree, because they compare the same two arrays, so `x | x == x & x`. The
-exclusion is deliberately *only* `|`: an earlier version also excluded `&` → `^`, and
-since `x ^ x == 0` that mutant makes the gate reject everything, which the decision test
-kills — so the exclusion discarded killable mutants and the reason given for it was wrong
-for half of them. The case where a gate's two comparisons *disagree* cannot be reached by
+exclusion is deliberately *only* `|`: excluding `&` → `^` as well would be wrong, since
+`x ^ x == 0` makes the gate reject everything, which the decision test kills — the
+exclusion would discard killable mutants. The case where a gate's two comparisons *disagree* cannot be reached by
 any fault-free test, which is why it is a row of the fault campaign instead.
 
 The feature set is `ultra`, because that is what compiles the *most* of the decision:
@@ -688,8 +686,8 @@ source; the 6.3x/9.2x pair quoted above is the older reading of the same measure
 the *machine code that computes the tag*.
 
 **`encrypt_in_place_detached` has no encrypt-side cross-check, and that asymmetry is now stated
-rather than implied.** The earlier revision of this paragraph said "on every encrypt", which was
-false for the in-place path — found by *measuring*, when the three-configuration benchmark showed
+rather than implied.** "On every encrypt" is false for the in-place path — measured, when the
+three-configuration benchmark showed
 `ultra`'s in-place encryption costing the same as the default at 1 MiB while its decryption cost
 10.1x (12.4x after the witness's residue-wipe pass). Two reasons not to close the gap in code: what an encrypt-side witness can see is a fault
 that produces a ciphertext the *peer* will reject, which is availability rather than authenticity
@@ -835,8 +833,7 @@ deployment.
   (or in each child) or re-`mlock` there; `execve` also resets the dumpable flag, so an
   exec'd child is dumpable again until it calls `deny_debugging()` itself. (Measured, not
   assumed: parent locked, child reads the plaintext, child `VmLck` = 0, the child's pages
-  swap after one COW write.) An earlier revision of this list named debuggers, hypervisors,
-  cold boot and hibernation but not `fork`, which is the one a server actually hits.
+  swap after one COW write.) `fork` is on this list because it is the one a server actually hits.
 - **Bounding the input is the caller's job.** `decrypt` allocates a plaintext buffer as
   large as its ciphertext argument, so the peak is at least twice the message — the
   ciphertext the caller already holds, plus the plaintext. When
@@ -847,7 +844,8 @@ deployment.
   witness and `3·len(M)` with it, plus the small fixed buffers). The format's own
   ceiling is `MAX_MSG_SIZE` (256 GiB, public, so a caller can check before it trusts a
   length off the wire; `decrypt_bounded` enforces a ciphertext policy limit before the
-  allocation, but does not bound the AAD). Both allocating entry points are fallible,
+  allocation but does not bound the AAD, and `decrypt_bounded_with_aad` bounds both).
+  Both allocating entry points are fallible,
   so an allocator refusal
   arrives as `Error::AllocationFailed` rather than as an `abort` the application
   cannot catch — but a request the kernel *accepts* can still be OOM-killed while the
@@ -991,11 +989,9 @@ Two entry points, both runnable from a fresh checkout:
 ./verify.sh --deep          # every switch above; `--all` is the same set
 ```
 
-`--deep` and `--all` are synonyms, and that is a correction: `--all` used to set *fewer*
-switches than `--deep` (no ctgrind, no cargo-deny, no fuzzing, no TSAN) while this file
-called it "everything", and neither ran the tool-level gates at all — they lived in CI
-alone. Both names now mean the full set, and a run under either refuses to finish while
-any stage was skipped.
+`--deep` and `--all` are synonyms: both mean the full set — ctgrind, cargo-deny, fuzzing,
+TSAN and the tool-level gates that otherwise live only in CI — and a run under either
+refuses to finish while any stage was skipped.
 
 `check.sh` is the "just make it work" wrapper: it installs the optional
 dependencies (cross targets, an aarch64 emulator), builds host and cross
@@ -1116,9 +1112,8 @@ works unprivileged, and the emulator is extracted into `~/.local/bin`.
 - **Fuzzing** — `fuzz/fuzz_targets/roundtrip.rs` under `cargo-fuzz` + libFuzzer +
   AddressSanitizer, asserting round-trip correctness, rejection of **a sampled**
   single-bit corruption (one (position, bit) per input, from the fuzzer's bytes;
-  the exhaustive cover is the property test in `tests/security.rs` -- an earlier
-  revision of this line said "every single-bit corruption", which the sampling
-  cannot claim), and the wipe-on-failure contract.
+  the exhaustive cover is the property test in `tests/security.rs` -- the sampling
+  cannot claim "every single-bit corruption"), and the wipe-on-failure contract.
 - **Dependency hygiene** — `cargo deny check` (advisories, licences, bans,
   sources) over the default non-dev graph, plus `cargo-audit` over the lock
   files (which is what reaches the dev/optional crates `cargo-deny`'s graph
@@ -1243,8 +1238,7 @@ SECURITY-ANALYSIS.md        the security argument: assumptions, reductions, boun
 performance.md              benchmarks against RustCrypto's chacha20poly1305, the
                             measured noise floor, and the cost of each defence
 standard.txt                the c2sp.org / XChaCha specification text the
-                            construction's earlier revision (a crate-version-independent
-                            "construction revision v0.1") was built from.
+                            construction was built from.
                             Retained for the RFC 8439 and HChaCha20 test
                             vectors it quotes; it does NOT describe the
                             current construction.

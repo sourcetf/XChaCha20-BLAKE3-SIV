@@ -413,7 +413,7 @@ fn run() {
     // are the `cases` vector below (the `locked` case is omitted where the platform
     // does not support it), and the three patterns are 32, 32 and 8 bytes ("master
     // key", "control", "tag" -- the control is `deadbeef...`, 64 hex digits = 32
-    // bytes, not the 64 the earlier revision of this comment claimed).
+    // bytes).
     //
     // The model, stated so the numbers below can be recomputed: for a pattern of L
     // bytes there are L-k+1 k-grams, a fixed window equals a given k-gram with

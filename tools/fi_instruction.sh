@@ -5,8 +5,7 @@
 #
 # Measured on this machine, full sweeps: 1 accepting byte in 5526 and 13 accepting
 # single-bit flips in 44208 for the default (hardened) build; 9 in 4268 and 152 in 34144
-# for the opt-out one. **These are an earlier revision's figures** -- taken after the
-# offset-mapping fix but before the driver's aggregation fix (the `cat` of the shards'
+# for the opt-out one. **These figures predate the driver's aggregation fix** (the `cat` of the shards'
 # accepted-offset files merged a last line with no trailing newline into the next file, so
 # a printed total was `true count - (files with entries - 1)`). The README's fault table
 # quotes the later local full re-run, where the same region reads opt-out `17`/`163` and

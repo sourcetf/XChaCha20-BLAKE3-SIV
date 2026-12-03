@@ -8,6 +8,74 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### ctgrind called a host that cannot name inlined frames a lost flag
+
+`tools/ctgrind.sh`'s second self-test plant -- a branch in an `#[inline(always)]`
+helper called from `accept_or_reject` -- proves the built binary carries the DWARF
+inline information the one-entry suppression rests on: the report must name the
+helper, or the entry could cover a branch that is not the decision. Valgrind 3.18.1
+(Ubuntu 22.04) does not name inlined frames from rustc's DWARF at all. Measured with
+rustc 1.100 and both `-C dwarf-version=4` and the DWARF 5 default: the helper's
+`DW_TAG_inlined_subroutine` is in the binary and the branch's decoded line is the
+helper's, but the printed frame is `accept_or_reject`, which the one suppression
+entry covers. The script read that as "restore the flag" (a defect in the build) and
+exited 1, so `verify.sh --deep` on such a host reported a failure of the crate.
+
+The two causes of a missing name are now told apart without trusting the message.
+The planted binary is built with `strip=none`, so the check looks for the helper's
+DWARF DIE with `readelf --debug-dump=info` (into a temporary file and then a `grep`:
+a `readelf | grep -q` pipeline would let grep's early exit SIGPIPE the writer and,
+under `set -o pipefail`, fail the pipeline -- the trap the two `printf | grep -q`
+sites above already call out). If the DIE is present the flag did its job and this
+valgrind cannot read it: the run keeps the constant-time PASS it did establish and
+exits 3 ("could not run", the code `verify.sh` maps to SKIPPED and Deep treats as
+incomplete), naming the valgrind version and the fix. If the DIE is absent the build
+really lost the flag, and the original exit-1 failure stands unchanged. Measured on
+Ubuntu 22.04 (valgrind 3.18.1): exit 3 with that diagnosis and the clean check still
+PASS; the tooling-hidden contract `tools/gate_selftest.sh` checks is unchanged
+(`VALGRIND` pointing nowhere still exits 3 earlier), and `tests/README.md` records the
+version requirement.
+
+### The bound that bounded the ciphertext but not the AAD
+
+`decrypt_bounded` caps the ciphertext length before the allocation, but its `aad` slice was
+never bounded: a caller who also takes the AAD off the wire and reaches for the only bounded
+entry point got half a bound. Changing the existing function's meaning would break every
+caller and silently move `aad` from "as long as the caller says" to "at most `max_len`", so
+the fix is additive: `decrypt_bounded_with_aad(key, nonce, aad, ciphertext, tag, max_len,
+max_aad)` checks `aad.len() > max_aad` first and returns `Error::AadTooLong` before any
+allocation, then delegates to `decrypt_bounded` for the ciphertext bound. The ciphertext
+bytes are unchanged (this is not a wire-format revision); only the API and the guards around
+it move. The new branch is a public-length comparison placed before the allocation, the same
+class as `decrypt_bounded`'s own check, so the `variable_latency` control-flow inventory
+gains an `if`; the `security` uniqueness list and the `ultra` witness-call-site list gain the
+new entry point (it names `witness::` nowhere, because it delegates); and a new test drives
+both limits independently, asserting the AAD refusal allocates zero times. `README`,
+`SECURITY.md`, and the rustdoc now say that `max_len` does not bound the AAD and point at the
+two-limit entry point.
+
+### The BLAKE3 equivalence target did not compile without a C compiler
+
+`platforms_to_test` named `Platform::avx512()` by hand under `not(feature = "pure")`, but
+that constructor only exists under `#[cfg(blake3_avx512_ffi)]`, which the fork's build script
+drops when it falls back to the portable Rust backends -- a fallback the `not(pure)` gate does
+not track, because a host with no C compiler falls back with `pure` off. So the very fallback
+the crate supports for building broke the test that exercises it. The explicit entry is
+removed: `Platform::detect()` already returns the AVX-512 kernel first whenever it is both
+compiled in and executable, so the named entry could never add a backend `detect()` had
+missed, and the 8-wide peel is still exercised through `detect()` on every host that can run
+it.
+
+### The fuzz split selector was a hidden 16-bit cap
+
+The round-trip fuzz target chose the AAD/plaintext split from two bytes, so `split <= 65535`
+at every `-max_len`; the >65535 split region the header claimed was exercised widely was
+unreachable, which an audit found by decoding the corpus. The selector is now drawn from four
+bytes, which removes it as a cap: at a `-max_len` above 65535 the split can reach that whole
+range, so the region tracks whatever cap the run sets. (The fuzz crate needs a C++ toolchain
+to link `libfuzzer-sys`; the partition logic was validated out of band with a standalone
+`rustc` probe that compiles and reaches splits above 65535.)
+
 ### CI: the fork's lock carried one advisory that appeared after the last scan
 
 `RUSTSEC-2026-0486` (`rustix` `< 1.1.6`, informational/unsound) landed in the advisory
@@ -601,8 +669,6 @@ closed and each closed with its negative control.
 The same pass found nothing else: `tools/kani_shards.py`'s committed-harness cross-check, the
 call-count backstop (`full_wipe_calls`, which caught a deleted delegating call 81 -> 80), the
 `choice` guard's macro rule, and the statement-position rule all held under the shapes tried.
-
-## Unreleased
 
 ### Whole-tree re-audit (after `127d789`)
 

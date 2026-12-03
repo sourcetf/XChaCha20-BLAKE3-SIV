@@ -40,10 +40,10 @@ fn a_tag_must_commit_to_the_message_it_was_issued_for() {
     let (ct_issued, tag_issued) = match encrypt(&KEY, &NONCE, AAD, issued_for) {
         Ok(pair) => pair,
         // `ultra`'s answer to the planted fault: it will not produce a tag it cannot vouch
-        // for, which is a defence. But reaching this arm must not be a silent pass — an
-        // earlier revision returned here unconditionally, so an `encrypt` that failed for
+        // for, which is a defence. But reaching this arm must not be a silent pass: a
+        // bare `return` here would let an `encrypt` that failed for
         // *any* reason (a broken `check_lengths`, an allocation failure, an implementation
-        // that always errored) satisfied this test with zero assertions executed. The arm
+        // that always errored) satisfy this test with zero assertions executed. The arm
         // therefore requires the failure to be `AuthenticationFailed`, plus the in-place
         // positive control below.
         //
