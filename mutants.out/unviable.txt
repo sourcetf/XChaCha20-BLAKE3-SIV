@@ -1,2 +1,3 @@
-src/lib.rs:2496:5: replace decrypt -> Result<Plaintext, Error> with Ok(Default::default())
-src/lib.rs:2698:5: replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())
+src/lib.rs:3542:5: replace decrypt -> Result<Plaintext, Error> with Ok(Default::default())
+src/lib.rs:3757:5: replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())
+src/lib.rs:3808:5: replace decrypt_bounded_with_aad -> Result<Plaintext, Error> with Ok(Default::default())

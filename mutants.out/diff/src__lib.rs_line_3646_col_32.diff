@@ -1,0 +1,21 @@
+--- src/lib.rs
++++ replace & with ^ in decrypt
+@@ -3638,17 +3638,17 @@
+         // `true` in every other configuration -- is folded in *here*, on the one line
+         // that is compiled in all of them, rather than as a `#[cfg]`-selected copy of the
+         // gate below. `cargo mutants` does not evaluate `cfg`: a copy that is not compiled
+         // in a given run reads there as an uncaught mutant, and the `&`s it contains are
+         // then either reported as gaps that are not gaps or (worse) lose their coverage
+         // silently. Measured when this was three arms: six MISSED mutants.
+         let gate_pair = second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+         #[cfg(feature = "dual-mac")]
+-        let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
++        let second = gate_pair ^ /* ~ changed by cargo-mutants ~ */ recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
+         #[cfg(not(feature = "dual-mac"))]
+         let second = gate_pair;
+ 
+         // `computed_tag_copy` is secret-derived (it is the computed MAC), so it is wiped
+         // like every other copy in this function rather than left in the frame of the
+         // `hardened` build. `tag_copy` is a copy of the **received** tag, which is public
+         // -- it arrived from the caller, and whoever chose it knows it -- so wiping it
+         // protects nothing; it is wiped anyway because the two copies are read out

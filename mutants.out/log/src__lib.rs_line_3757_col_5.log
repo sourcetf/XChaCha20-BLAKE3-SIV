@@ -1,0 +1,133 @@
+
+*** src/lib.rs:3757:5: replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())
+
+*** mutation diff:
+--- src/lib.rs
++++ replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())
+@@ -3749,20 +3749,17 @@
+ pub fn decrypt_bounded(
+     key: &[u8; 32],
+     nonce: &[u8; NONCE_LEN],
+     aad: &[u8],
+     ciphertext: &[u8],
+     tag: &[u8; TAG_LEN],
+     max_len: usize,
+ ) -> Result<Plaintext, Error> {
+-    if ciphertext.len() > max_len {
+-        return Err(Error::MessageTooLong);
+-    }
+-    decrypt(key, nonce, aad, ciphertext, tag)
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// [`decrypt_bounded`] with a **separate AAD limit**, both checked before the
+ /// plaintext buffer is allocated.
+ ///
+ /// [`decrypt_bounded`] bounds only the ciphertext — the plaintext-sized buffers. The
+ /// AAD is caller data of an unrelated size, so reusing the ciphertext bound for it
+ /// would reject a legitimate small message whose context is large. This variant takes
+
+
+*** /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --no-run --verbose --package=xchacha20-blake3-siv@0.1.0 --features=ultra
+       Fresh unicode-ident v1.0.26
+       Fresh cfg-if v1.0.5
+       Fresh version_check v0.9.5
+       Fresh typenum v1.20.1
+       Fresh zeroize v1.9.1
+       Fresh shlex v2.0.1
+       Fresh libc v0.2.191
+       Fresh syn v2.0.119
+       Fresh serde_core v1.0.229
+       Fresh find-msvc-tools v0.1.15
+       Fresh zerocopy-derive v0.8.57
+       Fresh generic-array v0.14.7
+       Fresh getrandom v0.3.4
+       Fresh rustversion v1.0.23
+       Fresh autocfg v1.5.1
+       Fresh cc v1.11.2
+       Fresh serde_derive v1.0.229
+       Fresh zerocopy v0.8.57
+       Fresh crypto-common v0.1.7
+       Fresh rand_core v0.9.5
+       Fresh regex-syntax v0.8.11
+       Fresh subtle v2.6.1
+       Fresh half v2.7.1
+       Fresh inout v0.1.4
+       Fresh serde v1.0.229
+       Fresh zmij v1.0.23
+       Fresh anstyle v1.0.14
+       Fresh memchr v2.8.3
+       Fresh clap_lex v1.1.1
+       Fresh ciborium-io v0.2.2
+       Fresh either v1.18.0
+       Fresh itoa v1.0.18
+       Fresh cpufeatures v0.2.17
+       Fresh ciborium-ll v0.2.2
+       Fresh serde_json v1.0.154
+       Fresh clap_builder v4.6.7
+       Fresh itertools v0.10.5
+       Fresh cipher v0.4.4
+       Fresh proc-macro2 v1.0.107
+       Fresh num-traits v0.2.19
+       Fresh constant_time_eq v0.6.1
+       Fresh ppv-lite86 v0.2.21
+       Fresh universal-hash v0.5.1
+       Fresh regex-automata v0.4.18
+       Fresh arrayvec v0.7.8
+       Fresh cast v0.3.0
+       Fresh cpufeatures v0.3.1
+       Fresh opaque-debug v0.3.1
+       Fresh same-file v1.0.6
+       Fresh blake3 v1.8.7 (/tmp/cargo-mutants-cm-Hj7KHw.tmp/blake3)
+       Fresh rand_chacha v0.9.0
+       Fresh regex v1.13.1
+       Fresh criterion-plot v0.5.0
+       Fresh quote v1.0.47
+       Fresh clap v4.6.7
+       Fresh walkdir v2.5.0
+       Fresh poly1305 v0.8.0
+       Fresh ciborium v0.2.2
+       Fresh chacha20 v0.9.1
+       Fresh tinytemplate v1.2.1
+       Fresh getrandom v0.4.3
+       Fresh rand v0.9.5
+       Fresh aead v0.5.2
+       Fresh rand_xorshift v0.4.0
+       Fresh is-terminal v0.4.17
+       Fresh once_cell v1.21.4
+       Fresh bitflags v2.13.2
+       Fresh oorandom v11.1.5
+       Fresh anes v0.1.6
+       Fresh unarray v0.1.4
+       Fresh chacha20poly1305 v0.10.1
+       Fresh syn v3.0.10
+       Dirty xchacha20-blake3-siv v0.1.0 (/tmp/cargo-mutants-cm-Hj7KHw.tmp): the file `src/lib.rs` has changed (1796303080.026000000s, 4s after last build at 1796303076.042000000s)
+   Compiling xchacha20-blake3-siv v0.1.0 (/tmp/cargo-mutants-cm-Hj7KHw.tmp)
+       Fresh proptest v1.11.0
+       Fresh criterion v0.5.1
+     Running `/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name xchacha20_blake3_siv --edition=2021 src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs '--deny=clippy::undocumented_unsafe_blocks' --check-cfg 'cfg(kani)' --test --cfg 'feature="default"' --cfg 'feature="dual-mac"' --cfg 'feature="hardened"' --cfg 'feature="locked"' --cfg 'feature="rng"' --cfg 'feature="ultra"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("default", "dual-mac", "hardened", "locked", "pure", "rng", "ultra"))' -C metadata=f653380b576c036b -C extra-filename=-3ce92043e0b66cb6 --out-dir /tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/xchacha20-blake3-siv/3ce92043e0b66cb6/out -C incremental=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/incremental -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/aead/56100f4c6266bf44/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/anes/ddaff5e5309e5dba/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/arrayvec/4adf51eb33782fdb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cast/07d38c15852f0b5f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/chacha20/39a4562a131caffb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium-io/dc0b5c55be66e3b5/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium-ll/462f5b316ae735e0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium/6c6e4d5e55fdda1d/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cipher/3d48432fb79c6c16/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap/94657df8f1b215c3/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap_builder/68feeb50a7824a12/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/constant_time_eq/bdd83a1039767bd0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/criterion-plot/0f4962c40f0c3d74/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/crypto-common/214a74b496e4fa5b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/generic-array/1be9f0b31d72af23/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/df19452e964b92c7/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/half/6b71ff1f782b6d39/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/inout/bb0b039355480976/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/is-terminal/03cfa3363479ee07/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/itertools/61c551caf9a2feb8/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/memchr/a330c9f7732bbe55/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/num-traits/50d27db4ff9bf2cd/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/oorandom/e573345955c8f66a/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/opaque-debug/be7cf6a0a53471b4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/poly1305/3979c7a0fced18fc/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ppv-lite86/7d6041758a0ab2be/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proc-macro2/f9821564a3e42cca/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/quote/a0f236fab016e58e/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand/c881685785c14e30/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_chacha/5132b483a4ce3be5/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_core/2433370dc4f4595f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_xorshift/7a2fa05b35f7ba6d/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex-automata/6fb49b6996b3facf/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex-syntax/615f16fc40bf6d84/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex/10f4567cffb297fb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/same-file/21658cf21c125bed/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde/1a41181052cba435/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_core/c56df25bd751407f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_derive/797f061006fa75ba/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_json/1cf0102ce12ee134/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/tinytemplate/ca69aaa14fc87180/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/typenum/91556b2b9ebf6232/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/unarray/b60e5d55a858268b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/unicode-ident/1d015ff600a3c05c/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/universal-hash/ad5ae9601a42a8e2/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/walkdir/1c91dcaff2e81831/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zerocopy-derive/c75ae3fe6c6cf29e/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zerocopy/fd86cf0ce0eba5a2/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zmij/8e64979b3470eebe/out --extern aead=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/aead/56100f4c6266bf44/out/libaead-56100f4c6266bf44.rlib --extern blake3=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/fedcb420c94a16c7/out/libblake3-fedcb420c94a16c7.rlib --extern chacha20poly1305=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/chacha20poly1305/91e65b4ed70d352b/out/libchacha20poly1305-91e65b4ed70d352b.rlib --extern criterion=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/criterion/c9c3c2b6dadaae2c/out/libcriterion-c9c3c2b6dadaae2c.rlib --extern getrandom=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/b3b2a893f1515e8c/out/libgetrandom-b3b2a893f1515e8c.rlib --extern libc=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out/liblibc-e435725de5327f27.rlib --extern proc_macro2=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proc-macro2/f9821564a3e42cca/out/libproc_macro2-f9821564a3e42cca.rlib --extern proptest=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proptest/99f8c7c126854f94/out/libproptest-99f8c7c126854f94.rlib --extern subtle=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out/libsubtle-87e6521450857ebf.rlib --extern syn=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/syn/f3b5a0f431e284cc/out/libsyn-f3b5a0f431e284cc.rlib --extern zeroize=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out/libzeroize-88b5d9cac105fd43.rlib --force-warn=unused_crate_dependencies -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out`
+     Running `/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name xchacha20_blake3_siv --edition=2021 src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --crate-type lib --emit=dep-info,metadata,link -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs '--deny=clippy::undocumented_unsafe_blocks' --check-cfg 'cfg(kani)' --cfg 'feature="default"' --cfg 'feature="dual-mac"' --cfg 'feature="hardened"' --cfg 'feature="locked"' --cfg 'feature="rng"' --cfg 'feature="ultra"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("default", "dual-mac", "hardened", "locked", "pure", "rng", "ultra"))' -C metadata=641dc7922d1327aa -C extra-filename=-2bad61bd02a24a9b --out-dir /tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/xchacha20-blake3-siv/2bad61bd02a24a9b/out -C incremental=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/incremental -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/arrayvec/4adf51eb33782fdb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/constant_time_eq/bdd83a1039767bd0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out --extern blake3=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/fedcb420c94a16c7/out/libblake3-fedcb420c94a16c7.rmeta --extern getrandom=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/b3b2a893f1515e8c/out/libgetrandom-b3b2a893f1515e8c.rmeta --extern subtle=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out/libsubtle-87e6521450857ebf.rmeta --extern zeroize=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out/libzeroize-88b5d9cac105fd43.rmeta --force-warn=unused_crate_dependencies -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out`
+error[E0277]: the trait bound `Plaintext: Default` is not satisfied
+    --> src/lib.rs:3757:8
+     |
+3757 |     Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+     |        ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `Plaintext`
+     |
+help: consider annotating `Plaintext` with `#[derive(Default)]`
+     |
+ 688 + #[derive(Default)]
+ 689 | pub struct Plaintext(Vec<u8>);
+     |
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `xchacha20-blake3-siv` (lib) due to 1 previous error
+
+Caused by:
+  process didn't exit successfully: `/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name xchacha20_blake3_siv --edition=2021 src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --crate-type lib --emit=dep-info,metadata,link -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs '--deny=clippy::undocumented_unsafe_blocks' --check-cfg 'cfg(kani)' --cfg 'feature="default"' --cfg 'feature="dual-mac"' --cfg 'feature="hardened"' --cfg 'feature="locked"' --cfg 'feature="rng"' --cfg 'feature="ultra"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("default", "dual-mac", "hardened", "locked", "pure", "rng", "ultra"))' -C metadata=641dc7922d1327aa -C extra-filename=-2bad61bd02a24a9b --out-dir /tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/xchacha20-blake3-siv/2bad61bd02a24a9b/out -C incremental=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/incremental -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/arrayvec/4adf51eb33782fdb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/constant_time_eq/bdd83a1039767bd0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out --extern blake3=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/fedcb420c94a16c7/out/libblake3-fedcb420c94a16c7.rmeta --extern getrandom=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/b3b2a893f1515e8c/out/libgetrandom-b3b2a893f1515e8c.rmeta --extern subtle=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out/libsubtle-87e6521450857ebf.rmeta --extern zeroize=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out/libzeroize-88b5d9cac105fd43.rmeta --force-warn=unused_crate_dependencies -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out` (exit status: 1)
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `xchacha20-blake3-siv` (lib test) due to 1 previous error
+
+Caused by:
+  process didn't exit successfully: `/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name xchacha20_blake3_siv --edition=2021 src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs '--deny=clippy::undocumented_unsafe_blocks' --check-cfg 'cfg(kani)' --test --cfg 'feature="default"' --cfg 'feature="dual-mac"' --cfg 'feature="hardened"' --cfg 'feature="locked"' --cfg 'feature="rng"' --cfg 'feature="ultra"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values("default", "dual-mac", "hardened", "locked", "pure", "rng", "ultra"))' -C metadata=f653380b576c036b -C extra-filename=-3ce92043e0b66cb6 --out-dir /tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/xchacha20-blake3-siv/3ce92043e0b66cb6/out -C incremental=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/incremental -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/aead/56100f4c6266bf44/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/anes/ddaff5e5309e5dba/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/arrayvec/4adf51eb33782fdb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cast/07d38c15852f0b5f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/chacha20/39a4562a131caffb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium-io/dc0b5c55be66e3b5/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium-ll/462f5b316ae735e0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ciborium/6c6e4d5e55fdda1d/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cipher/3d48432fb79c6c16/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap/94657df8f1b215c3/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap_builder/68feeb50a7824a12/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/constant_time_eq/bdd83a1039767bd0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/b389aa8dfd6f41ac/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/criterion-plot/0f4962c40f0c3d74/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/crypto-common/214a74b496e4fa5b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/generic-array/1be9f0b31d72af23/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/df19452e964b92c7/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/half/6b71ff1f782b6d39/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/inout/bb0b039355480976/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/is-terminal/03cfa3363479ee07/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/itertools/61c551caf9a2feb8/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/memchr/a330c9f7732bbe55/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/num-traits/50d27db4ff9bf2cd/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/oorandom/e573345955c8f66a/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/opaque-debug/be7cf6a0a53471b4/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/poly1305/3979c7a0fced18fc/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/ppv-lite86/7d6041758a0ab2be/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proc-macro2/f9821564a3e42cca/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/quote/a0f236fab016e58e/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand/c881685785c14e30/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_chacha/5132b483a4ce3be5/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_core/2433370dc4f4595f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/rand_xorshift/7a2fa05b35f7ba6d/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex-automata/6fb49b6996b3facf/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex-syntax/615f16fc40bf6d84/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/regex/10f4567cffb297fb/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/same-file/21658cf21c125bed/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde/1a41181052cba435/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_core/c56df25bd751407f/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_derive/797f061006fa75ba/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/serde_json/1cf0102ce12ee134/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/tinytemplate/ca69aaa14fc87180/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/typenum/91556b2b9ebf6232/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/unarray/b60e5d55a858268b/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/unicode-ident/1d015ff600a3c05c/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/universal-hash/ad5ae9601a42a8e2/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/walkdir/1c91dcaff2e81831/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zerocopy-derive/c75ae3fe6c6cf29e/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zerocopy/fd86cf0ce0eba5a2/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out -L dependency=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zmij/8e64979b3470eebe/out --extern aead=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/aead/56100f4c6266bf44/out/libaead-56100f4c6266bf44.rlib --extern blake3=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/fedcb420c94a16c7/out/libblake3-fedcb420c94a16c7.rlib --extern chacha20poly1305=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/chacha20poly1305/91e65b4ed70d352b/out/libchacha20poly1305-91e65b4ed70d352b.rlib --extern criterion=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/criterion/c9c3c2b6dadaae2c/out/libcriterion-c9c3c2b6dadaae2c.rlib --extern getrandom=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/getrandom/b3b2a893f1515e8c/out/libgetrandom-b3b2a893f1515e8c.rlib --extern libc=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/libc/e435725de5327f27/out/liblibc-e435725de5327f27.rlib --extern proc_macro2=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proc-macro2/f9821564a3e42cca/out/libproc_macro2-f9821564a3e42cca.rlib --extern proptest=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/proptest/99f8c7c126854f94/out/libproptest-99f8c7c126854f94.rlib --extern subtle=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/subtle/87e6521450857ebf/out/libsubtle-87e6521450857ebf.rlib --extern syn=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/syn/f3b5a0f431e284cc/out/libsyn-f3b5a0f431e284cc.rlib --extern zeroize=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/zeroize/88b5d9cac105fd43/out/libzeroize-88b5d9cac105fd43.rlib --force-warn=unused_crate_dependencies -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out -L native=/tmp/cargo-mutants-cm-Hj7KHw.tmp/target/debug/build/blake3/8a2f3e593fddb710/out` (exit status: 1)
+
+*** result: Failure(101)

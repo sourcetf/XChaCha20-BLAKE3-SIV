@@ -1,0 +1,21 @@
+--- src/lib.rs
++++ replace & with ^ in decrypt_in_place_detached
+@@ -3912,17 +3912,17 @@
+         let mut witness_tag = witness::decrypt(
+             key,
+             nonce,
+             aad,
+             &witness_ciphertext,
+             tag,
+             &mut witness_plaintext,
+         );
+-        let agree = witness_tag.ct_eq(&computed_tag) & witness_plaintext.ct_eq(buffer);
++        let agree = witness_tag.ct_eq(&computed_tag) ^ /* ~ changed by cargo-mutants ~ */ witness_plaintext.ct_eq(buffer);
+         // `witness_tag` and `witness_plaintext` are secret-derived. `witness_ciphertext`
+         // is a copy of the caller's *public* ciphertext; it is wiped with them for
+         // uniformity, not because it is a secret.
+         crate::zeroize_array(&mut witness_tag);
+         crate::zeroize_slice(&mut witness_plaintext);
+         crate::zeroize_slice(&mut witness_ciphertext);
+         agree
+     };

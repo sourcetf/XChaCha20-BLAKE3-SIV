@@ -8,10 +8,10 @@
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 8.623641442,
+          "duration": 36.510211992,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -21,10 +21,10 @@
         },
         {
           "phase": "Test",
-          "duration": 6.164725612,
+          "duration": 123.128696734,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -40,7 +40,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2442:5: replace accept_or_reject with ()",
+          "name": "src/lib.rs:3480:5: replace accept_or_reject with ()",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -48,22 +48,22 @@
             "return_type": "",
             "span": {
               "start": {
-                "line": 2427,
+                "line": 3465,
                 "column": 1
               },
               "end": {
-                "line": 2474,
+                "line": 3512,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2442,
+              "line": 3480,
               "column": 5
             },
             "end": {
-              "line": 2473,
+              "line": 3511,
               "column": 6
             }
           },
@@ -72,15 +72,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2442_col_5.log",
-      "diff_path": "diff/src__lib.rs_line_2442_col_5.diff",
+      "log_path": "log/src__lib.rs_line_3480_col_5.log",
+      "diff_path": "diff/src__lib.rs_line_3480_col_5.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.752577882,
+          "duration": 4.325646231,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -90,12 +90,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.1013922,
+          "duration": 0.152940673,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -111,7 +111,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2496:5: replace decrypt -> Result<Plaintext, Error> with Ok(Default::default())",
+          "name": "src/lib.rs:3542:5: replace decrypt -> Result<Plaintext, Error> with Ok(Default::default())",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -119,22 +119,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2496,
+              "line": 3542,
               "column": 5
             },
             "end": {
-              "line": 2656,
+              "line": 3711,
               "column": 29
             }
           },
@@ -143,17 +143,17 @@
         }
       },
       "summary": "Unviable",
-      "log_path": "log/src__lib.rs_line_2496_col_5.log",
-      "diff_path": "diff/src__lib.rs_line_2496_col_5.diff",
+      "log_path": "log/src__lib.rs_line_3542_col_5.log",
+      "diff_path": "diff/src__lib.rs_line_3542_col_5.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.352112989,
+          "duration": 1.305598192,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -166,7 +166,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2541:13: replace & with ^ in decrypt",
+          "name": "src/lib.rs:3587:13: replace & with ^ in decrypt",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -174,22 +174,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2541,
+              "line": 3587,
               "column": 13
             },
             "end": {
-              "line": 2541,
+              "line": 3587,
               "column": 14
             }
           },
@@ -198,15 +198,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2541_col_13.log",
-      "diff_path": "diff/src__lib.rs_line_2541_col_13.diff",
+      "log_path": "log/src__lib.rs_line_3587_col_13.log",
+      "diff_path": "diff/src__lib.rs_line_3587_col_13.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.702298945,
+          "duration": 4.453729467,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -216,12 +216,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101152558,
+          "duration": 0.253616436,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -237,7 +237,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2576:45: replace & with ^ in decrypt",
+          "name": "src/lib.rs:3622:45: replace & with ^ in decrypt",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -245,22 +245,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2576,
+              "line": 3622,
               "column": 45
             },
             "end": {
-              "line": 2576,
+              "line": 3622,
               "column": 46
             }
           },
@@ -269,15 +269,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2576_col_45.log",
-      "diff_path": "diff/src__lib.rs_line_2576_col_45.diff",
+      "log_path": "log/src__lib.rs_line_3622_col_45.log",
+      "diff_path": "diff/src__lib.rs_line_3622_col_45.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.602526076,
+          "duration": 3.532384882,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -287,12 +287,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101217236,
+          "duration": 0.203075888,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -308,7 +308,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2598:79: replace & with ^ in decrypt",
+          "name": "src/lib.rs:3644:79: replace & with ^ in decrypt",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -316,22 +316,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2598,
+              "line": 3644,
               "column": 79
             },
             "end": {
-              "line": 2598,
+              "line": 3644,
               "column": 80
             }
           },
@@ -340,15 +340,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2598_col_79.log",
-      "diff_path": "diff/src__lib.rs_line_2598_col_79.diff",
+      "log_path": "log/src__lib.rs_line_3644_col_79.log",
+      "diff_path": "diff/src__lib.rs_line_3644_col_79.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.552223251,
+          "duration": 3.744276051,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -358,12 +358,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101440298,
+          "duration": 0.15232495,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -379,7 +379,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2600:70: replace & with ^ in decrypt",
+          "name": "src/lib.rs:3646:70: replace & with ^ in decrypt",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -387,22 +387,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2600,
+              "line": 3646,
               "column": 70
             },
             "end": {
-              "line": 2600,
+              "line": 3646,
               "column": 71
             }
           },
@@ -411,15 +411,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2600_col_70.log",
-      "diff_path": "diff/src__lib.rs_line_2600_col_70.diff",
+      "log_path": "log/src__lib.rs_line_3646_col_70.log",
+      "diff_path": "diff/src__lib.rs_line_3646_col_70.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.552814957,
+          "duration": 3.679496595,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -429,12 +429,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101534699,
+          "duration": 0.20323503,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -450,7 +450,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2600:32: replace & with ^ in decrypt",
+          "name": "src/lib.rs:3646:32: replace & with ^ in decrypt",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -458,22 +458,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2476,
+                "line": 3514,
                 "column": 1
               },
               "end": {
-                "line": 2657,
+                "line": 3712,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2600,
+              "line": 3646,
               "column": 32
             },
             "end": {
-              "line": 2600,
+              "line": 3646,
               "column": 33
             }
           },
@@ -482,15 +482,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2600_col_32.log",
-      "diff_path": "diff/src__lib.rs_line_2600_col_32.diff",
+      "log_path": "log/src__lib.rs_line_3646_col_32.log",
+      "diff_path": "diff/src__lib.rs_line_3646_col_32.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.602682318,
+          "duration": 3.919541454,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -500,12 +500,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101341987,
+          "duration": 0.202639145,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -521,7 +521,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2698:5: replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())",
+          "name": "src/lib.rs:3757:5: replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -529,22 +529,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2659,
+                "line": 3714,
                 "column": 1
               },
               "end": {
-                "line": 2702,
+                "line": 3761,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2698,
+              "line": 3757,
               "column": 5
             },
             "end": {
-              "line": 2701,
+              "line": 3760,
               "column": 46
             }
           },
@@ -553,17 +553,17 @@
         }
       },
       "summary": "Unviable",
-      "log_path": "log/src__lib.rs_line_2698_col_5.log",
-      "diff_path": "diff/src__lib.rs_line_2698_col_5.diff",
+      "log_path": "log/src__lib.rs_line_3757_col_5.log",
+      "diff_path": "diff/src__lib.rs_line_3757_col_5.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.351862161,
+          "duration": 1.156817636,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -576,7 +576,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2698:25: replace > with == in decrypt_bounded",
+          "name": "src/lib.rs:3757:25: replace > with == in decrypt_bounded",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -584,22 +584,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2659,
+                "line": 3714,
                 "column": 1
               },
               "end": {
-                "line": 2702,
+                "line": 3761,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2698,
+              "line": 3757,
               "column": 25
             },
             "end": {
-              "line": 2698,
+              "line": 3757,
               "column": 26
             }
           },
@@ -608,15 +608,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2698_col_25.log",
-      "diff_path": "diff/src__lib.rs_line_2698_col_25.diff",
+      "log_path": "log/src__lib.rs_line_3757_col_25.log",
+      "diff_path": "diff/src__lib.rs_line_3757_col_25.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.60255902,
+          "duration": 3.429948664,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -626,12 +626,12 @@
         },
         {
           "phase": "Test",
-          "duration": 6.465323191,
+          "duration": 124.768286034,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -647,7 +647,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2698:25: replace > with < in decrypt_bounded",
+          "name": "src/lib.rs:3757:25: replace > with < in decrypt_bounded",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -655,22 +655,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2659,
+                "line": 3714,
                 "column": 1
               },
               "end": {
-                "line": 2702,
+                "line": 3761,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2698,
+              "line": 3757,
               "column": 25
             },
             "end": {
-              "line": 2698,
+              "line": 3757,
               "column": 26
             }
           },
@@ -679,15 +679,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2698_col_25_001.log",
-      "diff_path": "diff/src__lib.rs_line_2698_col_25_001.diff",
+      "log_path": "log/src__lib.rs_line_3757_col_25_001.log",
+      "diff_path": "diff/src__lib.rs_line_3757_col_25_001.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.602822426,
+          "duration": 4.197781973,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -697,12 +697,12 @@
         },
         {
           "phase": "Test",
-          "duration": 5.813686397,
+          "duration": 125.827409637,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -718,7 +718,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2698:25: replace > with >= in decrypt_bounded",
+          "name": "src/lib.rs:3757:25: replace > with >= in decrypt_bounded",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -726,22 +726,22 @@
             "return_type": "-> Result<Plaintext, Error>",
             "span": {
               "start": {
-                "line": 2659,
+                "line": 3714,
                 "column": 1
               },
               "end": {
-                "line": 2702,
+                "line": 3761,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2698,
+              "line": 3757,
               "column": 25
             },
             "end": {
-              "line": 2698,
+              "line": 3757,
               "column": 26
             }
           },
@@ -750,15 +750,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2698_col_25_002.log",
-      "diff_path": "diff/src__lib.rs_line_2698_col_25_002.diff",
+      "log_path": "log/src__lib.rs_line_3757_col_25_002.log",
+      "diff_path": "diff/src__lib.rs_line_3757_col_25_002.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.652911037,
+          "duration": 3.497950857,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -768,12 +768,12 @@
         },
         {
           "phase": "Test",
-          "duration": 6.264365157,
+          "duration": 128.104933079,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -789,7 +789,275 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2715:5: replace decrypt_in_place_detached -> Result<(), Error> with Ok(())",
+          "name": "src/lib.rs:3808:5: replace decrypt_bounded_with_aad -> Result<Plaintext, Error> with Ok(Default::default())",
+          "package": "xchacha20-blake3-siv",
+          "file": "src/lib.rs",
+          "function": {
+            "function_name": "decrypt_bounded_with_aad",
+            "return_type": "-> Result<Plaintext, Error>",
+            "span": {
+              "start": {
+                "line": 3763,
+                "column": 1
+              },
+              "end": {
+                "line": 3812,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 3808,
+              "column": 5
+            },
+            "end": {
+              "line": 3811,
+              "column": 63
+            }
+          },
+          "replacement": "Ok(Default::default())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__lib.rs_line_3808_col_5.log",
+      "diff_path": "diff/src__lib.rs_line_3808_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.376042534,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/lib.rs:3808:18: replace > with == in decrypt_bounded_with_aad",
+          "package": "xchacha20-blake3-siv",
+          "file": "src/lib.rs",
+          "function": {
+            "function_name": "decrypt_bounded_with_aad",
+            "return_type": "-> Result<Plaintext, Error>",
+            "span": {
+              "start": {
+                "line": 3763,
+                "column": 1
+              },
+              "end": {
+                "line": 3812,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 3808,
+              "column": 18
+            },
+            "end": {
+              "line": 3808,
+              "column": 19
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__lib.rs_line_3808_col_18.log",
+      "diff_path": "diff/src__lib.rs_line_3808_col_18.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.8502507169999998,
+          "process_status": "Success",
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 129.854203243,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra",
+            "--test",
+            "decision",
+            "--test",
+            "security"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/lib.rs:3808:18: replace > with < in decrypt_bounded_with_aad",
+          "package": "xchacha20-blake3-siv",
+          "file": "src/lib.rs",
+          "function": {
+            "function_name": "decrypt_bounded_with_aad",
+            "return_type": "-> Result<Plaintext, Error>",
+            "span": {
+              "start": {
+                "line": 3763,
+                "column": 1
+              },
+              "end": {
+                "line": 3812,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 3808,
+              "column": 18
+            },
+            "end": {
+              "line": 3808,
+              "column": 19
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__lib.rs_line_3808_col_18_001.log",
+      "diff_path": "diff/src__lib.rs_line_3808_col_18_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.237204968,
+          "process_status": "Success",
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 128.944470752,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra",
+            "--test",
+            "decision",
+            "--test",
+            "security"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/lib.rs:3808:18: replace > with >= in decrypt_bounded_with_aad",
+          "package": "xchacha20-blake3-siv",
+          "file": "src/lib.rs",
+          "function": {
+            "function_name": "decrypt_bounded_with_aad",
+            "return_type": "-> Result<Plaintext, Error>",
+            "span": {
+              "start": {
+                "line": 3763,
+                "column": 1
+              },
+              "end": {
+                "line": 3812,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 3808,
+              "column": 18
+            },
+            "end": {
+              "line": 3808,
+              "column": 19
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__lib.rs_line_3808_col_18_002.log",
+      "diff_path": "diff/src__lib.rs_line_3808_col_18_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.8792471219999998,
+          "process_status": "Success",
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 126.532156176,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=xchacha20-blake3-siv@0.1.0",
+            "--features=ultra",
+            "--test",
+            "decision",
+            "--test",
+            "security"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/lib.rs:3851:5: replace decrypt_in_place_detached -> Result<(), Error> with Ok(())",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -797,22 +1065,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2715,
+              "line": 3851,
               "column": 5
             },
             "end": {
-              "line": 2856,
+              "line": 4026,
               "column": 11
             }
           },
@@ -821,15 +1089,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2715_col_5.log",
-      "diff_path": "diff/src__lib.rs_line_2715_col_5.diff",
+      "log_path": "log/src__lib.rs_line_3851_col_5.log",
+      "diff_path": "diff/src__lib.rs_line_3851_col_5.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.702500272,
+          "duration": 3.499649811,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -839,12 +1107,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101149527,
+          "duration": 0.205065263,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -860,7 +1128,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2762:54: replace & with ^ in decrypt_in_place_detached",
+          "name": "src/lib.rs:3920:54: replace & with ^ in decrypt_in_place_detached",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -868,22 +1136,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2762,
+              "line": 3920,
               "column": 54
             },
             "end": {
-              "line": 2762,
+              "line": 3920,
               "column": 55
             }
           },
@@ -892,15 +1160,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2762_col_54.log",
-      "diff_path": "diff/src__lib.rs_line_2762_col_54.diff",
+      "log_path": "log/src__lib.rs_line_3920_col_54.log",
+      "diff_path": "diff/src__lib.rs_line_3920_col_54.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.70271483,
+          "duration": 4.246622559,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -910,12 +1178,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101140332,
+          "duration": 0.2026618,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -931,7 +1199,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2783:45: replace & with ^ in decrypt_in_place_detached",
+          "name": "src/lib.rs:3942:45: replace & with ^ in decrypt_in_place_detached",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -939,22 +1207,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2783,
+              "line": 3942,
               "column": 45
             },
             "end": {
-              "line": 2783,
+              "line": 3942,
               "column": 46
             }
           },
@@ -963,15 +1231,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2783_col_45.log",
-      "diff_path": "diff/src__lib.rs_line_2783_col_45.diff",
+      "log_path": "log/src__lib.rs_line_3942_col_45.log",
+      "diff_path": "diff/src__lib.rs_line_3942_col_45.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.552123826,
+          "duration": 3.9274815910000003,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -981,12 +1249,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101370244,
+          "duration": 0.202784074,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -1002,7 +1270,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2805:79: replace & with ^ in decrypt_in_place_detached",
+          "name": "src/lib.rs:3964:79: replace & with ^ in decrypt_in_place_detached",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -1010,22 +1278,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2805,
+              "line": 3964,
               "column": 79
             },
             "end": {
-              "line": 2805,
+              "line": 3964,
               "column": 80
             }
           },
@@ -1034,15 +1302,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2805_col_79.log",
-      "diff_path": "diff/src__lib.rs_line_2805_col_79.diff",
+      "log_path": "log/src__lib.rs_line_3964_col_79.log",
+      "diff_path": "diff/src__lib.rs_line_3964_col_79.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.602517667,
+          "duration": 3.681082603,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -1052,12 +1320,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101690979,
+          "duration": 0.203856991,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -1073,7 +1341,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2807:70: replace & with ^ in decrypt_in_place_detached",
+          "name": "src/lib.rs:3966:70: replace & with ^ in decrypt_in_place_detached",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -1081,22 +1349,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2807,
+              "line": 3966,
               "column": 70
             },
             "end": {
-              "line": 2807,
+              "line": 3966,
               "column": 71
             }
           },
@@ -1105,15 +1373,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2807_col_70.log",
-      "diff_path": "diff/src__lib.rs_line_2807_col_70.diff",
+      "log_path": "log/src__lib.rs_line_3966_col_70.log",
+      "diff_path": "diff/src__lib.rs_line_3966_col_70.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.552524827,
+          "duration": 3.390430203,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -1123,12 +1391,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101271227,
+          "duration": 0.203309167,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -1144,7 +1412,7 @@
     {
       "scenario": {
         "Mutant": {
-          "name": "src/lib.rs:2807:32: replace & with ^ in decrypt_in_place_detached",
+          "name": "src/lib.rs:3966:32: replace & with ^ in decrypt_in_place_detached",
           "package": "xchacha20-blake3-siv",
           "file": "src/lib.rs",
           "function": {
@@ -1152,22 +1420,22 @@
             "return_type": "-> Result<(), Error>",
             "span": {
               "start": {
-                "line": 2704,
+                "line": 3814,
                 "column": 1
               },
               "end": {
-                "line": 2857,
+                "line": 4027,
                 "column": 2
               }
             }
           },
           "span": {
             "start": {
-              "line": 2807,
+              "line": 3966,
               "column": 32
             },
             "end": {
-              "line": 2807,
+              "line": 3966,
               "column": 33
             }
           },
@@ -1176,15 +1444,15 @@
         }
       },
       "summary": "CaughtMutant",
-      "log_path": "log/src__lib.rs_line_2807_col_32.log",
-      "diff_path": "diff/src__lib.rs_line_2807_col_32.diff",
+      "log_path": "log/src__lib.rs_line_3966_col_32.log",
+      "diff_path": "diff/src__lib.rs_line_3966_col_32.diff",
       "phase_results": [
         {
           "phase": "Build",
-          "duration": 0.602141377,
+          "duration": 3.529523947,
           "process_status": "Success",
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--no-run",
             "--verbose",
@@ -1194,12 +1462,12 @@
         },
         {
           "phase": "Test",
-          "duration": 0.101617309,
+          "duration": 0.203149629,
           "process_status": {
             "Failure": 101
           },
           "argv": [
-            "/home/dev123/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
             "test",
             "--verbose",
             "--package=xchacha20-blake3-siv@0.1.0",
@@ -1213,13 +1481,13 @@
       ]
     }
   ],
-  "total_mutants": 17,
+  "total_mutants": 21,
   "missed": 0,
-  "caught": 15,
+  "caught": 18,
   "timeout": 0,
-  "unviable": 2,
+  "unviable": 3,
   "success": 0,
-  "start_time": "2026-10-02T20:24:56.32106058Z",
-  "end_time": "2026-10-02T20:25:41.395790693Z",
+  "start_time": "2026-12-03T13:01:33.933731681Z",
+  "end_time": "2026-12-03T13:18:13.814736819Z",
   "cargo_mutants_version": "27.1.0"
 }

@@ -1,0 +1,24 @@
+--- src/lib.rs
++++ replace decrypt_bounded -> Result<Plaintext, Error> with Ok(Default::default())
+@@ -3749,20 +3749,17 @@
+ pub fn decrypt_bounded(
+     key: &[u8; 32],
+     nonce: &[u8; NONCE_LEN],
+     aad: &[u8],
+     ciphertext: &[u8],
+     tag: &[u8; TAG_LEN],
+     max_len: usize,
+ ) -> Result<Plaintext, Error> {
+-    if ciphertext.len() > max_len {
+-        return Err(Error::MessageTooLong);
+-    }
+-    decrypt(key, nonce, aad, ciphertext, tag)
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// [`decrypt_bounded`] with a **separate AAD limit**, both checked before the
+ /// plaintext buffer is allocated.
+ ///
+ /// [`decrypt_bounded`] bounds only the ciphertext — the plaintext-sized buffers. The
+ /// AAD is caller data of an unrelated size, so reusing the ciphertext bound for it
+ /// would reject a legitimate small message whose context is large. This variant takes

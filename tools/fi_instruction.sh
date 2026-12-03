@@ -741,17 +741,51 @@ if checked == 0:
 total = sum(s for _, s, _ in covered)
 stride = 1
 
+replaced_inode_noted = False
+
+def replace_inode_with_pristine(path):
+    """Give `path` a fresh inode holding the pristine bytes.
+
+    `ETXTBSY` is a property of the *inode*, not of the path: some process still has it
+    mapped as its executable or open for writing. Waiting can only help a holder that is
+    about to exit; a leaked one never lets go, which is what took three shards of the
+    2026-11-30 scheduled audit (run 46446679784) to exit 3 and left the verdict job
+    without their reports. A new file has no holders by construction, and `os.replace` is
+    atomic, so the holder keeps its old inode (it is not disturbed) and every later exec
+    of `path` sees the pristine bytes. The caller reopens the path afterwards; this
+    function deliberately does not return a handle, so no write fd survives into an exec.
+    """
+    global replaced_inode_noted
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".", suffix=".new")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(original)
+        os.chmod(tmp, 0o755)
+        if not replaced_inode_noted:
+            print(f"note: {path} stayed busy (ETXTBSY) past the retry window; "
+                  "replaced its inode with the pristine copy", file=sys.stderr)
+            replaced_inode_noted = True
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 def reopen_for_write(path):
-    """Open the shard's binary for writing, retrying the kernel's transient
-    `ETXTBSY` ("text file busy").
+    """Open the shard's binary for writing, absorbing the kernel's `ETXTBSY`.
 
     The binary is written, closed, executed, reopened and restored per fault, because
     executing a file that is open for writing is `ETXTBSY`. `subprocess.run` reaps its
     child before returning, so the reopen *should* always succeed -- but the full
-    16-shard sweep reproduced `ETXTBSY` four times in this environment (WSL2), which
-    aborted the whole scan from inside a `finally:` and left no summary at all. Treat it
-    as transient and retry; a persistent refusal still raises, so a real problem is not
-    swallowed.
+    16-shard sweep reproduced `ETXTBSY` four times in WSL2, and the 2026-11-30 scheduled
+    audit did it on GitHub's runners in the shards whose logs survived (nop shard 2,
+    bits shards 7 and 10): a three second retry window is not enough there. Retry
+    briefly for the reaped-child case, then stop waiting and swap the inode (see
+    `replace_inode_with_pristine`); only a fresh inode that *also* refuses to open is a
+    host problem worth exit 3.
     """
     for attempt in range(60):
         try:
@@ -760,20 +794,19 @@ def reopen_for_write(path):
             if e.errno != errno.ETXTBSY:
                 raise
             if attempt == 59:
-                # Three seconds of retries is far past the microseconds a reaped child
-                # needs; anything longer means the file really is held, and that is a
-                # host problem, not a verdict on this crate. Measured on the 2026-11-09
-                # scheduled audit (run 42619346969, bits sweep shard 18/20): this raised
-                # *from inside the `finally:` that restores the byte*, so the traceback
-                # replaced the shard's summary and the driver reported "FAIL: a sweep
-                # shard failed" -- a finding class -- for a temporary file on a loaded
-                # hosted runner. The same shape hit four shards on 2026-11-02.
-                could_not_run(
-                    f"the shard binary {path} stayed busy (ETXTBSY) for 3 s after each "
-                    "child was reaped, so this slice cannot be measured on this host; "
-                    "the fault set is untouched and the shard reports nothing"
-                )
+                break
             time.sleep(0.05)
+    replace_inode_with_pristine(path)
+    try:
+        return open(path, "r+b")
+    except OSError as e:
+        if e.errno != errno.ETXTBSY:
+            raise
+        could_not_run(
+            f"the shard binary {path} could not be opened for writing even after its "
+            "inode was replaced with a fresh copy, so this slice cannot be measured on "
+            "this host; the fault set is untouched and the shard reports nothing"
+        )
     raise AssertionError("unreachable")
 
 

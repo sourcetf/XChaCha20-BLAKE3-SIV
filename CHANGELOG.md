@@ -8,6 +8,39 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### The instruction sweep could not outwait `ETXTBSY`, so the scheduled audit reddened
+
+The 2026-11-30 scheduled `Deep` run (46446679784) failed its wide audit with nothing
+to audit. The logs that had not expired show three shards -- nop shard 2, bits shards
+7 and 10 -- exiting 3 after the tool's three-second retry for `ETXTBSY` ran out ("the
+shard binary ... stayed busy (ETXTBSY) for 3 s after each child was reaped, so this
+slice cannot be measured on this host"). Nine more bits shards failed with the runner's
+own shutdown signal, and ten shard logs had expired by the time this was read, so the
+split is not fully classifiable; what matters is that the set was mixed. `Retry a run
+the runner shut down` re-runs a failed run only when *every* failed job carries the
+shutdown annotation, so the three tool failures blocked the retry the evictions would
+have earned, and a shard that exits 3 writes no report, so `wide-verdict` then failed
+with `expected one report per shard for shards 1..20, got [1, 3, 4, ...]` -- a missing
+shard, not an accepting fault. The counts those shards printed before failing show zero
+accepting faults inside the decision.
+
+`ETXTBSY` belongs to the *inode*, not to the path: the sweep has to mutate the
+executable in place, and the kernel refuses to open it for writing while any process
+still has it mapped as its executable. Most such holders disappear before the retry
+runs out; the ones that do not -- a child whose teardown lags, a leaked descendant --
+never will, and no retry window can help. After the retry, the shard now writes the
+pristine bytes it already holds in memory to a fresh file in the same directory
+(`mkstemp`, mode 0755) and `os.replace`s it over the shard binary. The path then names
+an inode with no holders by construction, the old holder keeps its inode undisturbed,
+and the reopen succeeds. Exit 3 is kept for the case where even a fresh inode refuses
+(that is a real host problem). The replacement costs one binary-sized write, paid only
+when the race fires, rather than the per-fault copy the header rules out.
+
+Verified by simulating the holder on Linux: a child executing the shard binary holds
+it `ETXTBSY` past the retry window, the replacement installs a new inode with the
+pristine bytes and mode 0755, no temporary file is left behind, and the reopen
+returns a writable handle in ~3 s.
+
 ### ctgrind called a host that cannot name inlined frames a lost flag
 
 `tools/ctgrind.sh`'s second self-test plant -- a branch in an `#[inline(always)]`
@@ -52,7 +85,10 @@ gains an `if`; the `security` uniqueness list and the `ultra` witness-call-site 
 new entry point (it names `witness::` nowhere, because it delegates); and a new test drives
 both limits independently, asserting the AAD refusal allocates zero times. `README`,
 `SECURITY.md`, and the rustdoc now say that `max_len` does not bound the AAD and point at the
-two-limit entry point.
+two-limit entry point. The committed `mutants.out/` was regenerated with the command the CI
+mutation step runs, because the new function adds four mutants (its `<`, `==` and `>=`
+comparisons, all caught, and its function value, unviable) and the old evidence described 17
+mutants: the refreshed run reports **21 mutants, 18 caught, 3 unviable, 0 missed**.
 
 ### The BLAKE3 equivalence target did not compile without a C compiler
 

@@ -1,0 +1,21 @@
+--- src/lib.rs
++++ replace > with >= in decrypt_bounded_with_aad
+@@ -3800,17 +3800,17 @@
+     key: &[u8; 32],
+     nonce: &[u8; NONCE_LEN],
+     aad: &[u8],
+     ciphertext: &[u8],
+     tag: &[u8; TAG_LEN],
+     max_len: usize,
+     max_aad: usize,
+ ) -> Result<Plaintext, Error> {
+-    if aad.len() > max_aad {
++    if aad.len() >= /* ~ changed by cargo-mutants ~ */ max_aad {
+         return Err(Error::AadTooLong);
+     }
+     decrypt_bounded(key, nonce, aad, ciphertext, tag, max_len)
+ }
+ 
+ /// Decrypt `buffer` in place, verifying the detached tag.
+ ///
+ /// On failure the buffer is zeroized, so unverified plaintext is never left in
