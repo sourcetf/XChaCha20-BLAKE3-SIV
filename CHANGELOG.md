@@ -8,6 +8,38 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### CMT-3 tightened to `2^256` under A6⁺; A7 demoted to historical
+
+Theorem 5's CMT-3 bound used the 256-bit inner-digest collision `δ_I`, giving `≈2^128`. That
+was loose: a CMT-3 win in the `O₁ = O₂` branch requires the 512-bit outer-input pair
+`(k_out, X)` to agree, and different messages force different derived material, so the same-
+material `X`-collision route is CMT-1 only. The corrected bound is
+`Pr[CMT-3] ≤ δ_O + δ_R = 2q²/2^513 = q²/2^512`, i.e. **`≈2^256`**, reaching 1 at `q ≈ 2^256`
+and matching the known `2^256` salamander construction. CMT-1 remains `≈2^128` and tight.
+
+The joint requirement is **not a new assumption**: A6 is stated over every map the theorem
+collides, including the 512-bit outer map `O(c) = (k_out(c), I(c))`; `A6⁺` is an alias for
+that instance, not a seventh conjecture, and `tools/joint_collision_separation.py` shows the
+marginal instances do not imply it. Its scope is tightened as well: every CMT-3 pair has
+`enc_seed₁ ≠ enc_seed₂` (the common tag plus equal `enc_seed` would force equal KDF keys,
+equal keystreams and hence equal plaintexts), so the `O`-instance (A6⁺) is stated only over
+those pairs; `enc_seed`-equal `O`-collisions are CMT-1. The `R` map is also used by CMT-1, so
+it stays stated over all pairs, and the CMT-3 `R` event (a subset) is covered by that bound.
+`tools/commitment_lemma.py` now
+checks both directions (Z3: CMT-3 with equal `enc_seed` is UNSAT; toy: every CMT-3 win has
+different `enc_seed`). **A7 is not needed** for the upper bound and is now recorded as
+historical: it was introduced when CMT-3 was priced with the marginals alone. `SECURITY-ANALYSIS.md` §2 (A6⁺), §4.5,
+Theorem 5, §6, §7 and §8.1, `README.md`'s security-level table, and `tools/commitment_bound.py`
+(every figure re-checked with exact integer arithmetic) are updated; the Z3/toy lemma now
+checks CMT-3 with no `O`/`R` collision as UNSAT under the joint map. This is a proof-level
+tightening with no wire-format change. The proof tools are now gated: `verify.sh` stage 1 and
+CI's `differential` job run `commitment_bound.py`, `commitment_lemma.py`,
+`joint_collision_separation.py`, `tweak_separation.py`, `assumption_separation.py` and
+`gap_separation.py`, so a number or assumption that drifts from the prose fails a run.
+
+`v0.3` and `v0.4` have the same CMT-1/CMT-3 structure; `v0.5` adds the seed-bound tag but not
+a different commitment shape, so all three revisions inherit the tightened bound.
+
 ### v0.5 implemented: seed-bound tag, full entry-point set, and a named A7
 
 `src/v05.rs` (feature `v05`) is v0.4's direct material derivation with the outer tag input
@@ -32,6 +64,20 @@ not turn Theorem 5's `2^128` upper bound into `2^256`. The honest residual is a 
 question, not an unproven security claim: the scheme is 128-bit CMT-3-secure by Theorem 5,
 and the best known attack is `2^256`.
 
+*Later revised (see the CMT-3 entry above): A7 is not needed for the upper bound. The tight
+bound is `q²/2^512` under A6⁺, so the scheme is 256-bit CMT-3-secure and the gap is closed.*
+
+### L3.3's domain corrected: the tree needs a tweakable compression PRF
+
+The L3.4/L3.5 reduction applies one multi-query L3.3 argument across compression calls whose
+chunk counter or XOF output counter differs. A statement that is only a PRF in the *message
+block* at a fixed tweak does not compose across those calls: the toy family
+`F_c(k,b) = H(k,b) xor c` is a PRF at every fixed `c`, but `F_1 = F_0 xor 1` for every block, so
+a two-query cross-counter distinguisher wins with advantage `1 − 2^-n`. L3.3 is therefore stated
+over the full compression input `(block, counter, block_len, flags)` — the same primitive
+conjecture in the domain BLAKE3 already separates by counters and flags, not a new assumption.
+`tools/tweak_separation.py` is the finite witness; §2.1 and §7 record it.
+
 ### The v0.4 theorems, and why A6 alone cannot close the CMT-3 gap
 
 §4.12 states the v0.4 reductions at theorem level rather than only the resulting numbers: Lemma V
@@ -50,6 +96,9 @@ resistance does not imply it. `tools/gap_separation.py` is a finite separation: 
 with an identity at key 0 and random Feistel permutations elsewhere has birthday-only collisions
 (no within-key collisions) while every target has a one-evaluation preimage under key 0. A7 is
 not assumed for either revision, so the `[2^128, 2^256]` interval remains the honest statement.
+
+*Later revised (see the CMT-3 entry above): the interval was a looseness in the marginal bound.
+The tight CMT-3 bound is `q²/2^512` under A6⁺, so A7 is not needed and the interval is closed.*
 
 ### The v0.4 target is 2^-512 per candidate (expected 2^-256 per key space), not 2^-520
 
@@ -158,17 +207,24 @@ CMT-1 is tight: the AAD route and the key route each hit `2^128`, one per leadin
 CMT-3's upper bound is `≈2^128`, while the best known construction is `≈2^256`, so its true
 cost lies in `[2^128, 2^256]`; closing that gap is open and is recorded as such.
 
-The proof uses no PRF hybrid: a win is literally a collision in one of the three maps, and the
-adversary's tuple contains the colliding inputs, so the games rest on **collision resistance**
-(A6) rather than A3's PRF claim. A6 is a genuine sixth assumption — chosen-key collision
-resistance — not a consequence of the random-key PRF statements, since the commitment adversary
-chooses its keys; it is weaker than a chosen-key PRF and is the minimum Theorem 5 needs. That
+*Later revised (see the CMT-3 entry at the top): the `δ_I` term was the wrong object for
+CMT-3. A CMT-3 win needs the 512-bit `(k_out, X)` pair to collide, so the bound is
+`q²/2^512` under A6⁺ — `≈2^256`, tight, and the gap is closed.*
+
+The proof uses no PRF hybrid: a win is literally a collision in one of the four maps
+(`I`, `O`, `R`, `D`), and the adversary's tuple contains the colliding inputs, so the games
+rest on **collision resistance** (A6) rather than A3's PRF claim. A6 is a genuine sixth
+assumption — chosen-key collision resistance — not a consequence of the random-key PRF
+statements, since the commitment adversary chooses its keys; it is weaker than a chosen-key
+PRF, and the tight CMT-3 statement adds A6⁺ on top of it (see the top entry). That
 corrects §6's blast radius — a PRF failure that preserves
-collisions leaves CMT-1/CMT-3 at `2^128`, while forgery, MRAE/IND-CPA and the per-tag separation
-still fail with A3 — and it leaves the *target* game's `≈2^-256`-per-candidate bound unchanged.
+collisions leaves CMT-1 at `2^128` and CMT-3 at `2^256` under A6⁺, while forgery, MRAE/IND-CPA
+and the per-tag separation still fail with A3 — and it leaves the *target* game's
+`≈2^-256`-per-candidate bound unchanged.
 
 Checked by `tools/commitment_lemma.py` (a Z3 encoding over finite bit-vectors with uninterpreted
-primitives: CMT-3 without an `I`/`R` collision is UNSAT, CMT-1 without an `I`/`R`/derived collision
+primitives: CMT-3 without an `O`/`R` collision is UNSAT — and the coarser `I`/`R` form is
+checked too — CMT-1 without an `I`/`R`/derived collision
 is UNSAT, planted collisions are SAT; plus a one-bit concrete model that enumerates every tuple
 and classifies every win) and `tools/commitment_bound.py` (exact integer arithmetic; all
 assertions hold). No wire-format change.

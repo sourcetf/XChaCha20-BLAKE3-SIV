@@ -122,9 +122,10 @@ assumption, it is a hope.
 > on A1–A4 plus the key-direction assumption A2′ and L3.1–L3.5 alone — of which
 > L3.1–L3.3 are irreducible primitive conjectures and L3.4/L3.5 reduce to L3.3 (§2.1) —
 > which is exactly what the primitives' own assumptions provide, with nothing added by the
-> encoding. The commitment games add no new PRF conjecture: they use **A6**, the chosen-key
-> collision-resistance property of the same keyed maps (Theorem 5), which asks for less than the
-> PRF statements (no indistinguishability) and is stated separately for that reason.
+> encoding. The commitment games add no new PRF conjecture: they use **A6**, the collision-
+> resistance property of the maps Theorem 5 collides — including, for CMT-3, the
+> 512-bit joint outer map, written **A6⁺**. Both ask for less than the PRF statements (no
+> indistinguishability) and are stated separately for that reason.
 
 > **Revision note (`v0.4`).** The opt-in `v0.4` revision derives the material from `K` with
 > keyed BLAKE3 instead of HChaCha20. It does not use A2 or A2′ at all, and it does not use A1 for
@@ -132,11 +133,13 @@ assumption, it is a hope.
 > keyed hash, so they rest on **A3′** (BLAKE3's key direction, stated immediately after A3) —
 > the assumption class A2′ occupies in `v0.3`, moved to BLAKE3. `v0.4` therefore has four
 > primitive assumptions (A1, A3, A3′, A6) rather than `v0.3`'s five (A1, A2, A2′, A3, A6); it
-> removes HChaCha20, not the key-direction assumption class.
+> removes HChaCha20, not the key-direction assumption class. The attacker-chosen commitment
+> games' tight CMT-3 statement uses A6's `O`-instance (A6⁺), exactly as in `v0.3`.
 
 > **Revision note (`v0.5`).** The opt-in `v0.5` revision is `v0.4`'s direct derivation with the
 > outer tag input changed to `DOM_TAG ‖ enc_seed ‖ X`. The material proves are the same three
-> A3 calls, so the assumption list is unchanged (A1, A3, A3′, A6). Binding `enc_seed` removes
+> A3 calls, so the assumption list is unchanged (A1, A3, A3′, A6, whose `O`-instance A6⁺
+> gives the tight CMT-3 bound). Binding `enc_seed` removes
 > the empty-message shortcut — a candidate key must reproduce the 768 material bits or collide
 > in the 65-byte tag — so the target is `2^-520` per candidate and `2^-264` expected over the
 > `2^256` key space, and the key-guess forgery term is `q·2^-520`. Because the material is
@@ -221,33 +224,62 @@ digest, so the composed tag input is injective too.
 that is not about a primitive, and it is the one that is fully discharged here. (It is also
 checked from the other side by Kani, see §7.)
 
-**A6 (collision resistance of the keyed maps — the commitment games' assumption).**
-For the inner digest `I`, the 65-byte tag `R` and the derived/keystream material `D` of
-Theorem 5, no `q`-evaluation adversary finds distinct inputs with equal outputs with
-probability more than `δ_I(q)`, `δ_R(q)`, `δ_D(q)`. In the ideal model
-`δ_I ≤ q²/2^257`, `δ_D ≤ q²/2^257 + q²/2^513` (the 256-bit HChaCha20 subkey, or the 512-bit
-derived block-0 collision that contains the keystream/KDF conditions), and
-`δ_R ≤ q²/2^513` (the 65-byte outer tag, bounded
-conservatively by its 512-bit root output block; the direct 520-bit collision is smaller).
+**A6 (collision resistance of the maps the theorem uses — the commitment games' assumption).**
+The commitment adversary outputs the keys and contexts it uses, so it knows every key; no
+secret-key PRF statement applies. What Theorem 5 needs is that each map it collides is
+collision-resistant as a *public* function: the inner digest `I` (256 bits), the 65-byte tag
+`R` (bounded by its 512-bit root output block; the direct 520-bit collision is smaller), the
+derived/keystream material `D` (the 256-bit HChaCha20 subkey, or the 512-bit block-0 collision
+that contains the keystream/KDF conditions), and — for CMT-3 — the **joint outer map**
+`O(c) = (k_out(c), I(c))` (512 bits). For a `q`-evaluation adversary, in the ideal model
+
+```
+δ_I(q) ≤ q²/2^257        δ_R(q) ≤ q²/2^513
+δ_O(q) ≤ q²/2^513        δ_D(q) ≤ q²/2^257 + q²/2^513
+```
+
 (In `v0.5`, whose tag binds `enc_seed`, the attacker-chosen key route is instead the
-768-bit material birthday `δ_D ≤ q²/2^769`; `δ_R` and `δ_I` are unchanged.)
+768-bit material birthday `δ_D ≤ q²/2^769`, and the joint outer map is the 832-bit
+`(k_out, enc_seed, I)`, so `δ_O ≤ q²/2^833`; `δ_R` and `δ_I` are unchanged.)
 This is not a PRF conjecture — it asks only that distinct inputs not collide, not that the
 outputs be indistinguishable — but it **is** a sixth assumption, and the random-key PRF
-statements above do **not** imply it: the commitment adversary chooses its keys, and chosen-key
-collision resistance is stronger in scope than pseudorandomness for one uniformly random key.
+statements above do **not** imply it: the commitment adversary chooses its keys, and collision
+resistance with an adversary-known key is stronger in scope than pseudorandomness for one
+uniformly random key.
 It is weaker than a chosen-key PRF, and it is the minimum Theorem 5 needs. Theorem 5 is its only
 consumer: the commitment games therefore survive a PRF failure that preserves collisions, and
 fail only if the collision resistance itself fails.
 
-*Status*: assumed in the chosen-key collision form; the random-key PRF statements above do not
-imply it (the adversary chooses the keys), though it is weaker than a chosen-key PRF. There is
-no known collision attack on keyed BLAKE3, HChaCha20 or ChaCha20 at these output sizes. A6 is
-**not** enough to close the CMT-3 gap upward: a `2^256` upper bound would need chosen-key
-*target* (second-preimage) resistance (which §4.5 calls A7), and collision resistance does not
-imply it — `tools/gap_separation.py` is a finite separation. A7 is not assumed in either
-revision; §4.5 records the consequence.
+*Scope, tightened for CMT-3.* A CMT-3 win requires `M₁ ≠ M₂`, while both decryptions accept the
+same `T`. The KDF input is `DOM_ENC ‖ T`, so equal `enc_seed` gives equal `(enc_key, enc_nonce)`
+and equal keystreams, hence `M₁ = M₂`. Therefore every CMT-3 pair has `enc_seed₁ ≠ enc_seed₂`,
+and the **`O` collision resistance — which only CMT-3 uses — is assumed only over pairs with
+different `enc_seed`**. That is a strictly smaller event than "all `O` collisions": an
+`enc_seed`-equal `O`-collision is CMT-1, not CMT-3 (the lemma tool checks that direction). The
+excluded subset is a `2^-256` fraction of the `2^-512` per-pair event, so `δ_O ≤ q²/2^513`
+stands. The tag map `R` is also used by CMT-1, so it stays stated over all pairs; the CMT-3
+`R` event is the subset with different `enc_seed`, covered a fortiori by that bound.
 
-**A7 (chosen-key target resistance — *not* assumed by any shipped revision).** Fix a target
+*Status*: assumed in the chosen-key collision form (the adversary knows the key); the random-key
+PRF statements above do not
+imply it (the adversary chooses the keys), though it is weaker than a chosen-key PRF. There is
+no known collision attack on keyed BLAKE3, HChaCha20 or ChaCha20 at these output sizes. The joint
+`O`-instance is **not** implied by the two 256-bit marginals, which is why `O` is listed
+explicitly: the CMT-3 case `O₁ = O₂` is a collision of their 512-bit pair, and two
+collision-resistant marginals can be equal (`O = (H, H)`); `tools/joint_collision_separation.py`
+is the finite witness. The older target-resistance A7 is retained below only as history; it is
+not assumed and is no longer needed for the upper bound.
+
+**A6⁺ (alias for the `O`-instance of A6, not a separate assumption).** Where the text writes
+A6⁺ it means the collision-resistance statement above for the 512-bit map
+`O(c) = (k_out(c), I(c))`, over pairs with different `enc_seed`. It is the same property on a
+wider map, not a stronger kind of conjecture: the ideal model makes `O` a 512-bit random
+function on different-material contexts (832 bits in `v0.5`, since the tag binds `enc_seed`), so
+the instance holds there, while
+`tools/joint_collision_separation.py` shows the marginals do not imply it. It is collision-only,
+not target resistance.
+
+**A7 (chosen-key target resistance — historical, *not* assumed).** Fix a target
 `x* ∈ {0,1}^256`. An adversary may make `q` queries `(k_i, m_i)` with keys of its choice and
 wins if some `B3(k_i, m_i) = x*`. A7 states that every such adversary wins with probability at
 most `q/2^256`. It is strictly stronger than A6: `tools/gap_separation.py`'s toy family
@@ -255,26 +287,27 @@ most `q/2^256`. It is strictly stronger than A6: `tools/gap_separation.py`'s toy
 collisions and no within-key collisions — so A6 holds — yet every target is hit in one
 evaluation under key 0, so A7 fails. A3 does not imply A7 either: a PRF may have a hidden
 trapdoor that finds a preimage of a chosen output, and the PRF game does not test that.
-A7 is recorded because it is exactly the extra property a `2^256` *lower bound on the known
-salamander route* would need (not because the scheme assumes it): under A7 the fixed-point
-search `tag₂(C ⊕ KS₂(T)) = T` costs `≥2^256` after the `k_out` birthday. It does **not**
-convert Theorem 5's `2^128` upper bound into a `2^256` upper bound: an `I`- or `R`-collision
-completion at `2^128` would still be a win and is not excluded by A7. The honest statement is
-therefore that the scheme is **128-bit CMT-3-secure by Theorem 5**, the best known attack is
-`2^256`, and the gap is a tightness question, not an unproven security claim (§4.5).
+A7 was introduced when the CMT-3 bound was stated with the 256-bit marginals alone: under that
+analysis the different-message fixed point would have needed chosen-key target resistance to
+reach `2^256`. The refined bound uses A6's 512-bit `O`-instance (A6⁺) and closes the upper
+bound at `2^256`
+(§4.5), so A7 is not needed for the security statement; it is kept because the separation is
+real and because it is the property an alternative lower-bound route would use.
 
 **A5 (standard model).** No related-key, nonce-respecting-only, or quantum-model claims are made
 here except where §6 or §8.1 states them explicitly. The single-level construction also
 declared one *correlation* — the master key both keyed the tag derivation and appeared in the
 tag's input — as L3.6. The two-level tag removes it (NMAC-shaped) and no
 hash message contains the master key, so the tag/encryption assumptions are A1–A4; the target
-key-commitment statements additionally use A2′; the attacker-chosen commitment games use A6
-(Theorem 5). §2.1 keeps L3.6 and its separation as the record of *why* that revision was made.
+key-commitment statements additionally use A2′; the attacker-chosen commitment games use A6,
+including its `O`-instance A6⁺ (Theorem 5). §2.1 keeps L3.6 and its separation as the
+record of *why* that revision was made.
 
 ### 2.1 The assumption tree, layer by layer
 
 Numbering the assumptions A1–A4 plus A2′ and A6 (with A5 a standard-model scope statement;
-A6 is the chosen-key collision-resistance assumption, not a PRF conjecture) is not enough to audit a
+A6 is the collision-resistance assumption on the maps the theorem uses (the adversary knows the
+key), not a PRF conjecture) is not enough to audit a
 composition: each of those has to be
 pushed down until it rests on something that cannot be pushed further — a theorem with a
 proof and a citation, or a conjecture about a primitive that nobody has proven. This is that
@@ -318,7 +351,12 @@ L3  primitive-level conjectures -- each one a statement about an object, not a m
      |-- L3.2  HChaCha20 = trunc(P(x)) is a PRF in the nonce for random k
      |         [the *same* permutation, no feed-forward, 8 of 16 words]
      |-- L3.3  the BLAKE3 compression function, keyed through its key words with the
-     |         KEYED_HASH flag, is a PRF in the message block
+     |         KEYED_HASH flag, is a **tweakable** PRF in
+     |         `(block, counter, block_len, flags)`: for a uniformly random key, the
+     |         map from the full compression input to its 64-byte output is
+     |         indistinguishable from a random function, jointly over distinct
+     |         tweaks. At a fixed tweak this is the message-block PRF; the joint
+     |         statement is what the tree and XOF reductions use (see below)
      |-- L3.4  the BLAKE3 tree preserves PRF-ness: the root node's output is a PRF
      |         [reduced to L3.3 + Lemma T in §2.1; a proof sketch, this document's own]
      |-- L3.5  the BLAKE3 XOF keeps that property past the first output block
@@ -407,6 +445,24 @@ structural and one primitive-level.
   input `left_cv ‖ right_cv` is a CV collision only if two parents share a message, charged
   `q_c²/2^257` (256-bit CVs). (4) After the root the output is uniform, so the real and ideal trees
   are indistinguishable up to the accumulated terms. ∎
+
+**Why L3.3 must range over the tweak, not only the message block (a corrected statement).**
+Steps (1), (3) and (4) apply one multi-query L3.3 argument across calls whose `counter` (and, for
+the root, `flags`) differs: the first block of each chunk carries its chunk counter, the parents
+share counter 0 but differ from the chunks' first blocks, and the XOF's successive output blocks
+carry `counter = 0, 1, 2, …`. A statement that is only a PRF in the message block at a *fixed*
+tweak does not compose across those calls, and the difference is not cosmetic. Take any random
+function `H` and define the toy family `F_c(k, b) = H(k, b) xor c`. For every fixed `c`, `F_c` is
+a PRF with *exactly* the same distinguishing advantage as `H` (a public constant xor changes
+nothing). But across `c = 0` and `c = 1`, two queries on the same block satisfy
+`F_1(k,b) = F_0(k,b) xor 1` with probability 1, whereas two independent random functions satisfy
+it with probability `2^-n`; a two-query distinguisher wins with advantage `1 − 2^-n`. The tree can
+place the same first block in two chunks, and the XOF queries successive counters, so the
+message-block-only statement is genuinely insufficient for L3.4/L3.5. L3.3 is therefore stated
+over the full compression input `(block, counter, block_len, flags)` — the domain BLAKE3's design
+already separates by counters and flags, so this is the same primitive conjecture in its correct
+form, not an extra assumption. `tools/tweak_separation.py` is the finite witness of the
+separation between the two statements; it says nothing about BLAKE3 itself.
 
 So L3.4 is **not a separate primitive conjecture**: it is L3.3 applied to a tree, with Lemma T as
 the only construction-specific input. The non-redundancy table in §2.3 is consistent with this and
@@ -548,12 +604,16 @@ structure is known in BLAKE3. A4 (the encoding) is not a conjecture: it is prove
 **The honest bottom line.** Every tag/encryption claim in this document rests on **L3.1, L3.2
 and L3.3**; the target key-commitment statements additionally rest on **A2′**, the key-direction
 collision/preimage assumption in §2, and the attacker-chosen commitment games on **A6**, the
-chosen-key collision-resistance assumption. There is no proof of any of them, and no test in this
+collision-resistance assumption on the maps those games collide (the adversary knows the key).
+There is no proof of
+any of them, and no test in this
 repository — or any other — can establish them, because they are statements about the
 infeasibility of computation. What the remainder of the document does is make sure that *nothing
 else* is assumed. Three irreducible PRF conjectures — one per primitive — plus A2′
-(key-direction collision/preimage) and A6 (chosen-key collision resistance) are the assumptions;
-A2′ and A6 are not PRF conjectures, but they are primitive-family assumptions and are listed
+(key-direction collision/preimage) and A6 (chosen-key collision resistance over the maps used,
+including the 512-bit joint outer map `O`) are the assumptions; A2′ and A6 are not PRF
+conjectures, but they
+are primitive-family assumptions and are listed
 rather than hidden. Unlike revision `v0.2`, which added a sixth (`L3.6`) from a choice of
 encoding, revision `v0.3` adds none of its own beyond making A2′ explicit and stating the
 commitment games' A6: L3.4 and L3.5 are reduced to L3.3 in §2.1 above (with the
@@ -603,7 +663,13 @@ distinct `(k, x)`. Then:
 * L3.4 holds: whatever the tree does with chaining values, the root's output is a fresh uniform
   string per distinct root input — there is no structure left to exploit (and §2.1 reduces it to
   L3.3 + Lemma T, so a model of L3.3 that also satisfies Lemma T models it);
-* L3.5 holds: later output blocks are part of the same uniform stream.
+* L3.5 holds: later output blocks are part of the same uniform stream;
+* A6 holds, including its `O`-instance (A6⁺): distinct `(k, x)` pairs give independent uniform
+  outputs, so each marginal is collision-resistant, and the outer-input map
+  `O(c) = (k_out(c), I(c))` is a random function on 512 bits across different-material
+  contexts — its collisions are `2^-512` per pair, the joint instance A6 states. (Two marginals
+  alone would not give this; the random-oracle model does, which is why the idealised world
+  models both.)
 
 So no two assumptions contradict each other, and the idealised world the reductions compare
 against is itself a model of the assumptions. (In `v0.2` a fourth bullet was needed here, for
@@ -625,6 +691,7 @@ separation needs to be when the two statements are about different objects:
 | L3.3 | L3.6 (the composed tag map is a PRF) — **the row that motivated `v0.3`** | the grep-the-key hash of §2.1: `B3'(k, x) = 0` if `k` occurs in `x`, else `B3(k, x)`. L3.3 holds up to `|x|·2^-256` per query, and for the **key-dependent-input shape** (`K ↦ B3'(K, P ‖ K ‖ S)`) the composed map is the constant zero function. It does *not* reach the `v0.2` map (`B3'(D(K,N), P ‖ K ‖ S)`), where the value keying the hash does not occur in the message; that gap rests on §2.1's reduction-impossibility argument. This is why the two-level tag exists: it removes the key-dependent-input shape rather than assuming the composed map is a PRF |
 | A2 (nonce-direction PRF) | A2′ (key-direction collision/preimage) | alias two keys in a random function: `G(k0, n) = G(k1, n)` for two distinct `k0, k1`. The nonce-direction marginal is a random function up to `2^-256` (the alias only doubles one function's mass), while the key-direction collision `(k0,k1)` is public and found with probability 1; a fixed-value variant separates the preimage part. §2.1's separation; `tools/assumption_separation.py` |
 | A3 (input-direction PRF) | A3′ (key-direction collision/preimage, `v0.4`) | the same alias construction with `B3` in place of `HC`: alias two BLAKE3 keys so the input-direction marginal is a random function up to `2^-256`, while the key-direction collision is public; the fixed-value variant separates the preimage part. This is why `v0.4`'s target commitment still needs an assumption and why A3 alone does not imply it. `tools/assumption_separation.py` models the shape; the argument is the §2.1 one |
+| A6 on the marginals (`I`) | A6 on the joint outer map `O` (A6⁺) | a family whose two marginals are collision-resistant but whose pair map is aligned: `O(c) = (H(c), H(c))` (or an `H` collision made an `O` collision), so the joint birthday is `2^(n/2)` while each marginal matches its ideal rate. The marginal instances hold, the `O`-instance does not. `tools/joint_collision_separation.py` is the finite witness; the two statements are instances of the *same* A6 property on maps of different width, which is why A6 lists `O` explicitly rather than implying it from `I` |
 | any of L3.1–L3.3 | any other | different objects: they are statements about three different primitives, so nothing follows in either direction, and the document cites each only for the layer that uses it |
 
 The converse directions are not claimed and not needed: the document never derives a lower layer
@@ -765,9 +832,9 @@ they are stated separately:
   a ciphertext it is *given***. The literature's commitment games (**CMT-1/CMT-3**) are
   *attacker-chosen*: there the adversary outputs the whole tuple, so there is no fixed tag to hit
   and `2^520` does not describe that game. **Theorem 5 derives its bound** — `Pr[CMT-1] ≤
-  δ_I + δ_R + δ_D` and `Pr[CMT-3] ≤ δ_I + δ_R`, both `≈2^128` in the ideal model; CMT-1 is tight,
-  and CMT-3's true cost lies in `[2^128, 2^256]`, between that upper bound and the `≈2^256`
-  construction §4.5 prices. What keeps a *chosen*-key
+  δ_I + δ_R + δ_D` and `Pr[CMT-3] ≤ δ_O + δ_R`; CMT-1 is `≈2^128` and tight, and CMT-3 is
+  `≈2^256` and tight under A6⁺ (A6's 512-bit joint-map instance), matching the
+  `≈2^256` construction §4.5 prices. What keeps a *chosen*-key
   search from being cheaper **is not** the width of the derived material. The route is a search over keys the adversary chooses for two that agree
   on the **whole** derived material (`k_in`, `k_out`, `enc_seed`), which gives equal tags and equal
   keystreams — one ciphertext opening under both, to the *same* plaintext (the bullet below is
@@ -795,13 +862,13 @@ they are stated separately:
   candidate hits that with probability `2^-256`, ≈`2^256` candidates find one, and `KS₁ ≠ KS₂`
   generically gives `M₁ ≠ M₂`. Searching the 520-bit tag
   space for the fixed point costs `≈ 2^520` — an overestimate by `2^264`, because choosing the message
-  chooses the tag: only the digest is searched. It is not a proof that `2^256` is optimal, and
-  this document does not claim one; what it establishes is that the salamander's object is the
-  same 256-bit digest as every other route here, so the route sits at the key-search level. So
-  `v0.2`'s `K`-in-input had closed the
-  key-commitment break, `v0.3` reopens it at `2^128`, and the salamander half is not reached at
-  `2^128` at all. `2^128` is infeasible today, and Theorem 5 bounds the attacker-chosen games
-  (`≈2^128`; CMT-3 in `[2^128, 2^256]`, see §4.5), so the *target* commitment — the property
+  chooses the tag: only the digest is searched. The refined Theorem 5 bound makes this
+  construction tight up to constants: the CMT-3 object is the 512-bit pair `(k_out, X)`, so
+  the upper bound is `q²/2^512`, and this route meets it at `2^256`. So `v0.2`'s `K`-in-input
+  had closed the key-commitment break, `v0.3` reopens it at `2^128`, and the salamander half is
+  not reached at `2^128` at all. `2^128` is infeasible today, and Theorem 5 bounds the
+  attacker-chosen games (CMT-1 `≈2^128` and tight; CMT-3 `≈2^256` and tight under A6⁺, see
+  §4.5), so the *target* commitment — the property
   this crate actually claims, `≈ 2^-256`
   per candidate key, key-search level — is a different game and is untouched by that break; its
   *object* did move with the same revision (from the 520-bit tag to the `subkey`, as the correction
@@ -835,7 +902,8 @@ they are stated separately:
     cross-nonce completion fails. So the AAD half of the attacker-chosen game is broken at
     `2^128` exactly as the key half is, with the same identical-plaintext qualification; the
     half that needs two *different* messages is priced by construction at `≈2^256` in §4.5,
-    and Theorem 5 bounds it above at `≈2^128`, so its true cost is in `[2^128, 2^256]`.
+    and Theorem 5's refined bound (`q²/2^512`) matches it under A6⁺; the `2^128` route here is
+    the identical-plaintext CMT-1 case, not the salamander.
 
 ### Theorem 3 (per-tag key separation, and keystream binding)
 
@@ -965,58 +1033,76 @@ outputs the whole tuple, rather than attacking a ciphertext it is given. Write
 * **CMT-1** if both decryptions accept and `M₁ = M₂` (one plaintext, two contexts or keys), and
 * **CMT-3** if both accept and `M₁ ≠ M₂` (the invisible salamander).
 
-A winning tuple must collide one of three objects: the **inner digest** `I(k, ·)` (256 bits,
-the tag's first level), the **65-byte outer tag** `R(k_out, ·)` (the tag's second level), or
-the **derived material** `D(c, T)` — the contexts are distinct, the inner evaluations coincide,
-and `k_in‖k_out` collides (a 256-bit subkey collision, or a 512-bit `CC` block-0 collision that
-also contains the keystream/KDF conditions). Let
-`δ_I(q)`, `δ_R(q)`, `δ_D(q)` bound the probabilities of those three events for a `q`-evaluation
-adversary (assumption **A6** in §2). Then
+A winning tuple must collide one of four objects: the **same-material inner digest** `I(k, ·)`
+(256 bits, the CMT-1 AAD route), the **joint outer input** `O(c) = (k_out(c), I(c))` across
+context pairs with *different* `enc_seed` (512 bits), the **65-byte outer tag** `R(k_out, ·)`
+(the tag's second level, bounded by its 512-bit root block), or the **derived material**
+`D(c, T)` — the contexts are distinct, the inner evaluations coincide, and `k_in‖k_out` collides
+(a 256-bit subkey collision, or a 512-bit `CC` block-0 collision that also contains the
+keystream/KDF conditions). Let `δ_I(q)`, `δ_O(q)`, `δ_R(q)`, `δ_D(q)` bound the probabilities of
+those events for a `q`-evaluation adversary (assumption **A6** on each map; **A6⁺** names its
+`O`-instance, §2). Then
 
 ```
 Pr[CMT-1] ≤ δ_I(q) + δ_R(q) + δ_D(q)
-Pr[CMT-3] ≤ δ_I(q) + δ_R(q)
+Pr[CMT-3] ≤ δ_O(q) + δ_R(q)
 ```
 
 In the ideal-primitive model,
 
 ```
 Pr[CMT-1] ≤ 2·q²/2^257 + 2·q²/2^513
-Pr[CMT-3] ≤     q²/2^257 +              q²/2^513
+Pr[CMT-3] ≤ 2·q²/2^513        =  q²/2^512
 ```
 
-The `q²/2^257` terms are the birthday bounds of the 256-bit inner digest and of the 256-bit
-HChaCha20 subkey (the `D` term's dominant component); the two `q²/2^513` terms are the 65-byte
-outer tag and the 512-bit derived block-0 (`k_in‖k_out`) collision, both bounded conservatively by
-their 512-bit root output blocks (the direct 520-bit tag collision is smaller). The keystream and
-KDF conditions are inside the block-0 term: a D win with a non-colliding subkey already has equal
-`k_in` and `k_out`, so it is a subset of that 512-bit collision. At `q = 2^128` the CMT-1
-bound is `≈ 1` (the two 256-bit terms give `1 − 2^-128`; the 512-bit terms are `2^-256`) and the CMT-3 bound is
-`≈ 1/2`; the CMT-3 bound reaches 1 at `q ≈ 2^128.5`. Both games therefore have **128-bit
-security up to a small constant**, which is the bound §4.5 previously recorded as missing.
+`δ_O` is the *restricted* version from §2: only pairs with `enc_seed₁ ≠ enc_seed₂` are charged.
+Every CMT-3 pair has that property (a common `T` and equal `enc_seed` force equal KDF keys,
+equal keystreams and hence `M₁ = M₂`), and the excluded equal-`enc_seed` `O`-collisions are
+CMT-1; the restriction only shrinks the assumed event. `δ_R` stays stated over all pairs,
+because CMT-1 uses it too; the CMT-3 `R` event is a subset.
+
+The `q²/2^257` terms in CMT-1 are the birthday bounds of the 256-bit inner digest and of the
+256-bit HChaCha20 subkey (the `D` term's dominant component); the `q²/2^513` terms are the joint
+outer input and the 65-byte tag (both 512-bit root-level objects), plus the 512-bit derived
+block-0 collision in CMT-1. The keystream and KDF conditions are inside the block-0 term: a `D`
+win with a non-colliding subkey already has equal `k_in` and `k_out`, so it is a subset of that
+512-bit collision. At `q = 2^128` the CMT-1 bound is `≈ 1` (the two 256-bit terms give
+`1 − 2^-128`; the 512-bit terms are `2^-256`), while the CMT-3 bound is only `≈ 2^-256`; CMT-3
+reaches 1 at `q ≈ 2^256`. CMT-1 therefore has **128-bit security** (tight), and CMT-3 has
+**256-bit security**, matching the known `2^256` salamander construction.
+
+The corrected term is `δ_O`, not `δ_I`, for CMT-3. The older bound used the `X`-collision
+marginal `q²/2^257`; but a CMT-3 win in the `O₁ = O₂` branch requires `k_out` *and* `X` to agree,
+a 512-bit event across different-material contexts. The same-material case (same `k_out`, `X`
+collision, `2^128`) forces the same keystream and hence `M₁ = M₂`, so it is CMT-1, never CMT-3.
+This is why CMT-1 stays at `2^128` and CMT-3 moves to `2^256`; the earlier `[2^128, 2^256]`
+interval was a looseness of the marginal bound, not a second security level.
 
 *Proof.* The reduction is deterministic and uses no PRF hybrid. **Structural lemma.** Suppose
 both decryptions accept on one `(C, T)`, let `X_i` be the inner digest, and let
-`O_i = (k_out_i, DOM_TAG ‖ X_i)` be the outer input of context `i`. Two cases.
+`O_i = (k_out_i, X_i)` be the outer input of context `i`. Two cases.
 
 1. `O₁ = O₂`. Then `k_out₁ = k_out₂` and `X₁ = X₂`. If the two inner evaluations are
-   distinct, `X₁ = X₂` is an `I`-collision. If they are identical, then `k_in₁ = k_in₂` and the
-   encoded inputs agree, so A4 gives `(N₁, A₁, M₁) = (N₂, A₂, M₂)`; in particular `M₁ = M₂`,
-   and the contexts differ only in `K`. The tag side is equal by `O₁ = O₂`: `k_in` and
-   `k_out` agree, so this is either a 256-bit subkey collision or a 512-bit `CC` block-0
-   collision. Both decryptions also recover that same `M` from the same `C`, so the keystreams
-   agree; that condition is automatic in the subkey case and is inside the 512-bit block-0 event
-   otherwise. The `D` term is bounded by those two collisions, and the subkey term dominates.
+   identical, then `k_in₁ = k_in₂` and the encoded inputs agree, so A4 gives
+   `(N₁, A₁, M₁) = (N₂, A₂, M₂)`; in particular `M₁ = M₂`, so this is a CMT-1 win (never
+   CMT-3). It is a `D`-collision (a 256-bit subkey collision or the containing 512-bit block-0
+   collision), and both decryptions recover that same `M`, so the keystreams agree.
+   If the inner evaluations are distinct, `O₁ = O₂` is a joint collision of `(k_out, I)`. For
+   CMT-3, `M₁ ≠ M₂`, and same material would force the same keystream and hence `M₁ = M₂`; so
+   the contexts have different material, and equal `enc_seed` would also force `M₁ = M₂`, so a
+   CMT-3 pair in fact has `enc_seed₁ ≠ enc_seed₂`. This is the restricted cross-material event
+   bounded by `δ_O` (512 bits). For CMT-1, the `X`-only collision with the same `k_out` and
+   material is the `δ_I` term (the AAD route).
 2. `O₁ ≠ O₂`. The two outer inputs are distinct and both tags are `T`, so this is an
-   `R`-collision.
+   `R`-collision. For CMT-3 the pair again has `enc_seed₁ ≠ enc_seed₂` (otherwise the common
+   tag gives equal KDF keys and keystreams), so it is the subset of the `δ_R` collision bound
+   with different `enc_seed`.
 
-A win is therefore an `I`-, `R`- or `D`-collision. For CMT-3, `M₁ ≠ M₂`, so the
-identical-inner case is impossible (A4 forces `M₁ = M₂`); a CMT-3 win is an `I`- or
-`R`-collision. The probability statements are the union bound over the three events and the
-definitions of `δ_I`, `δ_R`, `δ_D`. For the birthday terms, condition on the query history:
-the `i`-th new input of a random 256-bit function collides with an earlier one with probability
-`≤ (i−1)/2^256`, so the total is `≤ q(q−1)/2^257`; the 512-bit outer block gives
-`q(q−1)/2^513`. ∎
+A CMT-3 win is therefore an `O`- or `R`-collision. The probability statements are the union
+bound over the events and the definitions of `δ_O`, `δ_R`, `δ_I`, `δ_D`. For the birthday terms,
+condition on the query history: the `i`-th new input of a random 256-bit function collides with
+an earlier one with probability `≤ (i−1)/2^256`, so the total is `≤ q(q−1)/2^257`; a 512-bit
+object gives `q(q−1)/2^513`. ∎
 
 **CMT-1 is tight.** Both `2^128` routes §4.5 prices are completions of one of the two leading
 terms, and neither needs a fixed point. (i) *AAD route*: fix `K, N, M`, choose `A₁ ≠ A₂`; a
@@ -1028,63 +1114,56 @@ agree, so the tag and the keystream agree, and the same `(C, T)` opens to the sa
 both keys — this saturates `δ_D`'s subkey term. The leading constant 2 is therefore tight up to
 the union of the two routes; the `R` and block-0 terms are 512-bit and do not enter at `2^128`.
 
-**CMT-3: the cost gap is `[2^128, 2^256]`, and this theorem supplies the `2^128` end.** The bound proves
-that no adversary wins below `≈2^128`; it does not prove that `2^256` is optimal. The
-different-message construction of §4.5 — fix `k_out`, choose `M₁`, then hit a 256-bit
-inner-digest target at `2^-256` per candidate — is a win at `≈2^256`, so the true cost lies
-between those two numbers. What the bound rules out is a `2^128` completion of the salamander:
-the forced messages `M_i = C ⊕ KS_i(T)` turn the inner collision into a *target*, not a free
-birthday, and that coupling is why the known construction pays `2^256` rather than `2^128`.
-Closing the gap — a matching `2^256` lower bound or a `2^128` completion — is the open problem
-this theorem isolates.
-
-**Why A6 alone cannot close it: collision resistance is not target resistance.** The `2^128`
-bound is a *collision* bound (A6). A `2^256` upper bound on the different-message route would
-have to say that, for a 256-bit `X₁` the adversary has already chosen (it constructed the first
-opening), finding a second keyed evaluation with `X₂ = X₁` costs `2^256`. That is a
-**chosen-target second-preimage** statement, not a collision statement, and A6 does not imply
-it when the adversary chooses the key. A finite separation: let keys be `n`-bit strings and let
-`F(0, x) = x` (the identity) while `F(k, ·)` for `k ≠ 0` is an independent random permutation.
-No keyed map has an internal collision, and a cross-key collision is a birthday `q²/2^n` — so
-the A6 collision bound holds. Yet for every target `y`, `F(0, y) = y` is a preimage in one
-evaluation, so chosen-key target resistance fails completely. Hence an assumption set that
-contains only A6 cannot support a `2^256` upper bound on the salamander: closing the gap upward
-needs a seventh, chosen-key **target**-resistance assumption (call it A7, stated in §2), which
-neither `v0.3`, `v0.4` nor `v0.5` assumes; closing it downward needs a `2^128` completion, which
-no route here achieves. The interval is the honest statement under the current assumptions.
-The `2^128` bound is still a *positive* security guarantee — the scheme is 128-bit CMT-3-secure
-by Theorem 5 — and the gap is about whether that conservative bound is tight, not about whether
-the scheme is secure. `v0.5` (§4.13) does not change this: its only effect on the attacker-chosen
-games is the key route's 768-bit birthday.
-`tools/gap_separation.py` is the executable form of the toy separation; it models the
-assumption gap, not BLAKE3.
+**CMT-3 is tight at `2^256` under A6⁺.** The joint outer-input collision is a 512-bit event,
+so `Pr[CMT-3] ≤ 2q²/2^513 = q²/2^512`: it reaches 1 at `q ≈ 2^256` and is `2^-256` at
+`q = 2^128`. The different-message construction of §4.5 — fix `k_out`, choose `M₁`, then hit a
+256-bit inner-digest target at `2^-256` per candidate — is a win at `≈2^256`, so the bound is
+tight up to constants. The earlier `2^128` bound charged the marginal `X`-collision
+(`q²/2^257`) although a CMT-3 win requires the 512-bit pair `(k_out, X)`; it was loose by
+`2^128`, not a different security level. The `2^128` route that makes CMT-1 tight is the
+same-material one (same `k_out`, `X` collision); it forces the same keystream and hence
+`M₁ = M₂`, so it cannot be a CMT-3 win. **The two marginal instances of A6 do not give this
+joint bound** — two collision-resistant marginals can be equal, and
+`tools/joint_collision_separation.py` is the finite witness — so `O` is listed explicitly as an
+A6 instance. That instance (A6⁺) is the same collision-resistance property on a 512-bit map, not
+an extra assumption; it is collision-only, not target resistance, and A7 is not needed for the
+upper bound. `v0.5` (§4.13) has the same CMT-1/CMT-3 structure and the same tight bound; its
+attacker-chosen key route is the 768-bit material birthday.
 
 **What the proof rests on, and what it does not.** No step replaces a primitive by a random
-function as a *PRF*: a win is literally a collision in `I`, `R` or `D`, and the adversary's
-tuple contains the colliding inputs, so the collision is computable from the tuple. The games
-therefore rest on the **collision resistance** of the same keyed maps (A6), not on A3's PRF
-claim. This is the weakest property the games need — it asks for equal outputs, not
-indistinguishability — and it corrects the blast radius in §6:
-if keyed BLAKE3 fails as a PRF *without* yielding collisions, forgery, MRAE and IND-CPA fail
-but CMT-1/CMT-3 survive at `2^128`. A collision-resistance failure breaks the commitment games
-too, but it is a strictly larger break — it already breaks the tag's own `2^128` collision
-bound. The *target* game of §4.5 (a given `(C, T)`) is a different game: it hits a fixed
-256-bit `subkey`, uses A2′, and its `≈2^-256`-per-candidate bound is unchanged.
+function as a *PRF*: a win is literally a collision in `I`, `O`, `R` or `D`, and the adversary's
+tuple contains the colliding inputs, so the collision is computable from the tuple. CMT-1 rests
+on the **collision resistance of the maps it collides** (A6), not on A3's PRF claim; CMT-3 rests
+on A6's `O`-instance (written A6⁺), the same property on the 512-bit outer map. Both are
+collision assumptions — equal outputs, not indistinguishability — and they correct the blast
+radius in §6: if keyed BLAKE3 fails as a PRF *without* yielding collisions, forgery, MRAE and
+IND-CPA fail, CMT-1 stays at `2^128`, and CMT-3 stays at `2^256` provided the joint collision
+property A6⁺ holds. A collision-resistance failure in a marginal breaks the corresponding game
+(at `2^128` for CMT-1, at `2^256` for the joint CMT-3 object); a joint-collision failure is a
+strictly larger break of the pair. The *target* game of §4.5 (a given `(C, T)`) is a different
+game: it hits a fixed 256-bit `subkey`, uses A2′, and its `≈2^-256`-per-candidate bound is
+unchanged.
 
 *Machine check.* `tools/commitment_lemma.py` encodes the construction over finite bit-vectors
-with uninterpreted primitives and checks the case split: `CMT-3` with no `I`/`R` collision is
-UNSAT; `CMT-1` with no `I`/`R`/derived collision is UNSAT; planting each collision makes the
-corresponding game SAT. The same file carries a concrete one-bit-message model that enumerates
-every tuple and classifies every win, and runs without Z3. `tools/commitment_bound.py`
-recomputes every number above in exact integer arithmetic and fails on a mismatch.
-`tools/commitment_search.py` moves the same routes into an `n`-bit random-oracle model and runs
-them over independent seeds. At `n = 20` (8 seeds) the AAD and key routes won 8/8 each at
-`2^(n/2)`, the salamander 5/8 at `q = 2^n`, and the `T`-fixed-point and `(T, C)`
-meet-in-the-middle variants 0/8 at `2^(n/2)`; at `n = 24` (12 seeds in two batches) the AAD and
-key routes won 8/8 each at `2^12`-class, the salamander 10/12 at `q = 2^24`, and the two variants
-0/8 at `2^12`. Every CMT-3 win carried an `I` or `R` collision. The Z3 part is a finite-domain check of the *structural
-implication*, not a formalization of BLAKE3; the search is a cost check, not a lower-bound proof;
-the probability step is A6, the one assumption this theorem uses.
+with uninterpreted primitives and checks the case split: `CMT-3` with no outer-input
+(`O`) or tag (`R`) collision is UNSAT (the coarser `I`/`R` form is checked too, since
+`O₁ = O₂` implies `X₁ = X₂`); `CMT-1` with no `I`/`R`/derived collision is UNSAT; a CMT-3 win
+with equal `enc_seed` is UNSAT (the scope the `O`/`R` assumptions are stated over, because equal
+`enc_seed` and the common tag force equal keystreams); planting
+each collision makes the corresponding game SAT. The same file carries a concrete one-bit-
+message model that enumerates every tuple and classifies every win, and runs without Z3.
+`tools/commitment_bound.py` recomputes every number above in exact integer arithmetic and
+fails on a mismatch. (These checks are wired into `verify.sh` stage 1 and CI's `differential`
+job, so a number that drifts from the prose fails a gate rather than only a manual run.)
+`tools/commitment_search.py` moves the same routes into an `n`-bit
+random-oracle model and runs them over independent seeds. At `n = 20` (8 seeds) the AAD and
+key routes won 8/8 each at `2^(n/2)`, the salamander 5/8 at `q = 2^n`, and the
+`T`-fixed-point and `(T, C)` meet-in-the-middle variants 0/8 at `2^(n/2)`; at `n = 24`
+(12 seeds in two batches) the AAD and key routes won 8/8 each at `2^12`-class, the
+salamander 10/12 at `q = 2^24`, and the two variants 0/8 at `2^12`. Every CMT-3 win carried
+an `O` or `R` collision. The Z3 part is a finite-domain check of the *structural
+implication*, not a formalization of BLAKE3; the search is a cost check, not a lower-bound
+proof; the probability step is A6 for the marginals and A6⁺ for the joint CMT-3 object.
 
 ### Corollary (nonce misuse degrades exactly as SIV does, with one collision-shaped caveat)
 
@@ -1228,7 +1307,8 @@ Two things do *not* follow that factor, and one that does is worth naming separa
   does not enter the `≈ 2^-256` target bound at all (it enters as "there are `Q` keys to *try* to
   attack", which is the next point). The `Q` factor below is the per-key union bound the theorems
   carry; the *attacker-chosen* commitment game of §4.5 is a separate obligation named there — its
-  salamander route is priced by construction there, and Theorem 5 derives the bound on it (with the `[2^128, 2^256]` gap recorded there).
+  salamander route is priced by construction there, and Theorem 5 derives the tight `q²/2^512`
+  bound under A6⁺.
 * **the collision events do not cross keys.** Two tags that collide under *different* keys derive
   *different* keystreams (the KDF is keyed by that key's `enc_seed`), so the two-time-pad event of
   §3's Corollary is per key, and the `Q` factor above is a union bound over independent events,
@@ -1381,7 +1461,7 @@ margin** (the model-dependent BHT row below is the one exception, at ≈`2^85`).
 | Derived `(key, nonce)` collision over `q` queries | `q² / 2^257` — see below: the tag term dominates it, and for *distinct* tags the KDF's own birthday is over a 328-bit state (256-bit chain value plus the 72-bit tail block), not the 352-bit output; a *fixed* tag reduces it to the 256-bit chain value (`2^128`) |
 | A tag agreeing with a *given* tag (forgery, second open, commitment **against a given ciphertext**) | the object to hit is 256-bit in every case: forgery is `min(2^256 key search, 2^520 tag guess)`, and a second key reproduces the 256-bit `subkey` at `≈ 2^-256` per candidate — `≈ 1` second key over the key space. The pure tag collision is `2^-520` per candidate and dominated |
 | Forgery (one decryption query) | `≈ 2^-256` — a query computed offline under a guessed key, the same 256-bit `subkey` event as the commitment row above — plus the fresh-*tag*-guess route `2^-520`, which it dominates, and the tag-collision terms. **Forgery *strength* is `min(2^256 key search, 2^520 tag guess) = 2^256`** — this row is the per-query acceptance probability, not the strength; §8.1 writes the minimum out |
-| **Attacker-chosen commitment game** (CMT-1/CMT-3 as the literature writes them — the adversary *outputs* both keys, both messages and `(C,T)`) | **two of its three routes are priced at `2^128`, both with identical plaintexts**: the *key* route (a `subkey` collision gives equal `k_in`/`k_out`/`enc_seed`) and the *AAD-context* route (an inner-digest collision under a fixed key and nonce gives equal `T`, and the KDF takes `T` rather than the context, so equal keystreams too). Both completions are immediate. A nonce change is **not** this route: it re-derives the keys and is hashed into `X`, so a second nonce must match the tag, and a subkey collision alone does not complete. The **different-message** route — the salamander — is **priced by construction at `≈ 2^256`; Theorem 5 bounds the game above at `≈2^128`, so its true cost is in `[2^128, 2^256]`**: it needs `KS₁ ≠ KS₂`, so two keys, but the cheapest construction this document can find never searches the tag space — equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`, which ≈`2^256` candidates hit. See "The two commitment games" below |
+| **Attacker-chosen commitment game** (CMT-1/CMT-3 as the literature writes them — the adversary *outputs* both keys, both messages and `(C,T)`) | **two of its three routes are priced at `2^128`, both with identical plaintexts**: the *key* route (a `subkey` collision gives equal `k_in`/`k_out`/`enc_seed`) and the *AAD-context* route (an inner-digest collision under a fixed key and nonce gives equal `T`, and the KDF takes `T` rather than the context, so equal keystreams too). Both completions are immediate. A nonce change is **not** this route: it re-derives the keys and is hashed into `X`, so a second nonce must match the tag, and a subkey collision alone does not complete. The **different-message** route — the salamander — is **priced by construction at `≈ 2^256`; Theorem 5's refined bound is `q²/2^512` (the joint 512-bit outer-input collision plus the 512-bit tag), so the route is tight up to constants under A6⁺**: it needs `KS₁ ≠ KS₂`, so two keys, but the cheapest construction this document can find never searches the tag space — equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`, which ≈`2^256` candidates hit. See "The two commitment games" below |
 | Exhaustive key search | `2^256` |
 | Quantum: Grover on the key | `2^128` |
 | Quantum: BHT collision finding on the 256-bit state | ≈`2^85` — model-dependent (it needs large quantum memory), and a property of *any* 256-bit state, SHA-256's collisions included; see the note below |
@@ -1409,17 +1489,21 @@ game's number either.
   contexts), two messages, and the `(C, T)` — and wins if the one `(C, T)` validates under both.
   There is no fixed value to hit, so a target bound does not describe it. Theorem 5 supplies the
   number that does: a *collision* bound, not a target, `Pr[CMT-1] ≤ δ_I + δ_R + δ_D` and
-  `Pr[CMT-3] ≤ δ_I + δ_R`, both `≈2^128` in the ideal model. All three routes are priced just
+  `Pr[CMT-3] ≤ δ_O + δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺.
+  All three routes are priced just
   below; what Theorem 5 adds is the derivation that every completion *is* one of those
   collisions, so the prices are terms in a bound rather than isolated attacks.
 
 **Why the two cannot be swapped, in one sentence each.** In the attacker-chosen game the adversary
-is free to collect tags for `q` inputs *it chooses* and look for a **collision** among them, which
-is `q²/2^257` with birthday point **`2^128`** — the chaining-value birthday of the table's first
-row, not a 520-bit target. So the collision route that the target bound does not price is exactly
-the route the attacker-chosen game offers, at `2^128`. **Theorem 5 derives the bound on the
-completions by showing that each is a collision in one of three maps; the three route prices
-below are those collisions in the concrete construction.**
+is free to collect tags for `q` inputs *it chooses* and look for a **collision** among them. For
+the *same-material* case that is the inner-digest birthday, `q²/2^257` with point **`2^128`** —
+the chaining-value birthday of the table's first row, not a 520-bit target, and it is CMT-1's
+completion (equal material forces equal keystreams, hence equal plaintexts). For the
+*different-message* (CMT-3) case the collision is the joint 512-bit outer-input map or the
+65-byte tag, `q²/2^512`, with point `2^256`; the same-material birthday cannot complete it,
+because it would also force `M₁ = M₂`. **Theorem 5 derives the bound on completions by showing
+that each is a collision in one of `I`/`O`/`R`/`D`; the three route prices below are those
+collisions in the concrete construction.**
 The completion depends on which route is being completed, and there are three:
 
 * **Two keys whose derived material agrees** (a `subkey` collision). Tags and keystreams agree,
@@ -1448,11 +1532,11 @@ hit, and `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. So the
 honest statement is: *the target bound is `≈ 2^-256` per candidate key — the `subkey` preimage,
 not a tag hit — and is proved under A2′; the attacker-chosen game's key and AAD-context routes
 are broken at `2^128`, both with identical plaintexts; its different-message route is
-**priced by construction at `≈ 2^256`**, and Theorem 5's upper bound (`Pr[CMT-3] ≈ q²/2^257`)
-puts its true cost in `[2^128, 2^256]`.* The `2^128` birthday that starts the construction is
-the price of one step; the known `≈2^256` completion is an attack, and no claim that it is
-optimal is made. §5 row 17 records the bound and the open gap, which is where a reader looking
-for "what would settle it" should go.
+**priced by construction at `≈ 2^256`**, and Theorem 5's refined bound (`Pr[CMT-3] ≤ q²/2^512`)
+matches it up to constants under A6⁺.* The `2^128` birthday that starts the construction is
+the price of one step; the known `≈2^256` completion is an attack that meets the refined upper
+bound, so the gap is closed under A6's `O`-instance. §5 row 17 records the bound and the
+instance, which is where a reader looking for "what would settle it" should go.
 
 **Five consequences, stated plainly.**
 
@@ -1479,7 +1563,7 @@ for "what would settle it" should go.
   link: at 32 bytes that route would sit exactly at the 256-bit level, and at 16 bytes — the
   short-tag SIV family's setting — it would be `2^-128` per candidate and therefore the binding
   object. It does not by itself settle the *attacker-chosen* games of the literature, but
-  Theorem 5 now bounds them (`≈2^128`, CMT-1 tight, CMT-3 in `[2^128, 2^256]`), so the width
+  Theorem 5 now bounds them (CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺), so the width
   still does not govern that bound; it prices the route the game would otherwise have to lean on.
 * **The KDF's own collision is `2^164`, and it is dominated.** Two *distinct* tags `T₁ ≠ T₂` that
   yield the same derived pair must collide the state the KDF's root sees: the 256-bit chain value
@@ -1550,9 +1634,9 @@ that is exactly how such things get lost.
 The tag and encryption reduction uses A1–A4. The target key-commitment and Thm 4's key-guess
 forgery term additionally use **A2′**, the key-direction collision/preimage assumption of §2;
 that is a real extra assumption, not a consequence of A2, and it is listed rather than absorbed
-into "A1–A4". The attacker-chosen commitment games use **A6** (Theorem 5), the
-collision-resistance property of the same keyed maps; it is not a primitive conjecture of its
-own and is implied by A1/A2/A2′/A3 in the random-key setting. (Through `v0.2` there was
+into "A1–A4". The attacker-chosen commitment games use **A6** (Theorem 5), the collision-
+resistance property of the maps the theorem collides; **A6⁺** is its 512-bit
+outer-map instance, not a second primitive property. (Through `v0.2` there was
 also L3.6 in §2.1 — a property of the tag layout rather than a step of the composition;
 `v0.3`'s two-level tag removed it. A4 is the injectivity of the encoding, discharged in §4.4.)
 In
@@ -1689,8 +1773,9 @@ assumption) or of L3.1/L3.2, not a flaw in the composition — but the distincti
 a user, so it is written here rather than left to be inferred. "No unknown problem" is not a
 theorem anyone can prove about any construction; what is proven here is the weaker and precise
 statement that *the composition adds no conjunct of its own*. In `v0.3` that is a literal
-statement — there is no seventh assumption and no sixth — where through `v0.2` it came with the
-L3.6 caveat this paragraph used to carry.
+statement — the encoding introduces no *new* assumption (the commitment games' A6, §2, is
+collision resistance of the maps the construction already uses, stated where Theorem 5 needs
+it) — where through `v0.2` it came with the L3.6 caveat this paragraph used to carry.
 
 ### 4.11 Replacing A2/A2′: the direct-derivation alternative (implemented as opt-in `v0.4`)
 
@@ -1716,8 +1801,8 @@ C = M ⊕ ChaCha20(enc_key, enc_nonce)
 
 HChaCha20 disappears; so do A2 (L3.2) and A2′. The scheme is then keyed by BLAKE3 (A3) for all
 material and tag derivation and by ChaCha20 (A1) for the keystream; A6 covers the commitment
-games, and **A3′** (BLAKE3's key direction, §2) takes A2′'s place for the target commitment and
-the key-guess forgery term. The figures below are exact in `tools/commitment_bound.py` (`--v04`):
+games, with its `O`-instance A6⁺ for the tight CMT-3 bound, and **A3′** (BLAKE3's key
+direction, §2) takes A2′'s place for the target commitment and the key-guess forgery term. The figures below are exact in `tools/commitment_bound.py` (`--v04`):
 
 - **Target commitment.** The binding object is the 512-bit `(k_in, k_out)` pair, because an
   **empty** ciphertext never uses `enc_seed`: a candidate `K′` with `k_in′ = k_in` and
@@ -1742,12 +1827,13 @@ the key-guess forgery term. The figures below are exact in `tools/commitment_bou
 - **Attacker-chosen key route.** For an empty message, two keys with the same 512-bit
   `(k_in, k_out)` open the same empty ciphertext with the same tag, so the key route is a
   **`2^256`** birthday (not `2^128`); the full 768-bit material collision is `2^384` but is not
-  reachable within the `2^256`-key space. The AAD-context route remains `2^128`, so
-  `Pr[CMT-1]` and `Pr[CMT-3]` are still `≈2^128` (inner/outer collisions) — the key route no
-  longer saturates them.
+  reachable within the `2^256`-key space. The AAD-context route remains `2^128`, so CMT-1 is
+  `≈2^128`; CMT-3 is `≈2^256` (the joint outer-input collision under A6⁺), and the key route
+  meets it.
 - **Assumption list.** A1 (ChaCha20 keystream), A3 (BLAKE3 input direction: tag and material
   derivation), **A3′** (BLAKE3 key direction: the target commitment and the key-guess term) and
-  A6 (chosen-key collision resistance for the attacker-chosen games). The HChaCha-specific
+  A6 (chosen-key collision resistance for the attacker-chosen games, including the joint outer
+  map). The HChaCha-specific
   A2/A2′ are gone, but the key-direction assumption class is **not** eliminated — it moves from
   HChaCha20 to BLAKE3. The A3 tree loss is the corrected `q_c` of §2.1.
 
@@ -1837,27 +1923,30 @@ recomputed: a guessed `K′` is accepted iff its tag matches the real one, which
 enters the inner digest) or a direct 520-bit tag collision; the material route is `2^-512` per
 guess, the tag route `2^-520`. The fresh-tag guess needs no key and is `2^-520` per query. ∎
 
-**Theorem 5′ (commitment).** The structural lemma is unchanged — a winning tuple is an inner
-`I`-collision, an outer `R`-collision, or a derived-material `D`-collision — because the tag and
-KDF are unchanged. The `D` object changes. A same-plaintext (`CMT-1`) completion needs equal
-tags *and* equal keystreams: for a non-empty message that requires all three of `k_in`, `k_out`,
-`enc_seed` (768 bits), but for an **empty** message `enc_seed` is never used, so a collision in
-the 512-bit `(k_in, k_out)` pair suffices. Therefore
-`δ_D(q) ≤ q²/2^513 + q²/2^769` (the 512-bit term dominates), while
-`δ_I(q) ≤ q²/2^257` and `δ_R(q) ≤ q²/2^513` as before. In the ideal model,
+**Theorem 5′ (commitment).** The structural lemma is Theorem 5's with the joint `O`-collision
+added: a winning tuple is an `I`-, `O`-, `R`- or `D`-collision; CMT-3 is `O` or `R`, and CMT-1
+is `I`, `R` or `D`. The tag and KDF are unchanged, so `δ_I(q) ≤ q²/2^257` and
+`δ_R(q) ≤ q²/2^513` as before; the joint `O` collision is `δ_O(q) ≤ q²/2^513`. `δ_O` charges
+only pairs with different `enc_seed`, as in Theorem 5 — every CMT-3 pair has that property, and
+the excluded equal-`enc_seed` `O`-collisions are CMT-1. `δ_R` stays over all pairs (CMT-1 uses
+it); the CMT-3 `R` event is a subset. The `D` object changes. A same-plaintext (`CMT-1`) completion needs equal tags *and* equal keystreams: for a
+non-empty message that requires all three of `k_in`, `k_out`, `enc_seed` (768 bits), but for an
+**empty** message `enc_seed` is never used, so a collision in the 512-bit `(k_in, k_out)` pair
+suffices. Therefore `δ_D(q) ≤ q²/2^513 + q²/2^769` (the 512-bit term dominates). In the ideal
+model,
 
 ```
 Pr[CMT-1] ≤ δ_I + δ_R + δ_D  =  q²/2^257 + 2·q²/2^513 + q²/2^769
-Pr[CMT-3] ≤ δ_I + δ_R        =  q²/2^257 +     q²/2^513
+Pr[CMT-3] ≤ δ_O + δ_R        =  2·q²/2^513  =  q²/2^512
 ```
 
-so the attacker-chosen games still have **128-bit security**, but the leading `2^128` is now
-*one* route (the AAD/context inner-digest collision) rather than two: the key route is a
-512-bit birthday at `2^256` for empty messages (or a 768-bit birthday at `2^384` for non-empty
-ones, which is not reachable within the `2^256`-key space), not a 256-bit subkey birthday at
-`2^128`. CMT-1 is tight at `2^128` through the AAD route (fix `K,N,M`, vary `A`); the key route
-no longer saturates it. The salamander construction and the `[2^128, 2^256]` gap are unchanged
-(equal `k_out` is still a 256-bit birthday, then the inner target is `2^256`).
+CMT-1 still has **128-bit security**, and the leading `2^128` is now *one* route (the
+AAD/context inner-digest collision) rather than two: the key route is a 512-bit birthday at
+`2^256` for empty messages (or a 768-bit birthday at `2^384` for non-empty ones, which is not
+reachable within the `2^256`-key space), not a 256-bit subkey birthday at `2^128`. CMT-1 is
+tight at `2^128` through the AAD route (fix `K,N,M`, vary `A`); CMT-3 is **`2^256` and tight
+under A6⁺** (the joint outer-input collision), matching the known salamander construction —
+the same refinement as v0.3's Theorem 5 (§4.5).
 
 **Target commitment and offline forgery for v0.4.** These are not Theorem 5's games; they are
 the target games of §4.5. For an **empty** ciphertext a candidate `K′` that matches the 512-bit
@@ -1890,8 +1979,9 @@ material, but it **adds A3′** — the key-direction property of BLAKE3 — in 
 primitive-assumption count falls from five to four, and all key-direction trust moves to the
 same primitive as the tag; the class of assumption does not disappear. The expected number of
 second keys over the key space falls from `≈1` to `2^-256`, and the forgery probability per
-key-space sweep from `≈1` to `2^-256`; key recovery is still `2^256`. It does not remove A6,
-and it does not close the salamander gap.
+key-space sweep from `≈1` to `2^-256`; key recovery is still `2^256`. It does not remove A6;
+the attacker-chosen games are Theorem 5's in both revisions, with the tight CMT-3 bound adding
+A6⁺.
 
 ### 4.13 The `v0.5` revision (implemented): binding `enc_seed` restores the `2^520` target
 
@@ -1905,7 +1995,7 @@ T = B3(k_out, DOM_TAG ‖ enc_seed ‖ X)
 instead of `B3(k_out, DOM_TAG ‖ X)`. An empty ciphertext no longer bypasses `enc_seed`: a
 candidate `K′` must reproduce all 768 material bits or collide in the 65-byte tag. The proof is
 §4.12's with one extra 32-byte field in the outer input, and the assumptions are unchanged
-(A1, A3, A3′, A6).
+(A1, A3, A3′, A6, whose `O`-instance A6⁺ gives the tight CMT-3 bound).
 
 - **Target commitment:** `2^-520` per candidate (the tag route; the 768-bit material is
   `2^-768`), so over the `2^256` key space the expected number of second keys is `2^-264` and a
@@ -1915,10 +2005,13 @@ candidate `K′` must reproduce all 768 material bits or collide in the 65-byte 
 - **Offline key-guess forgery:** `2^-520` per guess and `2^-264` per key-space sweep for the
   same reason (v0.4's empty-message `2^-512` route now needs `enc_seed`), while key recovery
   stays `2^256`.
-- **Attacker-chosen games:** unchanged. The key route is a 768-bit birthday at `2^384` (the
-  512-bit pair no longer suffices), and the AAD/context route remains `2^128`, so CMT-1/CMT-3
-  remain `2^128`; the salamander gap is still `[2^128, 2^256]`. A7 (§2) is what a `2^256`
-  lower bound on the known route would need; it is not assumed.
+- **Attacker-chosen games:** CMT-1 remains `2^128` (the AAD/context inner-digest route; the key
+  route is the 768-bit material birthday at `2^384`, since the 512-bit pair no longer suffices),
+  and CMT-3 is `2^256` and tight, matching the known salamander construction. In v0.5 the tag's
+  outer input is `DOM_TAG ‖ enc_seed ‖ X`, so the joint outer map is the 832-bit
+  `(k_out, enc_seed, X)` and contributes `q²/2^833`; the 512-bit `R` term dominates and gives the
+  same `q²/2^512` bound. The `enc_seed`-differ scope applies unchanged: equal `enc_seed` with the
+  common tag still forces equal keystreams, so every CMT-3 pair has different `enc_seed`.
 - **No counter-0 coincidence:** because the material is BLAKE3 rather than ChaCha20, the only
   ChaCha20 call is the message keystream. §4.1's `(subkey, sn)`/`(enc_key, enc_nonce)`
   coincidence — a probability statement that exists only in v0.3 — is absent structurally in
@@ -1965,24 +2058,25 @@ refutation, and the status of the attempt.
 | 14 | U2/U5 share counter 0 (§4.1) | The key-material block equals the message keystream for one `(K,N,M)` | **Tested** for a spread of inputs (`the_key_material_block_is_not_the_message_keystream`); a real collision needs the master key to compute, so it is a probability statement (`≈2^-352`) rather than an attack |
 | 15 | **L3.6** [REMOVED in `v0.3`]: the tag was a PRF in the master key even though the master key was also in the tag's input (§2.1) | Through `v0.2`: a distinguisher for `K ↦ B3(D(K), … ‖ K ‖ …)` that is not a distinguisher for `x ↦ B3(k, x)` at a fixed input | **No longer a claim.** The two-level tag has no hash message containing `K`, so there is nothing to refute; the row records the removal rather than an attempt. (The `v0.2` evidence was: not attemptable by test — a statement about a primitive's internal structure — supported by BLAKE3's design, a separation showing the black-box reduction cannot exist, and the fact that every `H(k ‖ m)`-shaped MAC rests on the same assumption. `v0.3` removed the assumption instead of arguing it.) |
 | 16 | The tag-collision birthday is `2^128`, not `2^260` (§4.5) | An argument that some state other than the 256-bit chain value binds the tag; or a collision search cheaper than `2^128` | **Derived here, not tested**: it is a bound on computation. What the harnesses do pin is the premise — that the tag is exactly the root XOF of the encoded input — through the published keyed-BLAKE3 KATs, the differential reference implementation, and `src/witness.rs` under `ultra` |
-| 17 | **Commitment in the attacker-chosen games (CMT-1/CMT-3)** — the adversary outputs both keys (or contexts), both messages and `(C,T)` and wins if one `(C,T)` opens under both (§4.5) | A matching lower bound for CMT-3 (or a `2^128` completion), or a break of Theorem 5's bound | **Theorem 5 bounds both games: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D`, `Pr[CMT-3] ≤ δ_I+δ_R`, `≈2^128` in the ideal model; CMT-1 is tight, and CMT-3's true cost is in `[2^128, 2^256]`.** (a) *Key route*: a `subkey` collision at `2^128` gives two keys with identical derived material, hence identical tags *and keystreams*; the two decryptions are byte-identical (Thm 2's commitment bullet). Closed in `v0.2` by the `K`-in-input step, **not** closed by the two-level tag — the honest record of that trade. (b) *Context route*: two chosen contexts (a different AAD, with the key, nonce and message held fixed — a nonce change moves `k_in`/`k_out` *and* `enc_seed`, so equal inner digests would not even give equal tags or keystreams: the cross-key search is still a `2^128` birthday, it just does not complete; a subkey collision alone also does not complete, because `N₁` is hashed into `X` and the tag inputs differ even when the derived keys agree) whose inner digests `X` collide at `2^128` give the same tag, and the KDF takes the tag rather than the context, so the same keystream follows; one `(C,T)` validates under both contexts with the same plaintext and no fixed point (Thm 2's context bullet). (c) *Different-message route* — the salamander: needs two keys with `KS₁ ≠ KS₂`. The cheapest construction this document can find never searches the tag space: fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), *choose* `M₁` so the first opening is satisfied by construction (`T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`), then search for a second opening whose 256-bit inner digest agrees, `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates — which generically gives `M₁ ≠ M₂`; the price is `≈ 2^256`, not `2^520`; Theorem 5's upper bound is `≈2^128`, so the true cost is in `[2^128, 2^256]`, and closing the gap is open. The target bound (`≈ 2^-256` per candidate key, the `subkey` preimage) does not describe any of the three. A matching lower bound for (c), or a `2^128` completion, would settle what is left; `2^128` is infeasible, and the *target* game is untouched. **A6 alone cannot supply the lower bound:** a `2^256` upper bound needs chosen-key target resistance (A7), which collision resistance does not imply — `tools/gap_separation.py` is a finite separation and §4.5 records why the interval is stated rather than closed |
+| 17 | **Commitment in the attacker-chosen games (CMT-1/CMT-3)** — the adversary outputs both keys (or contexts), both messages and `(C,T)` and wins if one `(C,T)` opens under both (§4.5) | A matching lower bound for CMT-3 (or a `2^128` completion), or a break of Theorem 5's bound | **Theorem 5 bounds both games: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` (`≈2^128`, tight), and `Pr[CMT-3] ≤ δ_O+δ_R` (`≈2^256`, tight under A6⁺).** (a) *Key route*: a `subkey` collision at `2^128` gives two keys with identical derived material, hence identical tags *and keystreams*; the two decryptions are byte-identical (Thm 2's commitment bullet). Closed in `v0.2` by the `K`-in-input step, **not** closed by the two-level tag — the honest record of that trade. (b) *Context route*: two chosen contexts (a different AAD, with the key, nonce and message held fixed — a nonce change moves `k_in`/`k_out` *and* `enc_seed`, so equal inner digests would not even give equal tags or keystreams: the cross-key search is still a `2^128` birthday, it just does not complete; a subkey collision alone also does not complete, because `N₁` is hashed into `X` and the tag inputs differ even when the derived keys agree) whose inner digests `X` collide at `2^128` give the same tag, and the KDF takes the tag rather than the context, so the same keystream follows; one `(C,T)` validates under both contexts with the same plaintext and no fixed point (Thm 2's context bullet). (c) *Different-message route* — the salamander: needs two keys with `KS₁ ≠ KS₂`. The cheapest construction this document can find never searches the tag space: fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), *choose* `M₁` so the first opening is satisfied by construction (`T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`), then search for a second opening whose 256-bit inner digest agrees, `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates — which generically gives `M₁ ≠ M₂`; the price is `≈ 2^256`, not `2^520`; Theorem 5's refined upper bound is `q²/2^512`, so this construction meets it up to constants — the earlier `2^128` bound was the marginal `X`-collision, not the 512-bit pair `(k_out,X)`. The target bound (`≈ 2^-256` per candidate key, the `subkey` preimage) does not describe any of the three. **The marginal instances of A6 cannot supply the joint bound:** the two can be equal, so A6 lists the 512-bit outer map `O` explicitly (its `O`-instance is written A6⁺) and `tools/joint_collision_separation.py` shows the marginals do not imply it — the same collision property on a wider map, not a separate conjecture. The `O` term is charged only over pairs with different `enc_seed` (equal `enc_seed` and the common tag force equal keystreams); `R` stays stated over all pairs because CMT-1 uses it, and the CMT-3 `R` event is a subset. `tools/commitment_lemma.py` checks that equal-`enc_seed` CMT-3 is impossible and that every CMT-3 win has different `enc_seed`. A7 is not needed for the upper bound. |
 | 18 | **A2/A3 at reduced rounds**: the particular statistical and algebraic falsifiers the experiment runs would see reduced-round-style structure if it were present at the production counts | A deviation from the random baseline at HChaCha 20 / B3 7 in the avalanche, differential, birthday or preimage statistics, or a partial-key SAT recovery there | **Run, negative at the production counts; the positive controls fire** (`tools/reduced_rounds.py` + `tools/reduced_rounds.c`, §5.3): at HChaCha 2 rounds the one-bit input difference has mean weight 67.7/256 and 1,240 of 2^23 trials have ≤32 active bits (4–20 rounds: 128.0, zero); 32-bit birthday counts are 0.97–1.03× expected at every round (HChaCha 20: 8,101 vs 8,192; B3 7: 8,178 vs 8,192, Poisson σ≈90); Z3 recovers a 32-bit key word from the full output in 0.12 s at HChaCha 2 rounds and one B3 1-round instance, then times out at HChaCha 4/6/20 and B3 2/3/7. This does **not** prove full-round PRF security (row 1): it shows these tests are not blind and that they see no structure at the round counts used |
 
 Rows 1, 16 and 17 are the honest boundary: **no test in this repository, and none that could be
 written, falsifies or establishes them.** Row 1 is the standing bet that every
 symmetric scheme makes; row 16 is a bound derived by hand, and the
-tests around it check the premises of the derivation rather than the number; row 17 is now a bound (Theorem 5) with an open gap
-at all — it is the place this document prices the route by construction but *declines* to put a
-bound on it, and says so. (Row 15, the
-`v0.2` `K`-in-input assumption L3.6, is marked removed above: `v0.3`'s two-level tag no longer
-takes that step, so it is no longer part of the boundary. Row 17 now has all three routes priced:
-a `subkey` collision at `2^128` breaks the *key* route completely and an
-inner-digest collision between two chosen contexts breaks the *context* route equally completely,
-both with the two openings sharing a plaintext, while the *different-message* route (the
-salamander proper) is priced by construction at the key-search level — fix `k_out₁ = k_out₂`,
-choose `M₁`, search ≈`2^256` candidates for the 256-bit inner-digest equality — with no optimality
-claim; that distinction is recorded there and
-in §4.5; the whole row is not "a complete completion".)
+tests around it check the premises of the derivation rather than the number; row 17 is now a
+*closed* bound statement, not an open gap — Theorem 5 bounds CMT-1 at `2^128` (tight) and CMT-3
+at `2^256` (tight under A6⁺), and the known salamander construction matches the latter up to
+constants, so there is no interval left to close. What remains assumption-shaped is A6's
+`O`-instance (joint outer-input collision resistance), the same public-collision property as
+the marginal instances rather than a new conjecture. (Row 15, the `v0.2`
+`K`-in-input assumption L3.6, is marked removed above: `v0.3`'s two-level tag no longer takes
+that step. Row 17's routes: a `subkey` collision at `2^128` breaks the *key* route completely
+and an inner-digest collision between two chosen contexts breaks the *context* route equally
+completely, both with the two openings sharing a plaintext; the *different-message* route (the
+salamander proper) is priced by the same construction that meets the bound — fix `k_out₁ =
+k_out₂`, choose `M₁`, search ≈`2^256` candidates for the 256-bit inner-digest equality — and
+Theorem 5's `q²/2^512` charges it under A6⁺, so the price and the bound agree.)
 
 ### 5.1 The falsification procedures: what an attacker runs, and what it costs
 
@@ -2118,8 +2212,8 @@ missing later (L3.6, §2.1).
   new weakness.** The tag's 65 bytes are a view of a 256-bit chain value (§4.5), so a tag
   collision costs a `2^128` birthday search and the two-time-pad leak of §3's Corollary rides
   on the same event; `q²/2^257` is `2^-129` at `q = 2^64`. The attacker-chosen commitment games
-  now have the same birthday bound (Theorem 5): CMT-1 `≈2^128` and tight, CMT-3 in
-  `[2^128, 2^256]`; §4.5's "no bound" is superseded. Forgery and commitment-against-a-given
+  are bounded by birthday terms too (Theorem 5): CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and
+  tight under A6⁺ (the joint outer-input collision); §4.5's earlier "no bound" is superseded. Forgery and commitment-against-a-given
   tag are target problems. In v0.3 the target commitment is `≈ 2^-256` per candidate key (the
   `subkey` preimage, `≈1` second key over the key space); in v0.4 it is `2^-512`/`2^-256`
   expected; in v0.5 it is `2^-520`/`2^-264` expected, because the tag binds all 768 material
@@ -2223,16 +2317,17 @@ a falsifier, and all three are about single primitives rather than about this sc
 | The two-level tag's layout — no hash message contains `K`, and both derived tag keys reach the tag | `derive_tag`'s doc comment in `src/lib.rs`, `test_tag_binds_both_derived_keys`, `test_tag_matches_blake3_over_the_documented_input`, §2.1 (the removal of L3.6), §4.10's closing paragraph |
 | The design on the wire is the design in the paper | The differential fixtures, the published KATs, and `src/witness.rs` under `ultra` |
 | The properties here are not silently weakened by a code change | The source-shape tests in `tests/decision_scope.rs`, `tests/variable_latency.rs`, `tests/counter_range.rs` |
-| The structural lemma of Theorem 5 — a winning tuple is an inner-digest, tag or derived-material collision, and CMT-3 never needs the third | `tools/commitment_lemma.py`: a Z3 encoding over finite bit-vectors with uninterpreted primitives proves `CMT-3 ∧ no I/R collision` UNSAT, `CMT-1 ∧ no I/R/derived collision` UNSAT, and the planted-collision variants SAT; a one-bit-message concrete model enumerates every tuple and classifies every win. This is a finite-domain check of the case split, not a formalization of BLAKE3 |
+| The structural lemma of Theorem 5 — a winning tuple is a joint outer-input, same-material inner, tag or derived-material collision, and CMT-3 is the first or third | `tools/commitment_lemma.py`: a Z3 encoding over finite bit-vectors with uninterpreted primitives proves `CMT-3 ∧ no O/R collision` UNSAT, `CMT-1 ∧ no I/R/derived collision` UNSAT, and the planted-collision variants SAT; a one-bit-message concrete model enumerates every tuple and classifies every win. This is a finite-domain check of the case split, not a formalization of BLAKE3 |
 | The arithmetic of Theorem 5's bounds | `tools/commitment_bound.py`: exact integer/`Fraction` recomputation of every term and crossing point; exits nonzero on a mismatch; prints the `q = 2^64 … 2^256` table |
 | The route costs are the ones Theorem 5's terms name — AAD/key at the birthday, the salamander at the inner target, and no cheaper birthday completion | `tools/commitment_search.py`: a scaled random-oracle model with `n`-bit outputs, run over independent seeds and classified per win. It measures the cost structure, not the real primitives, and is a falsifier of the route accounting rather than a lower-bound proof |
 | The assumption separation — the commitment games need collisions, not a PRF | the structural lemma itself uses no PRF hybrid, and the Z3 encoding has no indistinguishability axiom; if A3 fails without collisions, the games survive. `tools/commitment_lemma.py` is the executable form of that statement |
 | The A3 tree reduction's loss — `q_c` compression calls, not `depth` | `tools/commitment_bound.py`: exact `q_c ≤ 2^32+28`, `q_c·2^-256 ≈ 2^-224`, `q_c²/2^257 ≈ 2^-193`, both below the tag collision at `q = 2^64`; Lemma T itself is checked by `tools/tree_injectivity.py` (next rows) |
+| L3.3's domain is the full compression tweak, not only the message block | `tools/tweak_separation.py`: the toy family `F_c(k,b) = H(k,b) xor c` is a PRF at every fixed `c`, yet `F_1 = F_0 xor 1` for every block, so a two-query cross-counter distinguisher wins with advantage `1 − 2^-n`. The tree's chunk counters and the XOF's output counters vary the tweak, so the message-block-only statement is insufficient for L3.4/L3.5; the assumption is stated over `(block, counter, block_len, flags)`. A finite separation of the two statements, not of BLAKE3 |
 | The A2 / A2′ separation — A2 does not imply the key direction | `tools/assumption_separation.py`: the alias family's nonce-direction marginal is a random function up to `2^-key_bits`, while the key-direction collision (and the preimage variant) succeeds with probability 1; a finite model of the counterexample, not of HChaCha20 |
 | The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (the 512-bit `(k_in, k_out)` pair, which is all an empty ciphertext needs; a non-empty one is `2^-520` via the tag), expected `2^-256` second keys over the key space; offline key-guess `2^-512` per guess (`2^-256` per key-space sweep); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; independent model + KAT in `tests/v04.rs`); `v0.3` remains the default |
-| The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-520` (the tag; the material is `2^-768`), expected `2^-264` over the key space, offline key-guess `2^-520` per guess (`2^-264` per sweep), key route `2^384`, AAD/inner `2^128`, CMT-1/CMT-3 still `2^128`. Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
+| The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-520` (the tag; the material is `2^-768`), expected `2^-264` over the key space, offline key-guess `2^-520` per guess (`2^-264` per sweep), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`, CMT-3 `2^256` (tight under A6⁺). Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
 | The reduced-round falsifiers see the structure they are meant to see, and see none at the production round counts | `tools/reduced_rounds.py` + `tools/reduced_rounds.c`: the C kernel's full-round outputs are cross-checked against an independent Python implementation before any statistic is printed (8/8 agree), and the Python HChaCha20 is anchored to the XChaCha draft's §2.2.1 vector; the positive controls are the low-round columns of §5.3 — 2^23-trial avalanches, 2^23-sample birthday counts, 2^18 preimages, and a Z3 partial-key recovery that verifies its model. Run off-CI by design: a statistical experiment on a shared runner would be a flaky gate |
-| The CMT-3 gap needs a chosen-key target assumption, not only A6 | `tools/gap_separation.py`: a toy keyed family with an identity at key 0 and random Feistel permutations elsewhere has no within-key collisions and birthday-only cross-key collisions (A6), yet every chosen target has a one-evaluation preimage under key 0 (A7 fails). It separates the assumptions in a finite model; it is not a statement about BLAKE3 |
+| CMT-3's tight bound needs A6's 512-bit joint-map instance (A6⁺), not only its marginal instances | `tools/joint_collision_separation.py`: two collision-resistant marginals can be equal (`O = (H,H)`), so the marginal instances do not imply the `O`-instance; the aligned toy family has O collisions at the marginal birthday rate rather than the 512-bit rate. A6⁺ is an alias for that instance, not a separate assumption, and it is charged only over pairs with different `enc_seed` (`tools/commitment_lemma.py` checks that CMT-3 with equal `enc_seed` is impossible). Under it the CMT-3 bound is `q²/2^512` and tight at `2^256` |
 | Lemma T — the tree's node inputs are distinct unless a CV collides | `tools/tree_injectivity.py`: a Z3 encoding over finite bit-vectors with uninterpreted CVs; `same full input ∧ distinct nodes ∧ no CV collision` is UNSAT, planted CV collisions are SAT; finite-domain, not a formalization of BLAKE3 |
 
 The rows from "The structural lemma of Theorem 5" onward are about the *proof*, not the
@@ -2277,7 +2372,7 @@ target bounds are §4.5's, and each harness named in the last column is describe
 | Commitment in the **attacker-chosen** games — the **key-commitment** half (one `(C,T)` valid under two keys) | a ciphertext the *adversary* chooses, opening under two keys it also chooses | **`2^128`** — a `subkey` collision (all three derived values are functions of the 256-bit `subkey`) gives two keys with identical material, tags *and* keystreams, so both keys decrypt to the **same plaintext** and the completion is immediate. This was closed in `v0.2` by `K`-in-input and is **not** closed by the two-level tag: the honest record of that trade. §4.5, "The two commitment games", and §5 row 17 |
 | Commitment to the **context**, AAD only (key and nonce fixed) | a ciphertext that opens under a second AAD, with the ciphertext *given* (key-holder) or chosen | **`≈ 2^256` target / `2^128` attacker-chosen**, and the 65-byte width does not set either: the AAD enters the tag's hash input `X`, so a second AAD reproducing a given `X` is a preimage of BLAKE3's 256-bit chaining value, and two *chosen* AADs collide in `X` at a `2^128` birthday — after which the tag, the KDF output and the keystream are all equal, so the completion is immediate and the plaintext is the same. A length re-split has too few candidates to reach a 256-bit preimage. §4.5, Thm 2's context bullet, §5 rows 3 and 17. **Nonce-only is not this row:** a nonce change re-derives the keys and is hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route, `2^-512` per nonce, hence ≤`2^-320` over the 2^192 nonce space (the direct 520-bit tag match is `2^-328`); if the game additionally requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A subkey collision alone does not complete because the nonce bytes in `X` differ. The 2^256 figure is the AAD route, not a nonce-only bound |
 
-| Commitment in the **attacker-chosen** games — the **salamander** route (one `(C,T)` opening to two *different* messages) | the same, but the two openings must differ: `M₁ ≠ M₂` | **priced by construction at `≈ 2^256`; Theorem 5 bounds it above at `≈2^128`, so the true cost is in `[2^128, 2^256]`, and it is not reached by the `2^128` same-plaintext route**: identical derived material forces `KS₁ = KS₂` and hence `M₁ = M₂`, so two messages need a construction that does not search the tag space — fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), choose `M₁` (which fixes `T = tag(K₁, N, A, M₁)` and `C`), and search ≈`2^256` candidates for a second opening that collides in the 256-bit inner digest; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. §4.5, Thm 2's commitment bullet |
+| Commitment in the **attacker-chosen** games — the **salamander** route (one `(C,T)` opening to two *different* messages) | the same, but the two openings must differ: `M₁ ≠ M₂` | **priced by construction at `≈ 2^256`; Theorem 5's refined bound `q²/2^512` matches it under A6⁺, so the route is tight up to constants, and it is not reached by the `2^128` same-plaintext route**: identical derived material forces `KS₁ = KS₂` and hence `M₁ = M₂`, so two messages need a construction that does not search the tag space — fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), choose `M₁` (which fixes `T = tag(K₁, N, A, M₁)` and `C`), and search ≈`2^256` candidates for a second opening that collides in the 256-bit inner digest; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. §4.5, Thm 2's commitment bullet |
 | Forgery (tag guess, second preimage) | the tag | `min(2^256 key search, 2^520 tag guess)` = the key search; the fault-assisted variants are §8.2's subject |
 | Two-time pad | a tag collision between two messages | the same `2^128` event; when it happens the observer pays nothing (§3's Corollary) |
 | Nonce misuse (related nonce, IV reuse) | SIV's misuse model | **by design**: reuse degrades to equality plus the collision term above; a keystream derived from `(K, N)` alone would leak `M₁ ⊕ M₂` always (`nonce_reuse_does_not_reuse_the_keystream`) |

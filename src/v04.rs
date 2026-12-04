@@ -21,7 +21,8 @@
 //! for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
 //! is A1 (ChaCha20's keystream), A3 (keyed BLAKE3, including the tree and XOF
 //! reductions of §2.1), A3′ (BLAKE3's key direction) and A6 (chosen-key
-//! collision resistance for the commitment games). The target commitment's
+//! collision resistance for the commitment games), with A6⁺ — its 512-bit joint
+//! outer-map instance, not a separate assumption — for the tight CMT-3 bound. The target commitment's
 //! binding object is
 //! the 512-bit `(k_in, k_out)` pair, not the 256-bit `subkey`: for an empty
 //! ciphertext `enc_seed` is never used, so a candidate key that reproduces that

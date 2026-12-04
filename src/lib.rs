@@ -56,9 +56,9 @@
 //!   yields one ciphertext that opens under both keys — to the *same* plaintext,
 //!   because identical material means identical keystreams.  That is the
 //!   **key-commitment** half of the *attacker-chosen* game; the different-message
-//!   (salamander) half needs `KS₁ ≠ KS₂` and so is the fixed point
-//!   `T = tag(K₂, N, A, C ⊕ KS₂(T))` that `SECURITY-ANALYSIS.md` §4.5 prices *by
-//!   construction* at the key-search level, `≈ 2^256` — a route, not a proven bound.  The *target* bound — a given
+//!   (salamander) half needs `KS₁ ≠ KS₂` and is the one Theorem 5 bounds:
+//!   `Pr[CMT-3] ≤ q²/2^512` under A6⁺ (A6's 512-bit joint-map instance),
+//!   `≈ 2^256` and tight, since the known construction reaches it.  The *target* bound — a given
 //!   ciphertext, `≈ 2^-256` per candidate key, the 256-bit `subkey` preimage — has
 //!   the same value in both revisions; only its object moved from the tag to the subkey.)
 //! * **Both lengths are encoded and every field is fixed width.**  BLAKE3 is not
@@ -100,9 +100,8 @@
 //!
 //! - 520-bit tag (65 bytes), committing **against a given ciphertext** (the *target*
 //!   game; the literature's CMT-1/CMT-3 are *attacker-chosen*, a different game whose key
-//!   and context routes are priced at `2^128` in the table below and whose different-message
-//!   route is priced at the key-search level by construction (`≈ 2^256`, §4.5; no bound is
-//!   proven)): an attacker must reproduce a *fixed* value, but
+//!   and context routes are tight at `2^128` in the table below and whose different-message
+//!   route is `≈ 2^256`, bounded by Theorem 5 (`q²/2^512`, tight under A6⁺)): an attacker must reproduce a *fixed* value, but
 //!   that value is the 256-bit `subkey = HC(K′, N₁)` under A2′, not the 520-bit tag — an event of
 //!   probability `≈ 2^-256` per candidate key, so a full sweep of the key space expects
 //!   `≈ 1` second key in the key space (existence `≈ 0.63`; a game that requires one
@@ -141,7 +140,7 @@
 //! | Forgery resistance | **256-bit** | BLAKE3 keyed mode as a PRF over a 256-bit key |
 //! | Key commitment against a given ciphertext | **`≈ 2^-256` per candidate key under A2′** — `≈ 1` second key over the whole key space (the *target* game) | the 256-bit `subkey` the tag and the keystream are both derived from, **not** the tag's width |
 //! | Context commitment (AAD, nonce fixed) | **`≈ 2^256`** target / **`2^128`** attacker-chosen | the 256-bit inner digest the AAD feeds, not the tag's width; a nonce change is a different game (it re-derives the keys and is hashed into `X`), so a given `(C,T)` is bounded by the `k_out`+`X` route at ≤`2^-320` over the 2^192 nonce space (the direct 520-bit tag match is `2^-328`), not this `X`-preimage route |
-//! | Attacker-chosen commitment (the literature's CMT-1/CMT-3) | **key route `2^128`, AAD-context route `2^128`** — both with identical plaintexts; the different-message salamander is priced at the key-search level (`≈ 2^256`, §4.5) by construction, not by a bound | the `subkey` collision and the inner-digest collision, each a birthday; a nonce-only `subkey` collision alone does not complete because `N₁` is in `X` |
+//! | Attacker-chosen commitment (the literature's CMT-1/CMT-3) | **key route `2^128`, AAD-context route `2^128`** — both with identical plaintexts and both tight; the different-message salamander is **`≈ 2^256`**, tight under A6⁺ (`Pr[CMT-3] ≤ q²/2^512`) | the `subkey` collision and the inner-digest collision, each a birthday; a nonce-only `subkey` collision alone does not complete because `N₁` is in `X` |
 //! | Collision resistance of the tag | **2^128** | the 256-bit chaining value the tag is a function of, not the tag's width |
 //!
 //! **Forgery: 256 bits is the ceiling, not a choice.**  Forgery resistance is
@@ -2769,10 +2768,10 @@ fn zeroize_array<T: ZeroizePlain>(value: &mut T) {
 /// three values buy is that no master key need enter any hash message (Thm 2's
 /// cascade carries no key-dependent input); what they do not buy is commitment
 /// against an adversary who chooses keys — a route in the *attacker-chosen* game
-/// this crate prices only in part: the key-commitment half falls at `2^128`, with
+/// this crate prices as follows: the key-commitment half falls at `2^128`, with
 /// both keys decrypting to the same plaintext, while the two-different-messages
-/// half is priced at the key-search level by construction (see `SECURITY-ANALYSIS.md`
-/// §4.5: `≈ 2^256`, a route rather than a bound).
+/// half is `≈ 2^256`, bounded by Theorem 5 (`q²/2^512`, tight under A6⁺).
+/// See `SECURITY-ANALYSIS.md` §4.5.
 /// # Why this writes through the caller's slices
 ///
 /// A 96-byte aggregate return would make the compiler materialise an unnamed temporary for the

@@ -5,7 +5,8 @@ context: a *given* ciphertext cannot be re-opened under another key or AAD below
 key-search work; a nonce-only second opening is stronger (it must match the tag, not just the
 AAD digest). Each candidate key succeeds with probability `≈2^-256`; the key space
 is `2^256` candidates; the attacker-chosen games the literature names have their own bound
-(Theorem 5: CMT-1 `≈2^128` and tight, CMT-3 in `[2^128, 2^256]`) — see "Security level".
+(Theorem 5: CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺, the
+512-bit joint-map instance of A6) — see "Security level".
 
 ```rust
 use xchacha20_blake3_siv::{encrypt, decrypt};
@@ -120,8 +121,8 @@ Three details are load-bearing rather than incidental:
    `SECURITY-ANALYSIS.md` §4.5 prices the routes and Theorem 5 bounds the game: two routes
    at `2^128` (this subkey-collision key route and a chosen-context route, both with the two
    openings decrypting to the *same* plaintext), and the different-message salamander at
-   `≈2^256` by construction; Theorem 5's upper bound is `≈2^128`, so its true cost is in
-   `[2^128, 2^256]`. The *target*
+   `≈2^256` by construction; Theorem 5's refined bound is `q²/2^512`, so the construction
+   meets it up to constants under A6⁺. The *target*
    bound — a given ciphertext, `≈ 2^-256` per candidate key (a
    `subkey` preimage, not a tag hit) — follows from the two-level tag: a matching `subkey`
    is enough because no tag message holds `K′` (if one did, the whole key space would hold
@@ -189,8 +190,8 @@ to `main`, so there is always a stable revision to name.
   format. The
   literature's *attacker-chosen* commitment games (CMT-1/CMT-3) are a different game, and
   Theorem 5 in `SECURITY-ANALYSIS.md` now gives the bound: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` and
-  `Pr[CMT-3] ≤ δ_I+δ_R`, both `≈2^128` in the ideal model; CMT-1 is tight, and CMT-3's true
-  cost is in `[2^128, 2^256]` (upper bound `≈2^128`, best known construction `≈2^256`). This
+  `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺
+  (A6's 512-bit joint-map instance, not a second assumption). This
   file claimed `2^260` for a while and that was wrong — see
   "Security level" below, which also separates this *target* bound from the tag's `2^128`
   *collision* bound.
@@ -229,7 +230,7 @@ to `main`, so there is always a stable revision to name.
 | Forgery resistance | **256-bit** | BLAKE3 keyed mode as a PRF over a 256-bit key; a *target* problem, so no birthday search applies |
 | Context commitment (AAD, nonce fixed) | **key-holder target: `≈ 2^256`; attacker-chosen: `2^128`, completion immediate** | The AAD enters the tag's *hash input* (`X`), not the tag's *key*, so the 65-byte width does **not** set this bound: a second AAD that reproduces a given `X` is a preimage of BLAKE3's 256-bit chaining value (`≈ 2^256`), and two *chosen* AADs whose `X` values collide are a `2^128` birthday — after which the tag, and therefore the derived keystream, are equal, so both openings share one plaintext and no fixed point is needed. **This row is AAD-only.** A nonce change also re-derives `k_in`/`k_out`/`enc_seed` *and* is itself hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route (`2^-512` per nonce), hence ≤`2^-320` over the 2^192 nonce space; the direct 520-bit tag match is `2^-328`. If the game also requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A `subkey` collision alone does not complete because the nonce bytes in `X` still differ. The 2^256 figure is not a nonce-only bound. The `2^-520` per-candidate-key figure is the *key*-search game, not this one — see below |
 | Key commitment **against a given ciphertext** (the target game) | `≈ 2^-256` per candidate key under A2′ — `≈ 1` second key over the whole key space, key-search level | reproducing the 256-bit `subkey = HC(K′, N₁)`: that one value determines `k_in`, `k_out` and `enc_seed`, hence the derived key pair, the recovered message, the inner digest and the tag alike — so the object is 256-bit and **the tag width does not set this bound**, exactly as in the context row above. The pure `2^-520` tag-collision route is dominated by it. The key enters the tag through `k_in` (the inner digest) and `k_out` (the tag's own derivation); `enc_seed` does **not** enter the tag at all — it keys the KDF *whose input is the tag*, which is how the tag binds the keystream material too. The literature's CMT-3 is *attacker-chosen*, not this — see below. A v0.4 alternative in `SECURITY-ANALYSIS.md` §4.11 removes A2/A2′ and makes the target `2^-512` per candidate **under A3′** (the key-direction analogue on BLAKE3, not a free lunch) — the 512-bit `(k_in, k_out)` pair, which is all an empty ciphertext needs (`enc_seed` is unused), so a key-space sweep expects `2^-256` second keys; a non-empty ciphertext is `2^-520` through the tag — at the cost of a wire-format change; it is implemented additively behind the opt-in `v04` feature, and `v0.3` remains the default. The opt-in `v0.5` revision (`SECURITY-ANALYSIS.md` §4.13) binds `enc_seed` into the tag, so the 512-bit pair no longer opens an empty ciphertext: its target is the 65-byte tag, `2^-520` per candidate and `2^-264` expected over the key space, with the full entry-point set and the `ultra` witness (`v05` feature) |
-| Commitment in the **attacker-chosen** games (invisible salamanders, CMT-1/CMT-3) | **Theorem 5 bounds the game: CMT-1 `≈2^128` and tight, CMT-3's true cost in `[2^128, 2^256]`; two routes complete at `2^128` with identical plaintexts, the different-message construction is `≈2^256`** | the adversary outputs both keys (or contexts), both messages and `(C,T)`, so `2^520` does not describe it. A `subkey` collision at `2^128` gives two keys whose derived material, tag and keystream all coincide — one `(C,T)` valid under both, decrypting to the **same** plaintext (the key half). A collision of the inner digest `X` between two *chosen AADs* under one key and one nonce does the same for the context half: equal tag, equal KDF output, equal keystream, one plaintext, completion immediate. The salamander — two *different* messages — needs `KS₁ ≠ KS₂`, hence two keys; the cheapest construction this file can find never searches the tag space: equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates, key-search level — the best known construction; Theorem 5's upper bound is `≈2^128`, so the true cost is in `[2^128, 2^256]`. `SECURITY-ANALYSIS.md` §4.5, Thm 2, Thm 5 and §8.1 |
+| Commitment in the **attacker-chosen** games (invisible salamanders, CMT-1/CMT-3) | **Theorem 5 bounds the game: CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺; two routes complete at `2^128` with identical plaintexts, the different-message construction is `≈2^256`** | the adversary outputs both keys (or contexts), both messages and `(C,T)`, so `2^520` does not describe it. A `subkey` collision at `2^128` gives two keys whose derived material, tag and keystream all coincide — one `(C,T)` valid under both, decrypting to the **same** plaintext (the key half). A collision of the inner digest `X` between two *chosen AADs* under one key and one nonce does the same for the context half: equal tag, equal KDF output, equal keystream, one plaintext, completion immediate. The salamander — two *different* messages — needs `KS₁ ≠ KS₂`, hence two keys; the cheapest construction this file can find never searches the tag space: equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates, key-search level — the best known construction. A CMT-3 win on the outer tag requires the 512-bit pair `(k_out, X)` to collide, so further messages only add `q²/2^513`: Theorem 5's tight bound is `q²/2^512` under A6⁺, meeting the known `2^256` salamander. `SECURITY-ANALYSIS.md` §4.5, Thm 2, Thm 5 and §8.1 |
 | Tag collision resistance (the DAE bound's collision term) | **2^128 worst case** | the *chaining value*, not the tag: keyed BLAKE3's output is a function of its 256-bit state, so a state collision gives byte-identical tags of any length. The worst case is a repeated nonce; distinct nonces make `k_out` differ and improve the bound to `2^-512`-class per pair |
 
 **On forgery: 256 bits is the ceiling, not a choice.** Forgery resistance is
@@ -352,8 +353,9 @@ do not cover them — in the target row, the number applies to a game whose obje
   tuple* — two keys (or two contexts), two messages, and the `(C, T)` — and wins if one `(C, T)`
   validates under both. There is no fixed value to hit, so a target bound is the wrong shape for
   it. **Theorem 5 supplies the bound that fits the whole of it:** `Pr[CMT-1] ≤ δ_I+δ_R+δ_D`,
-  `Pr[CMT-3] ≤ δ_I+δ_R`, both `≈2^128` in the ideal model; CMT-1 is tight and CMT-3's true cost
-  is in `[2^128, 2^256]` (see below). Two of its three
+  `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺
+  (A6's 512-bit joint-map instance; only pairs with different `enc_seed` are charged, since
+  equal `enc_seed` and the common tag force equal keystreams — see below). Two of its three
   routes complete immediately *because* their plaintexts coincide, and the third is priced by
   construction:
   * the **key** route: a `subkey` collision at `2^128` gives two keys whose derived material, tag
@@ -380,21 +382,22 @@ do not cover them — in the target row, the number applies to a game whose obje
     price of the tag collision alone. This is CMT-3's context half; pricing only the key route
     would call *all* of the remainder a fixed point, which is true of the different-message case
     alone.)
-  * the **salamander** route — two *different* messages — is priced at the key-search level by a
-    construction, not by a bound: it needs `KS₁ ≠ KS₂`, hence two keys with different material,
+  * the **salamander** route — two *different* messages — is the one Theorem 5 bounds
+    (`Pr[CMT-3] ≤ q²/2^512` under A6⁺), and a construction meets that bound up to constants:
+    it needs `KS₁ ≠ KS₂`, hence two keys with different material,
     and the cheapest construction `SECURITY-ANALYSIS.md` can find never searches the 520-bit tag
     space — equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then *choose* `M₁` (the
     first opening is satisfied by construction: `T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`) and
     search ≈`2^256` candidates for one whose second opening collides in the 256-bit inner digest,
     `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. A
-    `≈ 2^520` fixed-point route searches the tag space and overestimates by `2^264`;
-    no optimality claim is made.
+    `≈ 2^520` fixed-point route searches the tag space and overestimates by `2^264`; this
+    matches Theorem 5's tight `q²/2^512` up to constants under A6⁺.
   On top of that, the colliding-*tag* search is `q²/2^257` with birthday point `2^128` (the state
   collision above). So the construction's commitment in those games has three priced routes — two
   computed at `2^128` (Thm 2's `k_in`/`k_out` cascade for the key route, the 256-bit inner digest
   for the context route; both same-plaintext) and the different-message case by construction at
-  the key-search level (`≈ 2^256`) — and what `SECURITY-ANALYSIS.md` records as still missing is a
-  *bound* for the third, not a price.
+  the key-search level (`≈ 2^256`) — and the refined Theorem 5 gives a matching *bound* for the
+  third under A6⁺, so the gap is closed rather than merely priced.
 
 **`2^128` bounds *collisions*, not *targets*.** The state shortcut above helps only when
 both sides of the collision are the adversary's to search. A tag that has to be hit as
@@ -409,10 +412,10 @@ no tag width reaches either; the width prices only the *pure tag-collision* rout
 So forgery and commitment *against a given* ciphertext are untouched by the correction.
 What `2^128` bounds is the
 `q²/2^257` collision term in the DAE bound and the two-time-pad event described under
-"Deterministic encryption" below. What `2^128` does *also* bound, in the attacker-chosen game, is the whole game: Theorem 5 gives
-`Pr[CMT-1] ≤ δ_I+δ_R+δ_D` and `Pr[CMT-3] ≤ δ_I+δ_R` (`≈2^128` in the ideal model), with CMT-3's
-true cost in `[2^128, 2^256]`; the `2^128` birthday is the search the AAD/key routes start, not
-the whole attack.
+"Deterministic encryption" below. What `2^128` does *also* bound, in the attacker-chosen game, is the same-plaintext half: Theorem 5 gives
+`Pr[CMT-1] ≤ δ_I+δ_R+δ_D` (`≈2^128` and tight) and `Pr[CMT-3] ≤ δ_O+δ_R` (`q²/2^512`,
+`≈2^256` and tight under A6⁺, the joint `(k_out, X)` collision); the `2^128` birthday is where
+the AAD/key routes start, not where the different-message attack ends.
 
 **What is assumed, and what is not proven.** The figures above rest on BLAKE3
 being a secure PRF and collision-resistant, and on ChaCha20 being a secure

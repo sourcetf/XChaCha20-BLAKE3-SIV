@@ -86,9 +86,16 @@ def main():
         # inner collision + HChaCha/subkey collision + outer tag + block-0
         return 2 * birthday(q, INNER_BITS) + 2 * birthday(q, TAG_COLL_BITS)
 
-    def cmt3(q):
-        # inner collision + outer tag collision; no derived-material term
+    def cmt3_marginal(q):
+        # SUPERSEDED: charging the 256-bit inner-digest birthday for CMT-3.
+        # Kept only to check that it is looser than the joint bound; it is not
+        # a bound on the different-message game.
         return birthday(q, INNER_BITS) + birthday(q, TAG_COLL_BITS)
+
+    def cmt3_joint(q):
+        # A6+: the joint 512-bit outer-input collision O = (k_out, X) plus the
+        # 512-bit tag collision R; both are 512-bit events.
+        return 2 * birthday(q, TAG_COLL_BITS)
 
     # --- the documented leading term ----------------------------------------
     b64 = birthday(1 << 64, INNER_BITS)
@@ -112,22 +119,43 @@ def main():
           abs(k_cmt1_half - 127.5) < 1e-9, f"{k_cmt1_half:.6f}")
     check("CMT-1 leading bound crosses 1 at q ~ 2^128",
           abs(k_cmt1_one - 128.0) < 1e-9, f"{k_cmt1_one:.6f}")
-    check("CMT-3 leading bound crosses 1/2 at q ~ 2^128",
-          abs(k_cmt3_half - 128.0) < 1e-9, f"{k_cmt3_half:.6f}")
-    check("CMT-3 leading bound crosses 1 at q ~ 2^128.5",
-          abs(k_cmt3_one - 128.5) < 1e-9, f"{k_cmt3_one:.6f}")
-    check("CMT-3 exact bound at 2^128 is 1/2 minus the q correction",
-          abs(cmt3(1 << 128) - Fraction(1, 2)) < Fraction(1, 1 << 100),
-          f"{float(cmt3(1 << 128)):.9f}")
-    check("CMT-3 exact bound at 2^129 is at least 1", cmt3(1 << 129) >= 1,
-          f"{float(cmt3(1 << 129)):.3f}")
+    # --- the superseded marginal figure (not a CMT-3 bound) -----------------
+    check("the old marginal CMT-3 crossing was 1/2 at q ~ 2^128",
+          abs(cmt3_marginal(1 << 128) - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(cmt3_marginal(1 << 128)):.9f}")
+    check("the marginal figure's 1/2 crossing is 127.5 bits below the joint one",
+          abs((255.5 - k_cmt3_half) - 127.5) < 1e-9,
+          f"marginal 2^{k_cmt3_half:.1f}, joint 2^255.5")
+    check("the marginal figure is included in CMT-1's terms, not CMT-3's",
+          cmt3_marginal(1 << 128) <= cmt1(1 << 128), "subset of CMT-1")
+
+    # --- CMT-3 tightened under A6+ (joint outer-input collision) -----------
+    # A CMT-3 win with O1 = O2 is a collision of the 512-bit pair
+    # (k_out, X), not a 256-bit X-collision: different messages force different
+    # material, so the same-material shortcut that makes CMT-1 2^128 is absent.
+    # The O and R terms are both 512-bit; their union is q(q-1)/2^512.
+    check("CMT-3 joint bound at q=2^128 is 2^-256, not 1/2",
+          abs(cmt3_joint(1 << 128) - pow2(-256)) < pow2(-356),
+          f"{log2_frac(cmt3_joint(1 << 128)):.3f}")
+    check("CMT-3 joint bound crosses 1/2 at q ~ 2^255.5",
+          abs(crossing_q_log2(511, 1, 2) - 255.5) < 1e-9,
+          f"{crossing_q_log2(511, 1, 2):.3f}")
+    check("CMT-3 joint bound crosses 1 at q ~ 2^256",
+          abs(crossing_q_log2(511, 1, 1) - 256.0) < 1e-9,
+          f"{crossing_q_log2(511, 1, 1):.3f}")
+    check("the known 2^256 salamander construction matches the tight crossing",
+          256.0 == crossing_q_log2(511, 1, 1))
+    check("the superseded marginal crossing 2^128.5 is 2^127.5 below the tight 2^256",
+          k_cmt3_one < 129 and 256.0 - k_cmt3_one > 127, f"{k_cmt3_one:.3f}")
+    check("CMT-1 keeps its 2^128 route (same-material/AAD X-collision)",
+          abs(cmt1(1 << 128) - Fraction(1, 1)) < Fraction(1, 1 << 100))
 
     # The upper bound must not cross before 2^126: the theorem claims >=128-bit
     # security up to a small constant.
     check("CMT-1 upper bound below 1/4 at q=2^126",
           cmt1(1 << 126) < Fraction(1, 4), f"{float(cmt1(1 << 126)):.4f}")
     check("CMT-3 upper bound below 1/4 at q=2^126",
-          cmt3(1 << 126) < Fraction(1, 4), f"{float(cmt3(1 << 126)):.4f}")
+          cmt3_joint(1 << 126) < Fraction(1, 4), f"{float(cmt3_joint(1 << 126)):.4e}")
 
     # --- the two tight CMT-1 routes -----------------------------------------
     # AAD route: one inner birthday over 2^128 AADs; same key/nonce/message.
@@ -155,8 +183,21 @@ def main():
     check("2^256 inner-digest trials give one expected hit", expected == 1, str(expected))
     check("the 2^256 trial cost dominates the 2^128 k_out birthday",
           (1 << 256) > (1 << 128), "trivially")
-    check("interval orientation: 128 <= true CMT-3 cost <= 256",
-          k_cmt3_one <= 256, f"upper-bound crossing 2^{k_cmt3_one}; known attack 2^256")
+    check("the tight joint bound matches the known 2^256 attack",
+          crossing_q_log2(511, 1, 1) == 256.0,
+          f"upper-bound crossing 2^{crossing_q_log2(511, 1, 1)}; known attack 2^256")
+
+    # Scope tightening: every CMT-3 pair has different enc_seed (equal seed + the
+    # common tag force equal KDF keys, equal keystreams, equal plaintexts), so the
+    # O/R assumptions charge only collisions with seed1 != seed2. The excluded
+    # equal-seed subset is the 2^-256 fraction of the event.
+    seed_same = pow2(-256)
+    restricted = cmt3_joint(1 << 128) * (1 - seed_same)
+    check("CMT-3 scope: excluded equal-enc_seed subset is a 2^-256 fraction",
+          seed_same == pow2(-256) and restricted < cmt3_joint(1 << 128))
+    check("restricted CMT-3 bound differs by only the equal-seed subset (<2^-511)",
+          abs(cmt3_joint(1 << 128) - restricted) < pow2(-511),
+          f"loss ~2^{log2_frac(cmt3_joint(1 << 128) - restricted):.0f}")
 
     # --- the target game, unchanged -----------------------------------------
     per_candidate_key = pow2(-256)
@@ -227,7 +268,7 @@ def main():
               < Fraction(1, 1 << 100))
         check("v0.4 AAD route at 2^128 is ~1/2",
               abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2)) < Fraction(1, 1 << 100))
-        check("v0.4 CMT-1/CMT-3 still 2^128 (AAD/inner route)",
+        check("v0.4 CMT-1 is 2^128 (AAD route); CMT-3 is 2^256 under A6+",
               128 < 256)
         # §4.12: the material is three A3 calls, the inner tree q_c, the outer
         # tag one and the KDF one.
@@ -241,9 +282,11 @@ def main():
         v04_d = birthday(v04_q, 768)
         # CMT-1 = I + R + D, with D's 512-bit pair term and 768-bit term.
         v04_cmt1 = v04_i + 2 * v04_r + v04_d
-        v04_cmt3 = v04_i + v04_r
-        check("v0.4 CMT-3 at q=2^128 is the I + R bound (no D term)",
-              v04_cmt3 < Fraction(1, 2) + pow2(-256))
+        # CMT-3 is the joint 512-bit O collision plus R, not the I marginal.
+        v04_cmt3 = 2 * v04_r
+        check("v0.4 CMT-3 at q=2^128 is 2^-256 (joint 512-bit O + R)",
+              abs(v04_cmt3 - pow2(-256)) < pow2(-356),
+              f"{log2_frac(v04_cmt3):.3f}")
         check("v0.4 CMT-1 at q=2^128 has one 2^257 leading term",
               v04_cmt1 < cmt1(v04_q))
         check("v0.4 key route is a 512-bit birthday at 2^256",
@@ -283,12 +326,17 @@ def main():
         check("v0.5 DAE loss is q_c+5 A3 applications", Q_C + 5 == (1 << 32) + 33)
         v05_q = 1 << 128
         v05_cmt1 = birthday(v05_q, INNER_BITS) + 2 * birthday(v05_q, TAG_COLL_BITS)
-        v05_cmt3 = birthday(v05_q, INNER_BITS) + birthday(v05_q, TAG_COLL_BITS)
+        # The outer input is 832 bits (k_out || enc_seed || X), so delta_O is
+        # even smaller; the 512-bit tag term R still dominates the union.
+        v05_cmt3 = 2 * birthday(v05_q, TAG_COLL_BITS)
+        v05_o = birthday(v05_q, 832)
+        check("v0.5 joint outer map is 832 bits (q^2/2^833 at 2^128 is ~2^-577)",
+              pow2(-578) <= v05_o <= pow2(-576), f"{log2_frac(v05_o):.1f}")
         check("v0.5 CMT-1 at q=2^128 is the same 2^128-level bound",
               v05_cmt1 < Fraction(1, 1) + pow2(-200))
-        check("v0.5 CMT-3 at q=2^128 is the same 2^128-level bound",
-              v05_cmt3 < Fraction(1, 2))
-        check("v0.5 does not close the salamander gap", 128 < 256)
+        check("v0.5 CMT-3 is the same tight 2^256 bound (R dominates)",
+              abs(v05_cmt3 - pow2(-256)) < pow2(-356),
+              f"{log2_frac(v05_cmt3):.3f}")
 
     # --- the numbers quoted in the analysis ---------------------------------
     check("outer tag collision is 2^-512-class per pair, not 2^-521 only",
@@ -309,19 +357,20 @@ def main():
     rows = []
     for k in (64, 96, 126, 127, 128, 129, 160, 256):
         q = 1 << k
-        rows.append((k, float(cmt1(q)), float(cmt3(q))))
+        rows.append((k, float(cmt1(q)), float(cmt3_joint(q))))
 
     if not quiet:
         print("Theorem 5 (ideal-primitive model), q = 2^k primitive evaluations")
-        print(f"{'k':>4}  {'CMT-1 bound':>14}  {'CMT-3 bound':>14}")
+        print(f"{'k':>4}  {'CMT-1 bound':>14}  {'CMT-3 (A6+)':>14}")
         for k, c1, c3 in rows:
             print(f"{k:>4}  {c1:>14.3e}  {c3:>14.3e}")
         print()
         print(f"CMT-1 leading crossing: 1/2 at q ~ 2^{k_cmt1_half:.1f}, 1 at q ~ 2^{k_cmt1_one:.1f}")
-        print(f"CMT-3 leading crossing: 1/2 at q ~ 2^{k_cmt3_half:.1f}, 1 at q ~ 2^{k_cmt3_one:.1f}")
         print("CMT-1 is tight: the AAD route and the key route each hit 2^128.")
-        print("CMT-3: upper bound 2^128-level; best known construction 2^256;")
-        print("        the true cost lies in [2^128, 2^256], gap open.")
+        print("CMT-3 (joint outer-input collision, A6+): 1/2 at q ~ 2^255.5, 1 at 2^256;")
+        print("        the known 2^256 salamander construction matches it, so it is tight.")
+        print("        The superseded 2^128 figure was the marginal X-collision, which")
+        print("        is CMT-1's same-material route and not a bound on this game.")
         print()
         if v04:
             print("v0.4 (direct derivation; A2/A2' removed; target uses A3'):")

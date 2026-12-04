@@ -965,6 +965,22 @@ jobs:
       - name: committed fixture is current
         run: python3 tools/gen_test_vectors.py --check
 
+      # The executable half of the commitment analysis. These use only the stdlib
+      # (not the `blake3` module), and nothing else in CI runs them: they assert
+      # every number Theorem 5 and the assumption separations put in the prose,
+      # including the tight CMT-3 bound `q²/2^512` under A6⁺ and the A6/A6⁺
+      # separation (`joint_collision_separation.py`). `commitment_lemma.py`
+      # reports Z3 as skipped when it is not installed; its toy enumeration still
+      # runs, so the gate is not vacuous.
+      - name: proof-artifact checks
+        run: |
+          python3 tools/commitment_bound.py --quiet --v04 --v05
+          python3 tools/commitment_lemma.py
+          python3 tools/joint_collision_separation.py --quiet
+          python3 tools/tweak_separation.py --quiet
+          python3 tools/assumption_separation.py
+          python3 tools/gap_separation.py
+
   stack-residue:
     name: stack residue (blocking, every build)
     runs-on: ubuntu-latest

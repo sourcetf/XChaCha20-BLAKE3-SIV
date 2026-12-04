@@ -356,6 +356,23 @@ if [ "$KANI_ONLY" -eq 0 ]; then
     skip "reference implementation self-checks" "$PYTHON is not installed. The committed fixture is still replayed by cargo test below; what is skipped is its regeneration against the published vectors, which is the anchor the whole fixture rests on."
   fi
 
+  # The commitment-analysis tools use only the Python stdlib, so they run even when
+  # the `blake3` module above is absent. They are the executable form of the bounds
+  # in SECURITY-ANALYSIS.md: Theorem 5 (CMT-1/CMT-3, including the tight
+  # `q²/2^512` result under A6⁺), the A6-vs-A6⁺ and A6-vs-A7 separations, and
+  # L3.3's tweak-domain check. Nothing else in CI runs them, so a stale number in
+  # the prose would otherwise pass every gate.
+  if command -v "$PYTHON" >/dev/null 2>&1; then
+    "$PYTHON" tools/commitment_bound.py --quiet --v04 --v05
+    "$PYTHON" tools/commitment_lemma.py >/dev/null
+    "$PYTHON" tools/joint_collision_separation.py --quiet
+    "$PYTHON" tools/tweak_separation.py --quiet
+    "$PYTHON" tools/assumption_separation.py >/dev/null
+    "$PYTHON" tools/gap_separation.py >/dev/null
+  else
+    skip "proof-artifact checks" "$PYTHON is not installed; the executable form of Theorem 5 and the assumption separations did not run."
+  fi
+
   step "2. formatting and lints"
   cargo fmt --all --check
   # The vendored fork is excluded from the workspace (Cargo.toml), so `--all` does

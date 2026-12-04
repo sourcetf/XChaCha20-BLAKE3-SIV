@@ -4,21 +4,27 @@
 The lemma (SECURITY-ANALYSIS.md, Theorem 5) is a deterministic implication:
 
     both decryptions accept on one (C, T)
-      =>  an inner-digest collision
-       or a 65-byte-tag collision
-       or (only when the two plaintexts are equal) a derived-material collision.
+      =>  a joint outer-input collision O = (k_out, X)   (different enc_seed)
+       or a same-material inner-digest collision I
+       or a 65-byte-tag collision R
+       or (only when the two plaintexts are equal) a derived-material collision D.
 
-For CMT-3 (different plaintexts) the derived-material case is impossible, so a
-win is an inner-digest or tag collision.
+For CMT-3 (different plaintexts) the derived-material case is impossible and
+same material would force the same keystream, so a win is an O- or R-collision.
+The joint O-collision is 512-bit, which is why the tight CMT-3 bound is
+q^2/2^512 and the old I-marginal bound was loose; A6 states collision
+resistance for every map the theorem collides and this tool checks its
+O-instance (written A6+ in the text) plus the CMT-3 scope: equal enc_seed with
+the common tag forces equal KDF keys, equal keystreams and equal plaintexts, so
+every CMT-3 win has different enc_seed and equal-enc_seed O-collisions are CMT-1.
 
 Two checks, deliberately independent:
 
 1.  A Z3 encoding of the construction over finite bit-vectors with
-    *uninterpreted* primitives.  The only collision facts asserted are the
-    negations at the two points the winning tuple uses; the solver must prove
-    that CMT-3 is then unsatisfiable.  Dropping one negation and planting the
-    matching collision must make it satisfiable.  This checks the case split
-    itself, not the prose.
+    *uninterpreted* primitives.  It proves that CMT-3 is unsatisfiable when the
+    outer-input collision is ruled out (the planted variants are SAT), and the
+    same for the CMT-1 case split.  This checks the case split itself, not the
+    prose.
 
 2.  A tiny concrete model with dictionary-backed functions.  It enumerates
     every tuple, finds the wins empirically, and asserts that each win carries
@@ -112,10 +118,23 @@ def z3_check():
         s.add(*constraints)
         return s.check()
 
+    # Tightened CMT-3 scope: with the common tag t, equal enc_seed fixes both
+    # KDF keys and hence the keystream, so different plaintexts are impossible.
+    # Every CMT-3 pair therefore has different enc_seed; the O/R assumptions are
+    # stated only over those pairs.
+    r = solve(win3, d1["seed"] == d2["seed"])
+    check("Z3: a CMT-3 win cannot have equal enc_seed", r == z3.unsat, str(r))
+
     # The theorem's two claims, with exactly the collision facts they use.
     r = solve(win3, no_I, no_R)
     check("Z3: CMT-3 needs an I- or R-collision (UNSAT without one)",
           r == z3.unsat, str(r))
+
+    # The refined CMT-3 statement: without a joint outer-input collision and
+    # without an R-collision there is no win.  This is the O/R split the
+    # tight 2^512 bound uses.
+    r = solve(win3, z3.Not(outer_eq), no_R)
+    check("Z3: CMT-3 without an O- or R-collision is UNSAT", r == z3.unsat, str(r))
 
     r = solve(win3, no_R, d1["x"] == d2["x"], z3.Not(inner_eq))
     check("Z3: a planted I-collision admits a CMT-3 win", r == z3.sat, str(r))
@@ -221,7 +240,8 @@ class Toy:
                         continue
                     k = self.classify(c1, c2, c, t, d1, d2)
                     out.append(dict(c1=c1, c2=c2, c=c, t=t,
-                                    m1=d1["m"], m2=d2["m"], **k))
+                                    m1=d1["m"], m2=d2["m"],
+                                    seed1=d1["seed"], seed2=d2["seed"], **k))
         return out
 
 
@@ -307,6 +327,13 @@ def toy_check():
         cmt3 = [w for w in wins if w["m1"] != w["m2"]]
         check(f"toy[{kind}]: every CMT-3 win carries an I or R collision",
               all(w["i_coll"] or w["r_coll"] for w in cmt3), "classification")
+        check(f"toy[{kind}]: every CMT-3 win has different enc_seed",
+              all(w["seed1"] != w["seed2"] for w in cmt3),
+              "a CMT-3 win with equal enc_seed would contradict the keystream")
+        check(f"toy[{kind}]: an O collision with equal enc_seed is CMT-1",
+              all(w["m1"] == w["m2"] for w in wins
+                  if w["outer_eq"] and w["seed1"] == w["seed2"]),
+              "equal seed must force equal plaintexts")
         check(f"toy[{kind}]: every CMT-1 win carries an I/R/D collision",
               all(w["i_coll"] or w["r_coll"] or w["d_coll"]
                   for w in wins if w["m1"] == w["m2"]), "classification")

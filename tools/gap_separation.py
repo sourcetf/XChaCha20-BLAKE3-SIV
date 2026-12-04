@@ -1,29 +1,19 @@
 #!/usr/bin/env python3
-"""Why A6 (collision resistance) does not close the CMT-3 gap.
+"""Historical separation: A6 collision resistance does not imply A7 target resistance.
 
-Theorem 5 bounds the attacker-chosen commitment games by collision
-probabilities, because a winning tuple must collide an inner digest, an outer
-tag, or the derived material.  For CMT-3 (the invisible salamander) the known
-construction costs ~2^256: choose one opening, force the other, and hit a
-256-bit inner target.  The theorem's ~2^128 bound is a *collision* bound; a
-~2^256 upper bound would need the stronger statement that, for a 256-bit target
-the adversary has already chosen, a second keyed evaluation hitting it costs
-2^256 -- a chosen-key *target* (second-preimage) property, not collisions.
+The earlier, marginal-only analysis of Theorem 5 bounded CMT-3 with the
+256-bit inner-digest collision and therefore reached for an extra chosen-key
+*target* (second-preimage) property (A7) to explain the `2^256` salamander
+construction.  The refined bound does not need A7: the CMT-3 `O₁ = O₂` branch
+is a collision of the 512-bit pair `(k_out, X)`, so A6's `O`-instance (A6⁺)
+closes the upper bound at `2^256` (`joint_collision_separation.py` separates the
+marginal instance from that `O`-instance).  This file is retained as the finite
+A6-vs-A7 separation, and as the record of why the older analysis reached for a
+target assumption.
 
-This file is the finite separation between the two.  It is a toy family, not
-BLAKE3:
-
-    F(0, x) = x                                  (the identity)
-    F(k, x) = a random permutation for k != 0    (a 4-round Feistel network)
-
-Every keyed map is injective, so there are no within-key collisions; a collision
-between two different keys is a birthday q^2/2^n.  So the A6 collision bound
-holds at the birthday level.  But F(0, y) = y for every target y: a chosen-key
-preimage costs one evaluation.  Collision resistance therefore does not imply
-target resistance, and no proof of a 2^256 CMT-3 bound can rest on A6 alone;
-it needs an additional chosen-key target-resistance assumption (A7).
-
-The output is a sanity check on the *assumptions*, not a claim about BLAKE3.
+The toy family is unchanged: it has birthday-only collisions (A6) but every
+chosen target has a one-evaluation preimage under key 0 (A7 fails).  That
+separates the two assumptions; it is not a statement about BLAKE3.
 """
 import argparse
 import math
@@ -120,9 +110,10 @@ def main():
     print(
         "\nConclusion: the family meets the A6 collision bound (birthday counts match,\n"
         "no within-key collisions) while every target has a one-evaluation preimage\n"
-        "under the chosen key 0. A6 does not imply chosen-key target resistance, so\n"
-        "the CMT-3 gap cannot be closed upward by A6 alone; it needs an extra A7\n"
-        "assumption. This separates the assumptions; it says nothing about BLAKE3."
+        "under the chosen key 0. A6 does not imply chosen-key target resistance (A7).\n"
+        "The refined CMT-3 bound does not need A7: it uses A6+ (joint outer-input\n"
+        "collision), which is separated from A6 by joint_collision_separation.py.\n"
+        "This file is the historical A6/A7 separation; it says nothing about BLAKE3."
     )
     return 0
 
