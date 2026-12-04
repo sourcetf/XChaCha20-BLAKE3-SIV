@@ -230,6 +230,57 @@ def decrypt_x(key, nonce24, aad, ct, tag):
     return pt
 
 
+# ── v0.5: direct material and a seed-bound tag ──────────────────────────
+#
+# Kept separate from the v0.3 functions above rather than parameterised: the
+# point of the reference is that it transcribes each revision's formulas
+# independently, and the v0.5 formulas differ in both the material derivation
+# and the outer tag input.
+
+DOM_KIN = b"XSIV-KIN"
+DOM_KOUT = b"XSIV-KOU"
+DOM_SEED = b"XSIV-SED"
+
+
+def derive_material_v05(key32, nonce24):
+    """v0.5 material: three domain-separated keyed-BLAKE3 calls, no HChaCha20."""
+    return (
+        blake3_keyed_xof(key32, DOM_KIN + nonce24, 32),
+        blake3_keyed_xof(key32, DOM_KOUT + nonce24, 32),
+        blake3_keyed_xof(key32, DOM_SEED + nonce24, 32),
+    )
+
+
+def compute_tag_v05(k_in32, k_out32, enc_seed32, nonce24, aad, msg):
+    """v0.5 tag: `B3(k_out, DOM_TAG || enc_seed || X)`.
+
+    The seed is bound into the outer input, so an empty ciphertext cannot bypass
+    it; the target commitment is `2^-520` per candidate, not v0.4's `2^-512`.
+    """
+    inner = blake3_keyed_xof(
+        k_in32,
+        DOM_PRE + nonce24 + struct.pack("<QQ", len(aad), len(msg)) + aad + msg,
+        32,
+    )
+    return blake3_keyed_xof(k_out32, DOM_TAG + enc_seed32 + inner, TAG_LEN)
+
+
+def encrypt_v05(key, nonce24, aad, pt):
+    k_in, k_out, enc_seed = derive_material_v05(key, nonce24)
+    tag = compute_tag_v05(k_in, k_out, enc_seed, nonce24, aad, pt)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    return chacha20_xor(enc_key, 0, enc_nonce, pt), tag
+
+
+def decrypt_v05(key, nonce24, aad, ct, tag):
+    k_in, k_out, enc_seed = derive_material_v05(key, nonce24)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    pt = chacha20_xor(enc_key, 0, enc_nonce, ct)
+    if compute_tag_v05(k_in, k_out, enc_seed, nonce24, aad, pt) != tag:
+        return None
+    return pt
+
+
 def hx(b):
     return b.hex()
 
@@ -390,10 +441,10 @@ VECTORS = [
 
 
 def main():
-    unknown = [a for a in sys.argv[1:] if a != "--kat"]
+    unknown = [a for a in sys.argv[1:] if a not in ("--kat", "--v05")]
     if unknown:
         print(f"error: unknown argument(s) {unknown}; usage: "
-              "python3 tools/ref_impl.py [--kat]", file=sys.stderr)
+              "python3 tools/ref_impl.py [--kat] [--v05]", file=sys.stderr)
         sys.exit(2)
     self_check()
 
@@ -420,6 +471,30 @@ def main():
             print(f"ct  = {hx(ct)}")
             print(f"tag = {hx(tag)}")
             print()
+
+    # ── v0.5 vectors (opt-in) ──
+    if "--v05" in sys.argv:
+        print("=== v0.5 (direct material, seed-bound tag) ===")
+        for name, test_name, k, n, aad, pt in VECTORS:
+            ct, tag = encrypt_v05(k, n, aad, pt)
+            assert decrypt_v05(k, n, aad, ct, tag) == pt, name
+            bad = bytearray(tag)
+            bad[0] ^= 1
+            assert decrypt_v05(k, n, aad, ct, bytes(bad)) is None, name
+            print(f"--- {name} ---")
+            print(f"ct  = {hx(ct)}")
+            print(f"tag = {hx(tag)}")
+        # The seed-binding property: for an empty message, changing only the
+        # material seed must change the tag.  Derive the seed directly so the
+        # check is about the tag formula, not about finding a key collision.
+        k, n = VECTORS[0][2], VECTORS[0][3]
+        k_in, k_out, seed_a = derive_material_v05(k, n)
+        seed_b = bytes([seed_a[0] ^ 1]) + seed_a[1:]
+        tag_a = compute_tag_v05(k_in, k_out, seed_a, n, b"", b"")
+        tag_b = compute_tag_v05(k_in, k_out, seed_b, n, b"", b"")
+        assert tag_a != tag_b, "v0.5 empty-message tag ignores enc_seed"
+        print("v0.5 empty-message tag depends on enc_seed (required): True")
+        print()
 
     # ── The CMT-3 demonstration: same (K,N,M), different AAD ──
     k, n = VECTORS[0][2], VECTORS[0][3]

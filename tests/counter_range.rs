@@ -562,6 +562,8 @@ fn non_test_source() -> String {
         ("src/lib.rs", include_str!("../src/lib.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
         ("src/proofs.rs", include_str!("../src/proofs.rs")),
+        ("src/v04.rs", include_str!("../src/v04.rs")),
+        ("src/v05.rs", include_str!("../src/v05.rs")),
     ];
     let mut out = String::new();
     for (name, text) in files {
@@ -620,7 +622,7 @@ fn every_source_file_is_scanned() {
         }
     }
 
-    const SOURCES: &[&str] = &["lib.rs", "proofs.rs", "witness.rs"];
+    const SOURCES: &[&str] = &["lib.rs", "proofs.rs", "v04.rs", "v05.rs", "witness.rs"];
     // `cargo test` runs with the crate root as the working directory.
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();

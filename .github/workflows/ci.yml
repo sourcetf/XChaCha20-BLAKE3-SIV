@@ -249,6 +249,33 @@ jobs:
           - profile: release, no default features with locked
             args: --release --no-default-features --features locked
             cache: release-none-locked
+          # The v0.4 direct-material variant: an additive construction, not covered by
+          # any other row except `--all-features`. Its own row keeps the KAT/model test
+          # (`tests/v04.rs`) and the v0.3 default honest against feature-wiring drift.
+          - profile: release, v04
+            args: --release --features v04
+            cache: release-v04
+          # The single-gate v0.4 build: the `#[cfg(not(feature = "hardened"))]` arm is
+          # the only one that compiles the one-gate decision in `v04::decrypt`.
+          - profile: release, no default features with v04
+            args: --release --no-default-features --features v04
+            cache: release-none-v04
+          # The v0.5 revision: seed-bound tag, full entry-point set. Its own row keeps
+          # `tests/v05.rs` and the Python fixture honest; `--all-features` also compiles
+          # it, but not as the only feature.
+          - profile: release, v05
+            args: --release --features v05
+            cache: release-v05
+          # The single-gate v0.5 build: the `#[cfg(not(feature = "hardened"))]` arms in
+          # `v05::decrypt`/`decrypt_in_place_detached` are the only ones this compiles.
+          - profile: release, no default features with v05
+            args: --release --no-default-features --features v05
+            cache: release-none-v05
+          # v0.5 under `ultra`: the independent witness's v0.5 material, tag and whole
+          # decryption are otherwise compiled only by `--all-features`.
+          - profile: release, v05 with ultra
+            args: --release --features v05,ultra
+            cache: release-v05-ultra
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -279,7 +306,7 @@ jobs:
             tests/decision_scope.rs tests/differential_reference.rs tests/locked.rs \
             tests/mac_commitment.rs tests/plaintext_drop.rs tests/plaintext_wipe.rs \
             tests/security.rs tests/threads.rs tests/timing.rs tests/ultra.rs \
-            tests/variable_latency.rs; do
+            tests/variable_latency.rs tests/v04.rs tests/v05.rs; do
             if [ ! -f "$target" ]; then
               echo "::error::expected test target $target is missing"
               exit 1
@@ -301,7 +328,7 @@ jobs:
               "blake3_fork_equivalence", "construction_inventory", "counter_range",
               "ctgrind", "decision", "decision_scope", "differential_reference",
               "locked", "mac_commitment", "plaintext_drop", "plaintext_wipe",
-              "security", "threads", "timing", "ultra", "variable_latency",
+              "security", "threads", "timing", "ultra", "variable_latency", "v04", "v05",
           }
           meta = json.loads(
               subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -481,6 +508,13 @@ jobs:
       # `getrandom`, and `locked` uses `prctl`, neither of which exists on bare metal.
       - name: cargo build (pure backend)
         run: cargo build --locked --target thumbv7em-none-eabihf --features pure
+      # The opt-in v0.4 revision only allocates (`Vec`), so it is a no_std build too;
+      # compile it for the bare-metal target so that claim is checked rather than stated.
+      - name: cargo build (v04)
+        run: cargo build --locked --target thumbv7em-none-eabihf --features v04
+      # v0.5 has the full entry-point set but is still `no_std` (it allocates like v0.4).
+      - name: cargo build (v05)
+        run: cargo build --locked --target thumbv7em-none-eabihf --features v05
 
   timing-instrument:
     name: timing instrument (blocking)

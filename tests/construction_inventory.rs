@@ -768,6 +768,71 @@ fn the_derivation_nonce_does_not_use_xchacha20s_nul_padding() {
 /// entering the build without any census reading it: a nested module
 /// (`src/extra/mod.rs`) is not a top-level `src/*.rs` entry, and the first version of
 /// this check would have missed it while every count here stayed green.
+/// The v0.4 module's primitive sites, counted separately from the v0.3 §4.10 census:
+/// the two constructions differ only in material derivation, and `src/v04.rs` is
+/// covered by `tests/v04.rs` at the value level (independent BLAKE3 + ChaCha20 model
+/// and KAT). This keeps the file from being an unexamined source of new call sites.
+#[test]
+fn the_v04_primitive_uses_are_the_ones_the_analysis_covers() {
+    let src = include_str!("../src/v04.rs");
+    let body = src
+        .split("#[cfg(test)]")
+        .next()
+        .expect("v04.rs must have a source half");
+
+    for (name, want) in [
+        ("blake3_keyed_multi(", 3usize),
+        ("chacha20_keystream(", 2usize),
+    ] {
+        let got = body.matches(name).count();
+        assert_eq!(
+            got, want,
+            "src/v04.rs has {got} `{name}` sites; §4.11 expects {want}"
+        );
+    }
+
+    for d in ["DOM_KIN", "DOM_KOUT", "DOM_SEED"] {
+        assert!(
+            body.contains(&format!("&{d}")),
+            "the {d} domain must reach the keyed-BLAKE3 input"
+        );
+    }
+}
+
+#[test]
+fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
+    let src = include_str!("../src/v05.rs");
+    let body = src
+        .split("#[cfg(test)]")
+        .next()
+        .expect("v05.rs must have a source half");
+
+    // Three material calls + the tag's inner/outer pair; the keystream and the
+    // in-place apply pair are separate primitive uses.
+    for (name, want) in [
+        ("blake3_keyed_multi(", 5usize),
+        ("chacha20_keystream(", 2usize),
+        ("chacha20_apply(", 2usize),
+    ] {
+        let got = body.matches(name).count();
+        assert_eq!(
+            got, want,
+            "src/v05.rs has {got} `{name}` sites; §4.13 expects {want}"
+        );
+    }
+
+    for d in ["DOM_KIN", "DOM_KOUT", "DOM_SEED"] {
+        assert!(
+            body.contains(&format!("&{d}")),
+            "the {d} domain must reach the keyed-BLAKE3 input"
+        );
+    }
+    assert!(
+        body.contains("enc_seed") && body.contains("outer[8..8 + 32].copy_from_slice(enc_seed)"),
+        "v0.5's outer tag input must bind enc_seed"
+    );
+}
+
 #[test]
 fn every_source_file_is_accounted_for() {
     fn collect(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
@@ -784,7 +849,7 @@ fn every_source_file_is_accounted_for() {
         }
     }
 
-    const ACCOUNTED: &[&str] = &["lib.rs", "proofs.rs", "witness.rs"];
+    const ACCOUNTED: &[&str] = &["lib.rs", "proofs.rs", "v04.rs", "v05.rs", "witness.rs"];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
     collect(&dir, &dir, &mut found);

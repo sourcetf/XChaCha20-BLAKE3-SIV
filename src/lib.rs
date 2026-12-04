@@ -4935,6 +4935,19 @@ mod proofs;
 #[cfg(any(feature = "ultra", kani))]
 mod witness;
 
+/// Opt-in v0.4 direct-material variant: derives the tag and keystream material
+/// from the master key by keyed BLAKE3, removing HChaCha20 and A2/A2′ from this
+/// variant. Additive; the default v0.3 API is unchanged. See the module
+/// documentation and `SECURITY-ANALYSIS.md` §4.11.
+#[cfg(feature = "v04")]
+pub mod v04;
+
+/// Opt-in v0.5 direct-material variant with the tag bound to `enc_seed`, and the
+/// full v0.3 entry-point set. Additive; the default v0.3 API is unchanged. See
+/// the module documentation and `SECURITY-ANALYSIS.md` §4.13.
+#[cfg(feature = "v05")]
+pub mod v05;
+
 #[cfg(test)]
 mod tests {
     use super::*;

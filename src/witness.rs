@@ -926,9 +926,147 @@ pub fn encrypt_tag(
     t
 }
 
+// ── v0.5: direct material + seed-bound tag ───────────────────────────────
+//
+// The witness's v0.3 `material` runs HChaCha20 and two ChaCha20 blocks. v0.5
+// derives the same three values by three keyed-BLAKE3 calls instead, so these
+// functions exist rather than reusing that one. The domain strings are
+// **duplicated as literals** for the same reason the ChaCha20/BLAKE3 constants
+// are: the witness must share the specification, not the crate's code, and the
+// one permitted `use crate::…` in this file is the v0.3 set. A unit test below
+// asserts that these literals equal `v05`'s public constants, so a typo in one
+// copy is a disagreement rather than a silent mismatch.
+
+#[cfg(feature = "v05")]
+const V05_DOM_KIN: [u8; 8] = *b"XSIV-KIN";
+#[cfg(feature = "v05")]
+const V05_DOM_KOUT: [u8; 8] = *b"XSIV-KOU";
+#[cfg(feature = "v05")]
+const V05_DOM_SEED: [u8; 8] = *b"XSIV-SED";
+
+/// v0.5 material: `k_in`, `k_out`, `enc_seed` from three keyed-BLAKE3 calls.
+#[cfg(feature = "v05")]
+fn material_v05(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    k_in: &mut [u8; 32],
+    k_out: &mut [u8; 32],
+    enc_seed: &mut [u8; 32],
+) {
+    let mut input = [0u8; 8 + NONCE_LEN];
+    input[8..].copy_from_slice(nonce);
+
+    input[0..8].copy_from_slice(&V05_DOM_KIN);
+    keyed_xof(key, &[&input], k_in);
+    input[0..8].copy_from_slice(&V05_DOM_KOUT);
+    keyed_xof(key, &[&input], k_out);
+    input[0..8].copy_from_slice(&V05_DOM_SEED);
+    keyed_xof(key, &[&input], enc_seed);
+
+    wipe(&mut input);
+}
+
+/// v0.5 tag: `B3(k_out, DOM_TAG || enc_seed || X)`.
+#[cfg(feature = "v05")]
+fn tag_v05(
+    k_in: &[u8; 32],
+    k_out: &[u8; 32],
+    enc_seed: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    msg: &[u8],
+) -> [u8; TAG_LEN] {
+    let mut head = [0u8; 8 + NONCE_LEN + 16];
+    head[0..8].copy_from_slice(&DOM_PRE);
+    head[8..8 + NONCE_LEN].copy_from_slice(nonce);
+    head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+    head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
+
+    let mut inner = [0u8; 32];
+    keyed_xof(k_in, &[&head, aad, msg], &mut inner);
+
+    let mut outer = [0u8; 8 + 32 + 32];
+    outer[0..8].copy_from_slice(&DOM_TAG);
+    outer[8..8 + 32].copy_from_slice(enc_seed);
+    outer[8 + 32..].copy_from_slice(&inner);
+
+    let mut out = [0u8; TAG_LEN];
+    keyed_xof(k_out, &[&outer], &mut out);
+
+    wipe(&mut inner);
+    wipe(&mut outer);
+    out
+}
+
+/// The whole v0.5 decryption, independently: writes the plaintext into
+/// `plaintext` and returns the recomputed tag.
+#[cfg(feature = "v05")]
+pub fn decrypt_v05(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    received_tag: &[u8; TAG_LEN],
+    plaintext: &mut [u8],
+) -> [u8; TAG_LEN] {
+    assert_eq!(
+        plaintext.len(),
+        ciphertext.len(),
+        "witness: the output buffer must be the length of the ciphertext"
+    );
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v05(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, received_tag, &mut enc_key, &mut enc_nonce);
+
+    keystream_xor(&enc_key, 0, &enc_nonce, ciphertext, plaintext);
+
+    let recomputed = tag_v05(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
+    recomputed
+}
+
+/// The v0.5 tag the *encryption* side would produce, independently.
+#[cfg(feature = "v05")]
+pub fn encrypt_tag_v05(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> [u8; TAG_LEN] {
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v05(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let t = tag_v05(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.5's domains are duplicated as literals above (the witness may share only
+    /// the specification, and the one permitted `use crate::…` is the v0.3 set), so
+    /// pin them to the public v0.5 constants. This test is inside the module body
+    /// `tests/ultra.rs` strips when it checks that the witness reaches no crate code.
+    #[cfg(feature = "v05")]
+    #[test]
+    fn v05_domains_match_the_public_constants() {
+        assert_eq!(V05_DOM_KIN, crate::v05::DOM_KIN);
+        assert_eq!(V05_DOM_KOUT, crate::v05::DOM_KOUT);
+        assert_eq!(V05_DOM_SEED, crate::v05::DOM_SEED);
+    }
 
     // The witness's own code is allocation-free (see `CvStack`); only these tests build
     // `Vec`s, so the import lives here rather than in the module.

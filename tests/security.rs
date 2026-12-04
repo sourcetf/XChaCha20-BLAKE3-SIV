@@ -4729,8 +4729,8 @@ fn witness_wipe_sites_are_pinned() {
     let lines = wipe_call_lines(include_str!("../src/witness.rs"));
     assert_eq!(
         lines.len(),
-        42,
-        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 42 this count \
+        53,
+        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 53 this count \
          pins: a deleted witness wipe would leave derived material in the frames it runs \
          in, and no other guard counts these (the table in \
          `every_documented_wipe_has_a_witness` names only `src/lib.rs`'s `crate::zeroize_*` \
@@ -5545,7 +5545,7 @@ fn every_source_file_is_accounted_for() {
         }
     }
 
-    const SOURCES: &[&str] = &["lib.rs", "proofs.rs", "witness.rs"];
+    const SOURCES: &[&str] = &["lib.rs", "proofs.rs", "v04.rs", "v05.rs", "witness.rs"];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
     collect(&dir, &dir, &mut found);
@@ -5778,6 +5778,7 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         // The same in `src/witness.rs`, which has its own spellings.
         "witness::decrypt",
         "material",
+        "material_v05",
         "enc_material",
         "keystream_xor",
         "keyed_xof",

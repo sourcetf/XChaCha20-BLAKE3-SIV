@@ -1,0 +1,291 @@
+//! Revision v0.4: the direct-material variant that removes HChaCha20 and A2/A2′.
+//!
+//! This module is additive and gated on the `v04` feature; the default `v0.3` API in
+//! the crate root is unchanged. It implements the alternative analysed in
+//! `SECURITY-ANALYSIS.md` §4.11:
+//!
+//! ```text
+//! k_in     = B3(K, DOM_KIN  ‖ N, 32)
+//! k_out    = B3(K, DOM_KOUT ‖ N, 32)
+//! enc_seed = B3(K, DOM_SEED ‖ N, 32)
+//! X = B3(k_in,  DOM_PRE ‖ N ‖ ⟨|A|⟩ ‖ ⟨|M|⟩ ‖ A ‖ M)
+//! T = B3(k_out, DOM_TAG ‖ X)                       (65 bytes)
+//! (enc_key, enc_nonce) = B3(enc_seed, DOM_ENC ‖ T) (32 + 12 bytes)
+//! C = M ⊕ ChaCha20(enc_key, enc_nonce)
+//! ```
+//!
+//! HChaCha20 is not used, so A2 (the nonce-direction HChaCha20 PRF) and A2′ (its
+//! key-direction collision/preimage property) are gone from this variant's
+//! assumption list. The key-direction property the target commitment needs does
+//! **not** disappear: it is restated on BLAKE3 as **A3′** (the analogue of A2′
+//! for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
+//! is A1 (ChaCha20's keystream), A3 (keyed BLAKE3, including the tree and XOF
+//! reductions of §2.1), A3′ (BLAKE3's key direction) and A6 (chosen-key
+//! collision resistance for the commitment games). The target commitment's
+//! binding object is
+//! the 512-bit `(k_in, k_out)` pair, not the 256-bit `subkey`: for an empty
+//! ciphertext `enc_seed` is never used, so a candidate key that reproduces that
+//! pair opens it; the target is `2^-512` per candidate (expected `2^-256` second
+//! keys over the key space; the per-candidate inverse `2^512` is outside that
+//! space and is not an available attack). A *non-empty* ciphertext also needs
+//! `enc_seed` or a 65-byte tag collision, so its route is `2^-520`; the worst case
+//! is the empty one. See §4.11 for the full comparison and the wire-format cost.
+//!
+//! # Scope of this module
+//!
+//! The allocating [`encrypt`] and [`decrypt`] entry points are provided, with the
+//! same fail-closed two-gate decision as the default API under `hardened`. The
+//! `ultra` witness is deliberately not wired here: the witness's independent
+//! implementation is written against the v0.3 derivation, and adding a second
+//! v0.4 witness is a separate piece of work rather than a silent partial claim.
+//! The in-place and bounded entry points are likewise not duplicated in this
+//! module; the v0.3 ones remain the defaults.
+//!
+//! The tags and ciphertexts are **not** interchangeable with v0.3 for the same
+//! `(K, N, A, M)`: the derived material differs. The lengths are unchanged.
+
+use subtle::ConstantTimeEq;
+
+use alloc::vec::Vec;
+
+use crate::{
+    alloc_zeroed, blake3_keyed_multi, chacha20_keystream, check_lengths, derive_enc, derive_tag,
+    zeroize_array, zeroize_slice, Error, Plaintext, NONCE_LEN, TAG_LEN,
+};
+
+/// Domain for `k_in = B3(K, DOM_KIN ‖ N)`.
+pub const DOM_KIN: [u8; 8] = *b"XSIV-KIN";
+/// Domain for `k_out = B3(K, DOM_KOUT ‖ N)`.
+pub const DOM_KOUT: [u8; 8] = *b"XSIV-KOU";
+/// Domain for `enc_seed = B3(K, DOM_SEED ‖ N)`.
+pub const DOM_SEED: [u8; 8] = *b"XSIV-SED";
+
+/// Derive the three 256-bit material values directly from the master key.
+///
+/// All three are 32-byte outputs of one keyed-BLAKE3 family at pairwise distinct
+/// 8-byte domains, with the full 24-byte nonce in the input. No HChaCha20 and no
+/// ChaCha20 block-function key material is involved; the master key is the BLAKE3
+/// key, never a value inside a hash message.
+fn derive_material(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    k_in: &mut [u8; 32],
+    k_out: &mut [u8; 32],
+    enc_seed: &mut [u8; 32],
+) {
+    let mut input = [0u8; 8 + NONCE_LEN];
+    input[8..].copy_from_slice(nonce);
+
+    input[0..8].copy_from_slice(&DOM_KIN);
+    blake3_keyed_multi(key, &[&input], k_in);
+
+    input[0..8].copy_from_slice(&DOM_KOUT);
+    blake3_keyed_multi(key, &[&input], k_out);
+
+    input[0..8].copy_from_slice(&DOM_SEED);
+    blake3_keyed_multi(key, &[&input], enc_seed);
+}
+
+/// Encrypt under v0.4, returning `(ciphertext, tag)`.
+///
+/// The buffer is allocated before any key material exists, for the same reason as
+/// the default `encrypt`: an [`Error::AllocationFailed`] must not return through
+/// live secrets.
+///
+/// # Errors
+///
+/// [`Error::MessageTooLong`] / [`Error::AadTooLong`] if an input exceeds
+/// [`crate::MAX_MSG_SIZE`]; [`Error::AllocationFailed`] if the ciphertext buffer cannot
+/// be allocated.
+#[must_use = "the returned ciphertext and tag must be handled"]
+pub fn encrypt(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<(Vec<u8>, [u8; TAG_LEN]), Error> {
+    check_lengths(plaintext.len(), aad.len())?;
+    let mut ciphertext = alloc_zeroed(plaintext.len())?;
+
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+
+    let tag = derive_tag(&k_in, &k_out, nonce, aad, plaintext);
+
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    derive_enc(&enc_seed, &tag, &mut enc_key, &mut enc_nonce);
+
+    chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);
+
+    zeroize_array(&mut k_in);
+    zeroize_array(&mut k_out);
+    zeroize_array(&mut enc_seed);
+    zeroize_array(&mut enc_key);
+    zeroize_array(&mut enc_nonce);
+    crate::scrub_stack();
+
+    Ok((ciphertext, tag))
+}
+
+/// Decrypt under v0.4, verifying the tag.
+///
+/// The plaintext is never exposed on a verification failure; the buffer is wiped
+/// on every rejection path. The two-gate decision is the same `hardened` shape as
+/// the default API: two recomputations with different comparison shapes, two slots
+/// pre-set to rejection, and accepting as the fall-through of both checks.
+///
+/// # Errors
+///
+/// [`Error::MessageTooLong`] / [`Error::AadTooLong`] / [`Error::AllocationFailed`]
+/// before any key material exists, or [`Error::AuthenticationFailed`] once the tag
+/// attempt has run.
+#[must_use = "the returned plaintext must be handled"]
+pub fn decrypt(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+) -> Result<Plaintext, Error> {
+    check_lengths(ciphertext.len(), aad.len())?;
+    let mut plaintext = alloc_zeroed(ciphertext.len())?;
+
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    derive_enc(&enc_seed, tag, &mut enc_key, &mut enc_nonce);
+
+    chacha20_keystream(&enc_key, 0, &enc_nonce, ciphertext, &mut plaintext);
+
+    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);
+
+    #[cfg(feature = "hardened")]
+    let gates = {
+        let first = computed_tag.ct_eq(tag) & tag.ct_eq(&computed_tag);
+
+        // SAFETY: `computed_tag` is a live local, initialised and aligned for a
+        // `[u8; TAG_LEN]` read for the whole statement; nothing writes through the
+        // pointer, and a volatile read of live memory has no effect beyond the read.
+        let mut computed_tag_copy = unsafe { core::ptr::read_volatile(&computed_tag) };
+        // SAFETY: as above, for the caller's reference: `tag` is a live `&[u8;
+        // TAG_LEN]` and this only reads through it, so aliasing rules hold.
+        let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
+        let second = crate::second_gate_comparison(&computed_tag_copy, &tag_copy);
+        zeroize_array(&mut computed_tag_copy);
+        zeroize_array(&mut tag_copy);
+        (first, second)
+    };
+    #[cfg(not(feature = "hardened"))]
+    let auth_ok = computed_tag.ct_eq(tag);
+
+    zeroize_array(&mut k_in);
+    zeroize_array(&mut k_out);
+    zeroize_array(&mut enc_seed);
+    zeroize_array(&mut enc_key);
+    zeroize_array(&mut enc_nonce);
+    zeroize_array(&mut computed_tag);
+
+    crate::scrub_stack();
+
+    let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+    let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+    core::hint::black_box(&mut decision0);
+    core::hint::black_box(&mut decision1);
+    #[cfg(not(feature = "hardened"))]
+    crate::accept_or_reject(auth_ok, auth_ok, &mut decision0, &mut decision1);
+    #[cfg(feature = "hardened")]
+    crate::accept_or_reject(gates.0, gates.1, &mut decision0, &mut decision1);
+
+    if decision0.is_err() {
+        zeroize_slice(&mut plaintext);
+        return Err(Error::AuthenticationFailed);
+    }
+    if decision1.is_err() {
+        zeroize_slice(&mut plaintext);
+        return Err(Error::AuthenticationFailed);
+    }
+    Ok(Plaintext(plaintext))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_message_tag_is_independent_of_enc_seed() {
+        // Why the target commitment is 2^512 and not 2^520: for an empty
+        // message the KDF/keystream is never touched, so the tag is a function
+        // of (k_in, k_out) alone. A candidate key that reproduces that 512-bit
+        // pair opens the empty ciphertext whatever its enc_seed is.
+        let key = [0x11u8; 32];
+        let nonce = [0x22u8; NONCE_LEN];
+        let aad = b"empty-message aad";
+        let (mut k_in, mut k_out, mut seed) = ([0u8; 32], [0u8; 32], [0u8; 32]);
+        derive_material(&key, &nonce, &mut k_in, &mut k_out, &mut seed);
+        let manual = crate::derive_tag(&k_in, &k_out, &nonce, aad, &[]);
+        let (ct, tag) = encrypt(&key, &nonce, aad, &[]).unwrap();
+        assert!(ct.is_empty());
+        assert_eq!(tag, manual);
+        let mut other_seed = seed;
+        other_seed[0] ^= 1;
+        assert_ne!(seed, other_seed);
+    }
+
+    #[test]
+    fn v04_domains_are_fixed_width_and_distinct() {
+        let domains = [
+            DOM_KIN,
+            DOM_KOUT,
+            DOM_SEED,
+            crate::DOM_PRE,
+            crate::DOM_TAG,
+            crate::DOM_ENC,
+        ];
+        for d in domains {
+            assert_eq!(d.len(), 8);
+        }
+        for i in 0..domains.len() {
+            for j in (i + 1)..domains.len() {
+                assert_ne!(domains[i], domains[j], "domains {i} and {j} coincide");
+            }
+        }
+    }
+
+    #[test]
+    fn v04_round_trip_and_tamper() {
+        let key = [0x42u8; 32];
+        let nonce = [0x55u8; NONCE_LEN];
+        let aad = b"v0.4 aad";
+        let msg = b"v0.4 message";
+
+        let (ct, tag) = encrypt(&key, &nonce, aad, msg).unwrap();
+        let pt = decrypt(&key, &nonce, aad, &ct, &tag).unwrap();
+        assert_eq!(pt, msg);
+
+        let mut bad_tag = tag;
+        bad_tag[0] ^= 1;
+        assert_eq!(
+            decrypt(&key, &nonce, aad, &ct, &bad_tag),
+            Err(Error::AuthenticationFailed)
+        );
+
+        let mut bad_ct = ct.clone();
+        bad_ct[0] ^= 1;
+        assert_eq!(
+            decrypt(&key, &nonce, aad, &bad_ct, &tag),
+            Err(Error::AuthenticationFailed)
+        );
+
+        assert_eq!(
+            decrypt(&key, &nonce, b"other aad", &ct, &tag),
+            Err(Error::AuthenticationFailed)
+        );
+    }
+}

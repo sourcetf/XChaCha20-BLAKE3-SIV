@@ -137,6 +137,11 @@ criterion = { version = "0.5", default-features = false, features = ["cargo_benc
 # `rand_core`/`getrandom` features: these are test-only comparisons using fixed
 # keys, and the defaults pull a second legacy RNG stack into every test build.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+# Raw ChaCha20 for the v0.4/v0.5 reference models in `tests/v04.rs` and
+# `tests/v05.rs`. This is the same `chacha20` version that `chacha20poly1305`
+# already resolves; a direct dev edge makes the reference models independent of
+# this crate's internal keystream code rather than calling it.
+chacha20 = { version = "0.9", default-features = false }
 aead = { version = "0.5", default-features = false, features = ["alloc"] }
 # Property-based tests. The security tests in `tests/security.rs` are the main
 # reason for this: "no single-bit tamper is ever accepted" is a statement over
@@ -231,6 +236,27 @@ dual-mac = ["hardened"]
 # volatile-store wipe cannot. Measured ~7 us per range, so it belongs on long-lived
 # keys, not per message.
 locked = []
+
+# Opt-in v0.4 direct-material variant: derives k_in/k_out/enc_seed from the master
+# key by three domain-separated keyed-BLAKE3 calls, removing HChaCha20 and its
+# A2/A2' assumptions from this variant. The key-direction property the target
+# commitment needs is restated on BLAKE3 as A3' (SECURITY-ANALYSIS.md §2), so the
+# key-direction assumption class moves to BLAKE3 rather than disappearing.
+# Additive: the default v0.3 API and its
+# tests are unchanged. Only the allocating `v04::encrypt`/`v04::decrypt` entry
+# points are provided (no `ultra` witness, no in-place/bounded duplicates); their
+# tags/ciphertexts are not interchangeable with v0.3 for the same inputs. See
+# `src/v04.rs` and `SECURITY-ANALYSIS.md` §4.11.
+v04 = []
+
+# Opt-in v0.5 variant: v0.4's direct-material derivation plus a tag bound to
+# `enc_seed` (`T = B3(k_out, DOM_TAG || enc_seed || X)`), which removes the
+# empty-message shortcut and restores a 2^-520 per-candidate target (expected
+# 2^-264 over the key space). It also provides the full v0.3 entry-point set
+# (allocating, in-place, bounded) and the `ultra` witness cross-check.
+# Additive and wire-incompatible with v0.3/v0.4 for the same inputs. See
+# `src/v05.rs` and `SECURITY-ANALYSIS.md` §4.13.
+v05 = []
 
 # Opt-in OS randomness for `generate_key` / `generate_nonce`.  Off by default:
 # `no_std` builds and users who already have an entropy source pay nothing.

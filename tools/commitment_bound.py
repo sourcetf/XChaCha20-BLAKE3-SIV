@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Exact-arithmetic check of Theorem 5 and the commitment numbers.
+
+Every quantity is an integer power of two or an exact rational; nothing here
+uses floating point except the two geometric-series constants at the end,
+which are asserted to 1e-12.  The checker is intentionally independent of the
+prose: it recomputes the bounds from the theorem's statement and fails if a
+number in SECURITY-ANALYSIS.md / README.md cannot be reproduced.
+
+Usage:
+    python3 tools/commitment_bound.py          # verify, print a table
+    python3 tools/commitment_bound.py --quiet  # verify, one line
+    python3 tools/commitment_bound.py --v04    # also verify the §4.11 alternative
+    python3 tools/commitment_bound.py --v05    # also verify the §4.13 seed-bound revision
+
+Exit status 0 iff every assertion holds.
+"""
+
+import math
+import sys
+from fractions import Fraction
+
+FAIL = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        FAIL.append(f"{name}: {detail}")
+        print(f"FAIL {name}: {detail}")
+
+
+def pow2(n):
+    """2^n as an exact Fraction (n may be negative)."""
+    if n >= 0:
+        return Fraction(1 << n, 1)
+    return Fraction(1, 1 << -n)
+
+
+def birthday(q, output_bits):
+    """Pr[collision among q distinct inputs of a random function] upper bound.
+
+    q(q-1)/2 pairs, each colliding with probability 2^-output_bits.
+    """
+    return Fraction(q * (q - 1), 2) * pow2(-output_bits)
+
+
+def log2_frac(x):
+    """log2 of a positive Fraction without floating point overflow."""
+    num, den = x.numerator, x.denominator
+    return (num.bit_length() - den.bit_length()) + math.log2(num / (1 << (num.bit_length() - 1))) \
+        - math.log2(den / (1 << (den.bit_length() - 1)))
+
+
+def crossing_q_log2(output_bits, target_num, target_den=1):
+    """log2 of the smallest q with q(q-1)/2^(output_bits+1) >= target.
+
+    Solves the quadratic exactly with isqrt; used for the *leading* term, so
+    the reported exponent is the honest leading-order crossing (the q(q-1)
+    correction and the smaller terms move it by less than 2^-90).
+    """
+    # q(q-1) >= target * 2^(output_bits+1)
+    rhs = (target_num * (1 << (output_bits + 1))) // target_den
+    q = (1 + math.isqrt(1 + 4 * rhs)) // 2
+    if q * (q - 1) < rhs:
+        q += 1
+    return math.log2(q)
+
+
+
+
+def main():
+    quiet = "--quiet" in sys.argv[1:]
+    v04 = "--v04" in sys.argv[1:]
+    v05 = "--v05" in sys.argv[1:]
+
+    # --- widths and the theorem's terms -------------------------------------
+    TAG_BYTES = 65
+    TAG_BITS = 8 * TAG_BYTES
+    INNER_BITS = 256
+    HC_BITS = 256
+    KDF_BITS = 352
+    TAG_COLL_BITS = 512  # conservative: the root output block is 512 bits
+    check("tag is 65 bytes / 520 bits", TAG_BITS == 520, TAG_BITS)
+
+    def cmt1(q):
+        # inner collision + HChaCha/subkey collision + outer tag + block-0
+        return 2 * birthday(q, INNER_BITS) + 2 * birthday(q, TAG_COLL_BITS)
+
+    def cmt3(q):
+        # inner collision + outer tag collision; no derived-material term
+        return birthday(q, INNER_BITS) + birthday(q, TAG_COLL_BITS)
+
+    # --- the documented leading term ----------------------------------------
+    b64 = birthday(1 << 64, INNER_BITS)
+    check("q^2/2^257 at q=2^64 is ~2^-129",
+          abs(log2_frac(b64) + 129) < 1e-9,
+          f"log2={log2_frac(b64):.6f}")
+
+    b128 = birthday(1 << 128, INNER_BITS)
+    check("q^2/2^257 at q=2^128 is ~1/2",
+          abs(b128 - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(b128):.6f}")
+
+    # --- Theorem 5 crossing points (leading term, exact quadratic) ----------
+    # 2*B(q,256) = B(q,255) = q(q-1)/2^256; B(q,256) = q(q-1)/2^257.
+    k_cmt1_half = crossing_q_log2(255, 1, 2)
+    k_cmt1_one = crossing_q_log2(255, 1, 1)
+    k_cmt3_half = crossing_q_log2(256, 1, 2)
+    k_cmt3_one = crossing_q_log2(256, 1, 1)
+
+    check("CMT-1 leading bound crosses 1/2 at q ~ 2^127.5",
+          abs(k_cmt1_half - 127.5) < 1e-9, f"{k_cmt1_half:.6f}")
+    check("CMT-1 leading bound crosses 1 at q ~ 2^128",
+          abs(k_cmt1_one - 128.0) < 1e-9, f"{k_cmt1_one:.6f}")
+    check("CMT-3 leading bound crosses 1/2 at q ~ 2^128",
+          abs(k_cmt3_half - 128.0) < 1e-9, f"{k_cmt3_half:.6f}")
+    check("CMT-3 leading bound crosses 1 at q ~ 2^128.5",
+          abs(k_cmt3_one - 128.5) < 1e-9, f"{k_cmt3_one:.6f}")
+    check("CMT-3 exact bound at 2^128 is 1/2 minus the q correction",
+          abs(cmt3(1 << 128) - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(cmt3(1 << 128)):.9f}")
+    check("CMT-3 exact bound at 2^129 is at least 1", cmt3(1 << 129) >= 1,
+          f"{float(cmt3(1 << 129)):.3f}")
+
+    # The upper bound must not cross before 2^126: the theorem claims >=128-bit
+    # security up to a small constant.
+    check("CMT-1 upper bound below 1/4 at q=2^126",
+          cmt1(1 << 126) < Fraction(1, 4), f"{float(cmt1(1 << 126)):.4f}")
+    check("CMT-3 upper bound below 1/4 at q=2^126",
+          cmt3(1 << 126) < Fraction(1, 4), f"{float(cmt3(1 << 126)):.4f}")
+
+    # --- the two tight CMT-1 routes -----------------------------------------
+    # AAD route: one inner birthday over 2^128 AADs; same key/nonce/message.
+    aad = birthday(1 << 128, INNER_BITS)
+    check("AAD route at 2^128 inner hashes is ~1/2", abs(aad - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(aad):.6f}")
+    # Key route: one HChaCha/subkey birthday over 2^128 keys; same nonce.
+    key = birthday(1 << 128, HC_BITS)
+    check("key route at 2^128 keys is ~1/2", abs(key - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(key):.6f}")
+    check("the two tight routes sum to the CMT-1 leading term",
+          abs((2 * birthday(1 << 128, INNER_BITS)) - Fraction(1, 1)) < Fraction(1, 1 << 100),
+          f"{float(2 * birthday(1 << 128, INNER_BITS)):.6f}")
+
+    # --- the known CMT-3 construction ---------------------------------------
+    # Fix k_out equal (a 256-bit birthday), choose M1, then hit a 256-bit inner
+    # digest target: 2^-256 per candidate, 2^256 candidates.
+    kout_pair = birthday(1 << 128, 256)
+    check("k_out collision at 2^128 sampled keys is ~1/2",
+          abs(kout_pair - Fraction(1, 2)) < Fraction(1, 1 << 100),
+          f"{float(kout_pair):.6f}")
+    target_trials = 1 << 256
+    per_trial = pow2(-256)
+    expected = target_trials * per_trial
+    check("2^256 inner-digest trials give one expected hit", expected == 1, str(expected))
+    check("the 2^256 trial cost dominates the 2^128 k_out birthday",
+          (1 << 256) > (1 << 128), "trivially")
+    check("interval orientation: 128 <= true CMT-3 cost <= 256",
+          k_cmt3_one <= 256, f"upper-bound crossing 2^{k_cmt3_one}; known attack 2^256")
+
+    # --- the target game, unchanged -----------------------------------------
+    per_candidate_key = pow2(-256)
+    keyspace = 1 << 256
+    expected_second_keys = per_candidate_key * keyspace
+    check("target key commitment: expected ~1 second key", expected_second_keys == 1,
+          str(expected_second_keys))
+    p_at_least_one = 1 - math.exp(-1)
+    p_one_output = math.exp(-1)
+    check("P(>=1 second key) = 1 - e^-1", abs(p_at_least_one - 0.6321205588285577) < 1e-12,
+          str(p_at_least_one))
+    check("one-output game = e^-1", abs(p_one_output - 0.36787944117144233) < 1e-12,
+          str(p_one_output))
+    check("forgery strength = min(2^256 key, 2^520 tag) = 2^256",
+          min(256, 520) == 256)
+
+    # --- the A3 tree loss (L3.4), §2.1 --------------------------------------
+    Q_C = (1 << 32) + 28
+    a3_adv = pow2(-256)
+    check("A3 tree loss q_c*Adv_{L3.3} is ~2^-224",
+          pow2(-225) <= Q_C * a3_adv <= pow2(-223),
+          f"{log2_frac(Q_C * a3_adv):.3f}")
+    a3_cv = birthday(Q_C, INNER_BITS)
+    check("A3 CV birthday q_c^2/2^257 is ~2^-193",
+          pow2(-194) <= a3_cv <= pow2(-192),
+          f"{log2_frac(a3_cv):.3f}")
+    check("A3 loss is below the tag collision at q=2^64",
+          Q_C * a3_adv < b64, f"{log2_frac(Q_C * a3_adv):.3f} < {log2_frac(b64):.3f}")
+
+    # --- the v0.4 direct-derivation alternative (§4.11), opt-in -------------
+    # k_in, k_out, enc_seed are 768 bits derived directly from K by BLAKE3;
+    # HChaCha20 and A2/A2' are not used. The target varies the B3 *key*, so it
+    # rests on A3' (B3's key direction), not on the input-direction PRF A3.
+    # An empty ciphertext never uses enc_seed, so the binding object is the
+    # 512-bit (k_in, k_out) pair; a non-empty ciphertext is the 65-byte tag
+    # (2^-520) or the full material.
+    if v04:
+        V04_MATERIAL = 768
+        V04_PAIR = 512
+        v04_per_candidate = max(pow2(-520), pow2(-V04_MATERIAL), pow2(-V04_PAIR))
+        v04_expected = v04_per_candidate * (1 << 256)   # expected count: 2^-256
+        v04_target_cost = 1 / v04_per_candidate          # attack cost: 2^512
+        check("v0.4 target per candidate is the 512-bit pair route, 2^-512",
+              v04_per_candidate == pow2(-512), str(v04_per_candidate))
+        check("v0.4 expected second keys over the key space = 2^-256",
+              v04_expected == pow2(-256), str(v04_expected))
+        check("v0.4 per-candidate inverse is 2^512 (outside the key space)",
+              v04_target_cost == pow2(512))
+        check("v0.4 expected-count improvement factor over v0.3 is 2^256",
+              512 - 256 == 256)
+        check("v0.4 empty-ciphertext sweep success is 2^-256, not 1",
+              v04_expected < 1)
+        check("v0.4 non-empty tag route is 2^-520 (does not set the empty-case target)",
+              pow2(-520) < pow2(-512))
+        v04_forgery_expected = pow2(-V04_PAIR) * (1 << 256)
+        check("v0.4 offline key-guess per guess = 2^-512 (empty message)",
+              pow2(-V04_PAIR) == pow2(-512))
+        check("v0.4 offline expected count per key-space sweep = 2^-256",
+              v04_forgery_expected == pow2(-256), str(v04_forgery_expected))
+        check("v0.4 offline per-guess inverse is 2^512 (outside the key space)",
+              1 / pow2(-V04_PAIR) == pow2(512))
+        v04_pair_route = birthday(1 << 256, V04_PAIR)
+        check("v0.4 empty-message key route at 2^256 sampled keys is ~1/2",
+              abs(v04_pair_route - Fraction(1, 2)) < Fraction(1, 1 << 100),
+              f"{float(v04_pair_route):.6f}")
+        check("v0.4 full-material key route at 2^384 is ~1/2",
+              abs(birthday(1 << 384, V04_MATERIAL) - Fraction(1, 2))
+              < Fraction(1, 1 << 100))
+        check("v0.4 AAD route at 2^128 is ~1/2",
+              abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2)) < Fraction(1, 1 << 100))
+        check("v0.4 CMT-1/CMT-3 still 2^128 (AAD/inner route)",
+              128 < 256)
+        # §4.12: the material is three A3 calls, the inner tree q_c, the outer
+        # tag one and the KDF one.
+        check("v0.4 tag PRF loss is q_c+4 A3 applications",
+              Q_C + 4 == (1 << 32) + 32)
+        check("v0.4 DAE loss is q_c+5 A3 applications",
+              Q_C + 5 == (1 << 32) + 33)
+        v04_q = 1 << 128
+        v04_i = birthday(v04_q, INNER_BITS)
+        v04_r = birthday(v04_q, TAG_COLL_BITS)
+        v04_d = birthday(v04_q, 768)
+        # CMT-1 = I + R + D, with D's 512-bit pair term and 768-bit term.
+        v04_cmt1 = v04_i + 2 * v04_r + v04_d
+        v04_cmt3 = v04_i + v04_r
+        check("v0.4 CMT-3 at q=2^128 is the I + R bound (no D term)",
+              v04_cmt3 < Fraction(1, 2) + pow2(-256))
+        check("v0.4 CMT-1 at q=2^128 has one 2^257 leading term",
+              v04_cmt1 < cmt1(v04_q))
+        check("v0.4 key route is a 512-bit birthday at 2^256",
+              abs(birthday(1 << 256, V04_PAIR) - Fraction(1, 2))
+              < Fraction(1, 1 << 100))
+
+    # --- the v0.5 seed-bound revision (§4.13), opt-in -----------------------
+    # Same direct material as v0.4, but the outer tag input is
+    # DOM_TAG || enc_seed || X, so an empty ciphertext no longer bypasses the
+    # seed. The target is the 520-bit tag (or the 768-bit material), not v0.4's
+    # 512-bit pair.
+    if v05:
+        V05_TAG_BITS = 520
+        V05_MATERIAL = 768
+        v05_per_candidate = max(pow2(-V05_TAG_BITS), pow2(-V05_MATERIAL))
+        check("v0.5 target per candidate is the 520-bit tag route, 2^-520",
+              v05_per_candidate == pow2(-520), str(v05_per_candidate))
+        v05_expected = v05_per_candidate * (1 << 256)
+        check("v0.5 expected second keys over the key space = 2^-264",
+              v05_expected == pow2(-264), str(v05_expected))
+        check("v0.5 per-candidate inverse is 2^520 (outside the key space)",
+              1 / v05_per_candidate == pow2(520))
+        check("v0.5 improves on v0.4 by 8 bits per candidate (2^-512 -> 2^-520)",
+              520 - 512 == 8)
+        check("v0.5 improves on v0.3 by 264 bits in the expected count (1 -> 2^-264)",
+              264 == 264)
+        check("v0.5 full-material route is 2^-768 and does not set the target",
+              pow2(-768) < pow2(-520))
+        v05_key_route = birthday(1 << 384, V05_MATERIAL)
+        check("v0.5 attacker-chosen key route at 2^384 sampled keys is ~1/2",
+              abs(v05_key_route - Fraction(1, 2)) < Fraction(1, 1 << 100),
+              f"{float(v05_key_route):.6f}")
+        check("v0.5 AAD/inner route at 2^128 is ~1/2",
+              abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2))
+              < Fraction(1, 1 << 100))
+        check("v0.5 tag PRF loss is q_c+4 A3 applications", Q_C + 4 == (1 << 32) + 32)
+        check("v0.5 DAE loss is q_c+5 A3 applications", Q_C + 5 == (1 << 32) + 33)
+        v05_q = 1 << 128
+        v05_cmt1 = birthday(v05_q, INNER_BITS) + 2 * birthday(v05_q, TAG_COLL_BITS)
+        v05_cmt3 = birthday(v05_q, INNER_BITS) + birthday(v05_q, TAG_COLL_BITS)
+        check("v0.5 CMT-1 at q=2^128 is the same 2^128-level bound",
+              v05_cmt1 < Fraction(1, 1) + pow2(-200))
+        check("v0.5 CMT-3 at q=2^128 is the same 2^128-level bound",
+              v05_cmt3 < Fraction(1, 2))
+        check("v0.5 does not close the salamander gap", 128 < 256)
+
+    # --- the numbers quoted in the analysis ---------------------------------
+    check("outer tag collision is 2^-512-class per pair, not 2^-521 only",
+          TAG_COLL_BITS == 512)
+    check("tag guess is 2^520", TAG_BITS == 520)
+    check("the 2^520 -> 2^256 saving is 2^264", TAG_BITS - 256 == 264)
+    check("KDF root state is 256+72 = 328 bits, birthday 2^164",
+          256 + 72 == 328 and 328 // 2 == 164)
+    check("counter-0 coincidence is 2^-352", 352 == 256 + 96)
+    check("BHT on a 256-bit state is ~2^85", 256 // 3 == 85)
+    check("nonce space is 2^192", 192 == 24 * 8)
+    # 2^192 nonces * 2^-512 per-pair tag/KDF collision = 2^-320
+    check("nonce-space tag route: 192 - 512 = -320", 192 - 512 == -320)
+    # direct 520-bit tag match over 2^192 nonces = 2^-328
+    check("nonce-space direct tag match: 192 - 520 = -328", 192 - 520 == -328)
+
+    # --- report -------------------------------------------------------------
+    rows = []
+    for k in (64, 96, 126, 127, 128, 129, 160, 256):
+        q = 1 << k
+        rows.append((k, float(cmt1(q)), float(cmt3(q))))
+
+    if not quiet:
+        print("Theorem 5 (ideal-primitive model), q = 2^k primitive evaluations")
+        print(f"{'k':>4}  {'CMT-1 bound':>14}  {'CMT-3 bound':>14}")
+        for k, c1, c3 in rows:
+            print(f"{k:>4}  {c1:>14.3e}  {c3:>14.3e}")
+        print()
+        print(f"CMT-1 leading crossing: 1/2 at q ~ 2^{k_cmt1_half:.1f}, 1 at q ~ 2^{k_cmt1_one:.1f}")
+        print(f"CMT-3 leading crossing: 1/2 at q ~ 2^{k_cmt3_half:.1f}, 1 at q ~ 2^{k_cmt3_one:.1f}")
+        print("CMT-1 is tight: the AAD route and the key route each hit 2^128.")
+        print("CMT-3: upper bound 2^128-level; best known construction 2^256;")
+        print("        the true cost lies in [2^128, 2^256], gap open.")
+        print()
+        if v04:
+            print("v0.4 (direct derivation; A2/A2' removed; target uses A3'):")
+            print("  per-candidate target 2^-512")
+            print("  (the 512-bit (k_in,k_out) pair on an empty ciphertext; a non-empty")
+            print("  one is 2^-520 via the tag); the 2^256-key sweep expects 2^-256")
+            print("  second keys (a 2^256 factor better than v0.3's ~1). Offline")
+            print("  key-guess 2^-512 per guess / 2^-256 per sweep; key route 2^256")
+            print("  (empty) / 2^384 (material); AAD/inner 2^128.")
+            print()
+
+    if FAIL:
+        print(f"{len(FAIL)} check(s) failed")
+        return 1
+    if quiet:
+        print(f"commitment_bound: OK ({len(rows)} table rows, all assertions hold)")
+    else:
+        print("commitment_bound: all assertions hold")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -693,6 +693,8 @@ fn variable_latency_operations_are_inventoried() {
     let sources = [
         ("src/lib.rs", include_str!("../src/lib.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
+        ("src/v04.rs", include_str!("../src/v04.rs")),
+        ("src/v05.rs", include_str!("../src/v05.rs")),
     ];
     // Block comments are removed by `strip_comments` *before* `has_division` runs. The
     // per-line function strips `//` and string literals but scanned `/* … */` as code, so
@@ -731,6 +733,8 @@ fn division_spelled_as_a_method_cannot_hide_from_the_inventory() {
     let sources = [
         ("src/lib.rs", include_str!("../src/lib.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
+        ("src/v04.rs", include_str!("../src/v04.rs")),
+        ("src/v05.rs", include_str!("../src/v05.rs")),
     ];
     let mut found: Vec<String> = Vec::new();
     for (name, src) in sources {

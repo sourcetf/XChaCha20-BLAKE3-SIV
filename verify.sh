@@ -371,6 +371,14 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # its C kernels and changes what the build.rs cfgs see -- the union below is the
   # Rust-feature set CI lints, minus that interaction.
   cargo clippy --locked --all-targets --features ultra,locked -- -D warnings
+  # The opt-in `v04` revision is a third feature-gated public module, and CI's
+  # `--all-features` leg lints it; lint it here too so a `-D warnings` violation cannot
+  # pass `--deep` and fail only in CI.
+  cargo clippy --locked --all-targets --features v04 -- -D warnings
+  # `v05` is the complete opt-in revision (seed-bound tag, full entry-point set); lint
+  # it both alone and with the `ultra` witness, since CI's `--all-features` covers both.
+  cargo clippy --locked --all-targets --features v05 -- -D warnings
+  cargo clippy --locked --all-targets --features v05,ultra -- -D warnings
   # The two `--no-default-features` feature pairs the CI test matrix also compiles
   # (`--features pure` and `--features locked` with the defaults off), so every
   # combination that matrix names is compiled here too -- a `-D warnings` violation
@@ -400,7 +408,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
     tools/gate_selftest.sh
   fi
 
-  # The six `cargo test` invocations below used to be judged by exit status alone.
+  # The seven `cargo test` invocations below used to be judged by exit status alone.
   # libtest exits 0 when a name filter matches nothing and when every test in a
   # target was compiled away (`#![cfg]`), printing "test result: ok. 0 passed" --
   # so emptying a test file, or deleting a target, left these stages green while
@@ -509,7 +517,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # own stage 3c instead), `ctgrind` (all of its tests are `#[ignore]`d outside the
   # static valgrind build, so a plain run reports `0 passed; 5 ignored` on a
   # healthy tree -- an emptied file would look identical, which is why the ctgrind
-  # stage's own tool, not this list, is what covers it), and `locked`/`ultra`
+  # stage's own tool, not this list, is what covers it), and `locked`/`ultra`/`v04`/`v05`
   # (whole files `#![cfg(feature = ...)]`-gated off when the feature is not on,
   # which is why each is promised only by the invocation that turns its feature on).
   suite_targets="lib blake3_fork_equivalence construction_inventory counter_range \
@@ -539,6 +547,18 @@ plaintext_wipe security threads variable_latency"
   # which is also why an emptied `tests/ultra.rs` could not be noticed here. Measured:
   # 3 s on top of a tree the fuzz stage has already built for the same feature set.
   cargo_test "the ultra suite" "$suite_targets ultra" test --release --features ultra -- --skip timing_
+
+  # `v04` is the opt-in direct-material revision. Its whole-file gate is
+  # `#![cfg(feature = "v04")]`, so this invocation is the only one that promises it;
+  # `v0.3`'s bytes are untouched by the feature, which is why every other suite above
+  # runs unchanged alongside it.
+  cargo_test "the v04 suite" "$suite_targets v04" test --release --features v04 -- --skip timing_
+
+  # `v05` is the complete opt-in revision, with the full entry-point set and the
+  # seed-bound tag. Its whole-file gate is `#![cfg(feature = "v05")]`, so this is the
+  # only invocation that promises it; the `v05,ultra` run exercises the witness.
+  cargo_test "the v05 suite" "$suite_targets v05" test --release --features v05 -- --skip timing_
+  cargo_test "the v05 ultra suite" "$suite_targets v05" test --release --features v05,ultra -- --skip timing_
 
   # The security tests are in `tests/security.rs` and run with the rest above,
   # but they are called out because one of them is a fuzz loop -- if it starts
@@ -595,6 +615,10 @@ plaintext_wipe security threads variable_latency"
   if grep -qx 'thumbv7em-none-eabihf' <<< "$installed_targets"; then
     cargo build --locked --target thumbv7em-none-eabihf
     cargo build --locked --target thumbv7em-none-eabihf --features pure
+    # `v04` allocates but does not need std, so it is a bare-metal build too.
+    cargo build --locked --target thumbv7em-none-eabihf --features v04
+    # `v05` has the full entry-point set and still allocates only.
+    cargo build --locked --target thumbv7em-none-eabihf --features v05
   else
     skip "thumbv7em-none-eabihf build" "target not installed"
     echo "         (rustup target add thumbv7em-none-eabihf)"
