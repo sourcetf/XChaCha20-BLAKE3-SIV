@@ -182,8 +182,8 @@ to `main`, so there is always a stable revision to name.
   message, so a ciphertext cannot be re-opened under another key or context **in the target
   setting, where the attacker is given the ciphertext**: a second key
   succeeds by reproducing the 256-bit derivation that the tag *and* the keystream both come
-  from — `subkey = HC(K′, N₁)`, under A2′ (HChaCha20's key-direction collision/preimage
-  resistance; §2) — which is a `≈ 2^-256` event per candidate key, i.e. `≈ 1`
+  from — `subkey = HC(K′, N₁)`, under A2′ (HChaCha20's hidden-key subkey preimage resistance for
+  the derived map at the attacked nonce prefix; §2) — which is a `≈ 2^-256` event per candidate key, i.e. `≈ 1`
   second key over the entire key space: key-search level, and **not** a bound the 520-bit
   width sets. A tag short enough for the *pure tag-collision* route to fall below 256 bits would
   be the weakest link instead, which is why the width is at least that; 65 bytes is the frozen
@@ -241,7 +241,7 @@ A longer tag does not raise it.
 `k_in`, `k_out` and `enc_seed` from `K` with three domain-separated keyed-BLAKE3 calls
 instead of one `HChaCha20(K, N₁)` subkey, so HChaCha20 and A2/A2′ disappear; the
 key-direction assumption the target commitment needs does **not** disappear, it moves to
-BLAKE3 as **A3′** (the analogue of A2′ for the three material calls; §2). Everything after
+BLAKE3 as **A3′** (the hidden-key analogue of A2′ for the three material calls; §2). Everything after
 that (tag, KDF, ChaCha20 keystream) is the same. Its target
 commitment becomes `2^-512` per candidate — an empty ciphertext only needs the 512-bit
 `(k_in, k_out)` pair, because `enc_seed` is unused, so a key-space sweep expects `2^-256`
@@ -428,13 +428,20 @@ bind the key into the tag's *input* in addition to its key derivation: that woul
 put a derived key and the value it is derived from in one hash call. The
 tag is two levels and no hash message contains the master key, so the assumption
 list is the primitives' own: three irreducible PRF conjectures — ChaCha20, HChaCha20 and keyed
-BLAKE3 — plus **A2′**, HChaCha20's key-direction collision/preimage resistance, which the PRF
+BLAKE3 — plus **A2′**, HChaCha20's hidden-key subkey preimage resistance for the derived map (no
+collision half — the attacker-chosen key route is A6's `D` instance — and no adversarially chosen
+target, since the target game hides the key), which the PRF
 statement in the nonce direction does not imply and which the target key-commitment claim uses,
 and **A6**, the chosen-key collision resistance of the same maps, which is the only assumption
-Theorem 5 uses.
+Theorem 5 uses. The only chosen-key *target* statement anywhere is A7's tag instance (the
+`2^-520` tag-hit route, dominated).
 The two BLAKE3 *mode* statements (the tree preserves PRF-ness, the XOF keeps it past the first
 block) reduce to the keyed-BLAKE3 conjecture in §2.1 rather than being counted as assumptions of
-their own. `SECURITY-ANALYSIS.md` §2.1 keeps the node `L3.6` and
+their own. All of these are assumed only at the points the construction actually evaluates:
+ChaCha20 at the two material blocks (counters 0 and 1) and the message keystream; keyed BLAKE3 on
+the reachable tweaks (chunk counters `≤ 2^29`, XOF counters `≤ 1`, keyed-mode flags only); HChaCha20
+on distinct nonces. `tools/reachable_tweaks.py` re-derives those sets from the source constants and
+fails if a change widens one. `SECURITY-ANALYSIS.md` §2.1 keeps the node `L3.6` and
 its separation as the record of *why* the single-level form was replaced; §2.2 there
 is a ledger mapping an auditor's own lettered list of assumptions onto the document,
 so "which of these do you actually assume, and which are proved or falsified?" has a

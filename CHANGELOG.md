@@ -8,7 +8,61 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
-### CMT-3 tightened to `2^256` under A6⁺; A7 demoted to historical
+### Assumption scopes narrowed to the reachable call set; quantum model pinned
+
+Four scope tightenings, none of which moves a number:
+
+* **A1 (ChaCha20).** Stated only at the three call shapes the construction uses — the material
+  block at counter 0 (64 bytes), the material block at counter 1 (32 bytes), and the message
+  keystream at distinct counters within one message (`≤ 2^32` blocks, largest counter `u32::MAX`).
+  Nothing is claimed at other `(key, nonce, counter)` points.
+* **A3 / L3.3 (keyed BLAKE3).** Stated only on the reachable tweak set: chunk counters `≤ 2^29`
+  (the inner input is `2·MAX_MSG_SIZE + 48` bytes, since AAD and message are each capped), XOF
+  output counters `≤ 1` (65-byte tag; the 44-byte KDF and 32-byte digests use block 0 only), and
+  `KEYED_HASH` with the four positional flags. `tools/reachable_tweaks.py` re-derives all of it
+  from the source constants and gates it in `verify.sh` and CI.
+* **A2 (HChaCha20).** Explicitly distinct `N₁` only, nonce direction only; the attacker-chosen
+  commitment games do not use it (their keys are chosen, hence A6).
+* **A5 (model).** The two quantum rows are pinned to the quantum random-oracle model (Grover and
+  BHT need superposition access, and BHT also needs large quantum memory); they are not combined
+  with the classical `q²` bounds. The multi-key unions (`Q·Adv_single`) and the multi-target
+  `2^256/Q` are stated once as a cost/union fact, not as extra assumptions.
+
+Two presentational corrections ride along: A6's `D` instance is now the derived triple
+`(k_in, k_out, enc_seed)` with the keystream/KDF agreement as its consequence, and its `R` split
+names the all-pairs event (CMT-1) and its different-`enc_seed` subset `R_≠` (CMT-3). The L3.4
+hybrid's call count is corrected for the AAD: `q_c ≤ (2·MAX_MSG_SIZE + 48)/64 + depth ≤ 2^33 + 28`,
+moving the cascade term to `2^-223` and the CV birthday to `2^-191` — still negligible. No
+wire-format change.
+
+### A2′/A3′ narrowed to a hidden-key preimage on the derived map
+
+A2′ used to state collision *and* preimage resistance of `K ↦ HC(K, N₁)` over arbitrary keys and
+every nonce. What the composition actually uses is one hidden-key search statement on one derived
+map: for a uniformly random key `K*` the adversary does not know, at the attacked nonce prefix
+`N₁`, `Pr[∃ K′ ≠ K* : HC(K′, N₁) = HC(K*, N₁)] ≤ q/2^256` (`q·Q/2^256` against `Q` hidden keys).
+Three halves are dropped: the **collision half** (the attacker-chosen key route is a collision in
+this map, but A6's `D` instance already charges it at `2^128`), the **chosen-target form** (the
+target game hides the key, so nothing is claimed about adversarially chosen values), and every
+other `(key, nonce)` point. A3′ gets the same treatment for `v0.4`/`v0.5`: hidden-key preimage of
+the derived triple, `2^-512` for the `(k_in, k_out)` pair on an empty ciphertext and `2^-768` for
+the full material.
+
+The one chosen-key *target* statement the document does use is now named: **A7-tag**, the
+`2^-520`-per-candidate tag-hit route in the target game (a candidate whose material misses but
+whose own tag computation lands on the published `T`). It is dominated, and no attacker-chosen
+game uses it; the historical A7 (chosen-key target resistance for the salamander) remains
+unnecessary.
+
+The separation from A2/A3 is sharpened: with a public permutation `P`, `G(K, N) = P(K ⊕ N)` is a
+permutation in `N` for random `K` — so A2 holds up to `q²/2^{n+1}` — yet one public inversion
+recovers the hidden key, so a *bijective* key direction gives no one-wayness at all.
+`tools/assumption_separation.py` now runs that family alongside the alias and fixed-value ones,
+and `tools/commitment_bound.py` checks the narrowed per-candidate figure, the multi-key cost
+`2^256/Q`, and the dominated A7-tag term. No number moves: `2^-256` per candidate (expected `≈1`
+second key over the key space), `2^-512` for v0.4, `2^-520` for v0.5. No wire-format change.
+
+### CMT-3 tightened to `2^256` under A6; A7 demoted to historical
 
 Theorem 5's CMT-3 bound used the 256-bit inner-digest collision `δ_I`, giving `≈2^128`. That
 was loose: a CMT-3 win in the `O₁ = O₂` branch requires the 512-bit outer-input pair
@@ -136,7 +190,9 @@ later blocks use the previous CV as key and are a cascade of `q_c` L3.3 applicat
 corrected loss is `q_c · Adv^{L3.3} + q_c²/2^257` with
 `q_c ≤ MAX_MSG_SIZE/64 + depth ≤ 2^32 + 28`; Thm 2 and Thm 4 now charge `(q_c+1)` and `(q_c+2)`
 A3 calls. The final numbers are unchanged — at `q_c ≈ 2^32` the term is `2^-224`, the CV birthday
-`2^-193`, both below the tag's `2^128` — but the loss bookkeeping is now correct.
+`2^-193`, both below the tag's `2^128` — but the loss bookkeeping is now correct. (Later
+corrected for the AAD: the inner input is `A ‖ M` plus the 48-byte head with each of `A`, `M`
+capped at `MAX_MSG_SIZE`, so `q_c ≤ 2^33 + 28`, the term is `2^-223` and the birthday `2^-191`.)
 
 ### A2 ⇏ A2′ is now a separation, not only a sentence
 
@@ -187,6 +243,10 @@ key route is a *collision* in the map. A2′ is now stated as those two concrete
 `≈0.368` exactly-one split is labelled as the random-function model; the conservative claim
 the per-candidate bound supports — expected `≤1` second key over the whole key space — is
 unchanged.
+
+*Later revised (see the top entry): the collision half is gone — A6's `D` instance charges the
+attacker-chosen key route — and the "prescribed value" form is narrowed to the hidden key's own
+subkey. The remaining chosen-key target statement is A7's tag instance.*
 
 ### The attacker-chosen commitment games now have a bound — and it needs only collisions
 

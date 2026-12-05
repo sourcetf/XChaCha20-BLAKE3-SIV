@@ -20,7 +20,7 @@
 //! non-empty ciphertext is also `2^-520`. The proof is §4.12's with one extra
 //! 32-byte field in the outer input, and the assumption list is unchanged:
 //! A1 (ChaCha20 keystream), A3 (keyed BLAKE3, input direction), A3′ (keyed BLAKE3,
-//! key direction, for the target commitment), A6 (chosen-key collision
+//! hidden-key material preimage, for the target commitment), A6 (chosen-key collision
 //! resistance for the commitment games) and A6⁺ (A6's 512-bit joint outer-map
 //! instance, for the tight CMT-3 bound; only pairs with different `enc_seed` are
 //! charged, since equal `enc_seed` and the common tag force equal keystreams).

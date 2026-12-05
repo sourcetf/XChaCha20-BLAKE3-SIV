@@ -15,12 +15,12 @@
 //! ```
 //!
 //! HChaCha20 is not used, so A2 (the nonce-direction HChaCha20 PRF) and A2′ (its
-//! key-direction collision/preimage property) are gone from this variant's
+//! hidden-key subkey preimage property) are gone from this variant's
 //! assumption list. The key-direction property the target commitment needs does
-//! **not** disappear: it is restated on BLAKE3 as **A3′** (the analogue of A2′
-//! for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
+//! **not** disappear: it is restated on BLAKE3 as **A3′** (the hidden-key analogue
+//! of A2′ for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
 //! is A1 (ChaCha20's keystream), A3 (keyed BLAKE3, including the tree and XOF
-//! reductions of §2.1), A3′ (BLAKE3's key direction) and A6 (chosen-key
+//! reductions of §2.1), A3′ (BLAKE3's hidden-key material preimage) and A6 (chosen-key
 //! collision resistance for the commitment games), with A6⁺ — its 512-bit joint
 //! outer-map instance, not a separate assumption — for the tight CMT-3 bound. The target commitment's
 //! binding object is

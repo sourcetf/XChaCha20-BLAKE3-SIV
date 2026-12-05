@@ -369,6 +369,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
     "$PYTHON" tools/tweak_separation.py --quiet
     "$PYTHON" tools/assumption_separation.py >/dev/null
     "$PYTHON" tools/gap_separation.py >/dev/null
+    "$PYTHON" tools/reachable_tweaks.py --quiet
   else
     skip "proof-artifact checks" "$PYTHON is not installed; the executable form of Theorem 5 and the assumption separations did not run."
   fi

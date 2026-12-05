@@ -102,7 +102,8 @@
 //!   game; the literature's CMT-1/CMT-3 are *attacker-chosen*, a different game whose key
 //!   and context routes are tight at `2^128` in the table below and whose different-message
 //!   route is `≈ 2^256`, bounded by Theorem 5 (`q²/2^512`, tight under A6⁺)): an attacker must reproduce a *fixed* value, but
-//!   that value is the 256-bit `subkey = HC(K′, N₁)` under A2′, not the 520-bit tag — an event of
+//!   that value is the 256-bit `subkey = HC(K′, N₁)` under A2′ (the hidden-key subkey preimage
+//!   statement for the derived map), not the 520-bit tag — an event of
 //!   probability `≈ 2^-256` per candidate key, so a full sweep of the key space expects
 //!   `≈ 1` second key in the key space (existence `≈ 0.63`; a game that requires one
 //!   *output* key different from `K₁` has `≈ 0.368`), i.e. key-search level.  The width does **not**
@@ -448,11 +449,11 @@ pub const KEY_LEN: usize = 32;
 ///
 /// * **the width is not what makes it committing — the 256-bit `subkey` is.** A candidate key
 ///   that is not the real one opens a given ciphertext by reproducing `subkey = HC(K′, N₁)`
-///   under A2′,
+///   under A2′ (the hidden-key preimage statement for that derived map),
 ///   at `≈ 2^-256` per candidate, so enumerating the whole `2^256` key space expects `≈ 1`
 ///   second key (existence `≈ 0.63`; a one-output game `≈ 0.368`): key-search level. The
 ///   `2^-520` per-candidate figure (`≈ 2^-264` over the space) prices only the *pure
-///   tag-collision* route and is not set by the width. What the width keeps is that that route is never
+///   tag-collision* route (A7's tag instance) and is not set by the width. What the width keeps is that that route is never
 ///   the cheapest one — a 32-byte tag would sit exactly at the 256-bit level, and a 16-byte one
 ///   (the short-tag SIV family's setting) would be `2^-128` per candidate. A revision therefore
 ///   cannot shorten the tag much without making the tag itself the binding object;

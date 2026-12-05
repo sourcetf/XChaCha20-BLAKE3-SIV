@@ -980,6 +980,7 @@ jobs:
           python3 tools/tweak_separation.py --quiet
           python3 tools/assumption_separation.py
           python3 tools/gap_separation.py
+          python3 tools/reachable_tweaks.py
 
   stack-residue:
     name: stack residue (blocking, every build)

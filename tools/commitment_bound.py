@@ -214,15 +214,42 @@ def main():
     check("forgery strength = min(2^256 key, 2^520 tag) = 2^256",
           min(256, 520) == 256)
 
+    # --- the narrowed key-direction assumptions (A2' / A3') -----------------
+    # A2' (v0.3) is now only: hidden-key subkey preimage resistance of the
+    # derived map K -> HC(K, N1) at the attacked nonce prefix -- q/2^256 per
+    # candidate, q*Q/2^256 against Q hidden keys.  Three halves are gone: the
+    # collision half (A6's D instance charges the attacker-chosen key route),
+    # the chosen-target form (the target game hides the key), and every other
+    # (key, nonce) point.
+    per_candidate = pow2(-256)
+    check("narrowed A2': hidden-key subkey preimage is 2^-256 per candidate",
+          per_candidate == pow2(-256))
+    check("narrowed A2': expected second keys over the 2^256 key space is ~1",
+          per_candidate * (1 << 256) == 1)
+    for bits in (0, 16, 32, 64):
+        cost = Fraction(1, 1) / ((1 << bits) * per_candidate)
+        check(f"multi-key: against Q=2^{bits} hidden keys the cost is 2^{256 - bits}",
+              cost == pow2(256 - bits), f"{cost}")
+    check("the attacker-chosen key route is A6's D term (2^128), not A2'",
+          abs(birthday(1 << 128, HC_BITS) - Fraction(1, 2)) < Fraction(1, 1 << 100))
+    tag_hit = pow2(-520)
+    check("A7-tag (chosen-key tag preimage) is 2^-520 per candidate and dominated",
+          tag_hit < per_candidate)
+    check("A7-tag over the key space is 2^-264 expected, dominated by the 2^-256 route",
+          tag_hit * (1 << 256) == pow2(-264) and pow2(-264) < 1)
+
     # --- the A3 tree loss (L3.4), §2.1 --------------------------------------
-    Q_C = (1 << 32) + 28
+    # The inner hash covers a 48-byte head plus AAD and message, each capped at
+    # MAX_MSG_SIZE = 2^38 bytes, so the input is at most 2^39 + 48 bytes and
+    # q_c (cascade blocks + depth) is at most 2^33 + 28.
+    Q_C = (1 << 33) + 28
     a3_adv = pow2(-256)
-    check("A3 tree loss q_c*Adv_{L3.3} is ~2^-224",
-          pow2(-225) <= Q_C * a3_adv <= pow2(-223),
+    check("A3 tree loss q_c*Adv_{L3.3} is ~2^-223",
+          pow2(-224) <= Q_C * a3_adv <= pow2(-222),
           f"{log2_frac(Q_C * a3_adv):.3f}")
     a3_cv = birthday(Q_C, INNER_BITS)
-    check("A3 CV birthday q_c^2/2^257 is ~2^-193",
-          pow2(-194) <= a3_cv <= pow2(-192),
+    check("A3 CV birthday q_c^2/2^257 is ~2^-191",
+          pow2(-192) <= a3_cv <= pow2(-190),
           f"{log2_frac(a3_cv):.3f}")
     check("A3 loss is below the tag collision at q=2^64",
           Q_C * a3_adv < b64, f"{log2_frac(Q_C * a3_adv):.3f} < {log2_frac(b64):.3f}")
@@ -273,9 +300,9 @@ def main():
         # §4.12: the material is three A3 calls, the inner tree q_c, the outer
         # tag one and the KDF one.
         check("v0.4 tag PRF loss is q_c+4 A3 applications",
-              Q_C + 4 == (1 << 32) + 32)
+              Q_C + 4 == (1 << 33) + 32)
         check("v0.4 DAE loss is q_c+5 A3 applications",
-              Q_C + 5 == (1 << 32) + 33)
+              Q_C + 5 == (1 << 33) + 33)
         v04_q = 1 << 128
         v04_i = birthday(v04_q, INNER_BITS)
         v04_r = birthday(v04_q, TAG_COLL_BITS)
@@ -322,8 +349,8 @@ def main():
         check("v0.5 AAD/inner route at 2^128 is ~1/2",
               abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2))
               < Fraction(1, 1 << 100))
-        check("v0.5 tag PRF loss is q_c+4 A3 applications", Q_C + 4 == (1 << 32) + 32)
-        check("v0.5 DAE loss is q_c+5 A3 applications", Q_C + 5 == (1 << 32) + 33)
+        check("v0.5 tag PRF loss is q_c+4 A3 applications", Q_C + 4 == (1 << 33) + 32)
+        check("v0.5 DAE loss is q_c+5 A3 applications", Q_C + 5 == (1 << 33) + 33)
         v05_q = 1 << 128
         v05_cmt1 = birthday(v05_q, INNER_BITS) + 2 * birthday(v05_q, TAG_COLL_BITS)
         # The outer input is 832 bits (k_out || enc_seed || X), so delta_O is

@@ -119,7 +119,7 @@ assumption, it is a hope.
 > which removes the correlation and with it L3.6. The node is kept in §2.1 and §2.2 below, marked
 > as removed, because its separation is the record of *why* the change was made and because §2.3's
 > non-redundancy argument was written against the six-conjecture set. The construction now rests
-> on A1–A4 plus the key-direction assumption A2′ and L3.1–L3.5 alone — of which
+> on A1–A4 plus the hidden-key assumption A2′ and L3.1–L3.5 alone — of which
 > L3.1–L3.3 are irreducible primitive conjectures and L3.4/L3.5 reduce to L3.3 (§2.1) —
 > which is exactly what the primitives' own assumptions provide, with nothing added by the
 > encoding. The commitment games add no new PRF conjecture: they use **A6**, the collision-
@@ -130,7 +130,8 @@ assumption, it is a hope.
 > **Revision note (`v0.4`).** The opt-in `v0.4` revision derives the material from `K` with
 > keyed BLAKE3 instead of HChaCha20. It does not use A2 or A2′ at all, and it does not use A1 for
 > the material. The target commitment and the key-guess forgery term still vary the *key* of a
-> keyed hash, so they rest on **A3′** (BLAKE3's key direction, stated immediately after A3) —
+> keyed hash, so they rest on **A3′** (BLAKE3's hidden-key material preimage, stated immediately
+> after A3) —
 > the assumption class A2′ occupies in `v0.3`, moved to BLAKE3. `v0.4` therefore has four
 > primitive assumptions (A1, A3, A3′, A6) rather than `v0.3`'s five (A1, A2, A2′, A3, A6); it
 > removes HChaCha20, not the key-direction assumption class. The attacker-chosen commitment
@@ -158,31 +159,68 @@ n, ·)` are jointly pseudorandom.
 rounds; the 20-round function is a NIST/IRTF standard and the assumption is the standard
 one. It is also assumed by every deployment of ChaCha20-Poly1305 and XChaCha20.
 
+*Call sites — the scope the theorems actually consume.* `CC` is evaluated at exactly three
+shapes, each a distinct-point multi-query use, and A1 is only needed on them:
+
+| Shape | Points | Why it is a distinct-point use |
+| --- | --- | --- |
+| material block 0 | `CC(subkey, sn, 0)[0..64]` | one block at counter 0 |
+| material block 1 | `CC(subkey, sn, 1)[0..32]` | one block at counter 1 — a different point from the row above |
+| message keystream | `CC(enc_key, enc_nonce, c)`, `0 ≤ c < ⌈|M|/64⌉` | distinct counters in one message (§4.6, `≤ 2^32` blocks); across messages `(enc_key, enc_nonce)` differs unless the tags are equal (Thm 3) |
+
+Nothing is claimed about `CC` at any other `(key, nonce, counter)`. A1's full statement implies
+these three uses; the narrowing matters at the audit level, because it says the constructions'
+security rests on ChaCha20 only as a two-block material PRF at fixed counters `{0, 1}` plus a
+counter-mode keystream, not on the block function at arbitrary points.
+
 **A2 (HChaCha20 is a PRF).** For a uniformly random key `K`, the function `N₁ ↦ HC(K, N₁)`
 is indistinguishable from a uniformly random function `{0,1}^128 → {0,1}^256`.
 
 *Status*: assumed; same standing as A1, and it is precisely the assumption XChaCha20 rests
 on when it uses HChaCha20 to extend the nonce.
 
-**A2′ (HChaCha20's key direction — collision and preimage resistance).** For every fixed `N₁`,
-the map `K ↦ HC(K, N₁)` is collision- and preimage-resistant: distinct keys collide with
-probability at most `q(q-1)/2^257`, and a given 256-bit `subkey` is hit by a candidate key with
-probability `≈2^-256`. These two bounds — not a PRF statement — are what the composition uses:
-the target commitment and Thm 4's key-guess term are *preimages* of the `subkey`, and the
-attacker-chosen key route is a *collision* in this map. This is the key-direction counterpart of
-A2, and A2 does **not** imply it: PRF security in the nonce direction is compatible with a keyed
-family that identifies many keys (a PRF may have key collisions without being distinguishable
-from a random function for a uniformly random key). The stronger statement "`K ↦ HC(K, N₁)` is a
-PRF" would imply both bounds, but it is **not assumed**: nothing in the composition needs the
-key-direction map to be indistinguishable from random, only that it is hard to collide and hard
-to hit a prescribed value.
+*Scope.* Only distinct nonce prefixes `N₁ = N[0:16]` are queried — a repeated `N₁` is the same
+point, not a new query — and only in the nonce direction, from the derivation. The
+attacker-chosen commitment games do **not** use A2: their keys are chosen, which is why they are
+stated under A6 instead.
 
-*Status*: assumed in this collision/preimage form — the minimum the target commitment needs (the
-key is the only secret input in this direction). It is stated separately because the composition
-uses it in a direction A2 does not cover. The target commitment's Poisson split (existence
-`≈0.63`, exactly one `≈0.368`) is quoted for intuition under the random-function model; the
-conservative statement the per-candidate bound supports is an expected number of second keys
-`≤1` over the whole key space, and that is the claim.
+**A2′ (hidden-key subkey preimage resistance of the derived map — `v0.3`).** Let `K*` be
+uniformly random and unknown to the adversary, and let `N₁` be the 128-bit nonce prefix of the
+ciphertext under attack. For an adversary making `q` offline evaluations of the derived map
+`K ↦ HC(K, N₁)`,
+
+```
+Pr[∃ K′ ≠ K* : HC(K′, N₁) = HC(K*, N₁)] ≤ q/2^256,
+```
+
+and against `Q` hidden keys (the multi-key setting of §3) `≤ q·Q/2^256`. This one hidden-key
+search statement is what the target commitment and Thm 4's key-guess term use.
+
+Three things are deliberately **not** assumed, because nothing in the composition uses them:
+
+* **No collision half.** The attacker-chosen key route *is* a collision in this map, but it is
+  charged by A6's `D` instance (Theorem 5's `δ_D`, the 256-bit subkey collision at `2^128`), so
+  A2′ says nothing about collisions. An earlier draft assumed both halves; the collision half was
+  redundant with A6.
+* **No adversarially chosen target.** The target game hides `K*`, so the value to be hit is the
+  hidden key's subkey. A statement about *chosen* target values is strictly stronger and is not
+  used here. (The one chosen-key target statement the document does use is on the *tag* map —
+  A7's tag instance below — and it is dominated.)
+* **No other `(key, nonce)` point.** Only the map the construction evaluates at the game's nonce
+  prefix enters the bound; nothing is claimed about other nonces or about arbitrary keys.
+
+A2 does **not** imply it, and the separation is sharper than the older alias argument: with a
+public permutation `P`, the family `G(K, N) = P(K ⊕ N)` is a permutation in `N` for random `K` —
+a PRF up to `q²/2^{n+1}` — yet one inversion of `P` recovers `K*` from a single derived value, so
+even a *bijective* key-direction map can be trivially invertible. `tools/assumption_separation.py`
+runs both families (the alias one still shows that the dropped collision half was public).
+
+*Status*: assumed in this hidden-key preimage form — the minimum the target commitment needs, and
+narrower than the earlier collision-and-preimage statement in all three ways above. The
+per-candidate figure is `2^-256`, so over the whole `2^256` key space the expected number of
+second keys is `≤ 1`; the random-function model's Poisson split (existence `≈0.63`, exactly one
+`≈0.368`) is quoted for intuition, and that expected-count statement is the claim. It is stated
+separately because the composition uses this map in a direction A2 does not cover.
 
 **A3 (keyed BLAKE3 is a PRF).** For a uniformly random key `k`, the map `x ↦ B3(k, x)` with
 the 65-byte output the tag consumes is indistinguishable from a uniformly random function into
@@ -199,21 +237,31 @@ between internal nodes and the root), not a theorem, and tree hashing does not i
 Merkle–Damgård PRF proofs. There is no attack; there is also no proof, and this is the
 place where the whole construction is most exposed to future cryptanalysis.
 
-**A3′ (the B3 material map in the key direction — `v0.4` only).** For every fixed nonce `N`,
-the map `K ↦ (B3(K, DOM_KIN‖N, 32), B3(K, DOM_KOUT‖N, 32), B3(K, DOM_SEED‖N, 32))` is
-collision- and preimage-resistant: a candidate key hits a given 512-bit pair with probability
-`≈2^-512` and the 768-bit triple with `≈2^-768`. This is the direct analogue of A2′ for BLAKE3,
-and **A3 does not imply it**: A3 is a PRF statement in the *input* direction for a uniformly
-random key, while A3′ is a key-direction statement for a fixed input. The same alias
-construction separates them (§2.3): alias two keys in a random function, which leaves the
-input-direction marginal a random function but makes the key-direction collision public; a
-fixed-value variant separates the preimage part.
+**A3′ (hidden-key material preimage resistance of the B3 derived map — `v0.4`/`v0.5`).** Let
+`K*` be uniformly random and unknown, and let `N` be the nonce of the ciphertext under attack.
+For `q` offline evaluations of the derived map
+`K ↦ (B3(K, DOM_KIN‖N, 32), B3(K, DOM_KOUT‖N, 32), B3(K, DOM_SEED‖N, 32))`,
 
-*Status*: assumed for `v0.4`'s **target commitment** and for Thm 4′'s key-guess term; it is not
-used by the tag PRF, which rests on A3 alone. It is not a new primitive — BLAKE3 is already the
-tag's primitive — but it is a separate assumption in the key direction, and it takes exactly the
-place A2′ occupies in `v0.3`. `v0.4` therefore does **not** eliminate the key-direction
-assumption class; it moves it from HChaCha20 to BLAKE3. What it eliminates is the HChaCha20
+```
+Pr[∃ K′ ≠ K* : (k_in′, k_out′) = (k_in, k_out)]            ≤ q/2^512   (empty ciphertext)
+Pr[∃ K′ ≠ K* : (k_in′, k_out′, enc_seed′) = (k_in, k_out, enc_seed)] ≤ q/2^768   (material route)
+```
+
+with the same three omissions as A2′: no collision half (A6's `D` charges the attacker-chosen key
+route at 512/768 bits), no adversarially chosen target, and no other nonce. A non-empty
+ciphertext also has the chosen-key tag route (`2^-520` per candidate — A7's tag instance below),
+which is dominated.
+
+A3 does **not** imply it — A3 is an input-direction PRF statement for a uniformly random key,
+while this is a key-direction search statement at a fixed input — and the same `P(K ⊕ m)` family
+separates them (`tools/assumption_separation.py`). This is the direct analogue of A2′ for
+BLAKE3, narrowed in the same three ways.
+
+*Status*: assumed for the **target commitment** and Thm 4′'s key-guess term; it is not used by the
+tag PRF, which rests on A3 alone. It is not a new primitive — BLAKE3 is already the tag's
+primitive — but it is a separate assumption in the key direction, and it takes exactly the place
+A2′ occupies in `v0.3`. `v0.4` therefore does **not** eliminate the key-direction assumption
+class; it moves it from HChaCha20 to BLAKE3 and narrows it. What it eliminates is the HChaCha20
 primitive (A2 and A2′) entirely.
 
 **A4 (the encodings are injective).** The map `(N, A, M) ↦ DOM_PRE ‖ N ‖ ⟨|A|⟩₆₄ ‖ ⟨|M|⟩₆₄ ‖ A ‖ M`
@@ -229,8 +277,10 @@ The commitment adversary outputs the keys and contexts it uses, so it knows ever
 secret-key PRF statement applies. What Theorem 5 needs is that each map it collides is
 collision-resistant as a *public* function: the inner digest `I` (256 bits), the 65-byte tag
 `R` (bounded by its 512-bit root output block; the direct 520-bit collision is smaller), the
-derived/keystream material `D` (the 256-bit HChaCha20 subkey, or the 512-bit block-0 collision
-that contains the keystream/KDF conditions), and — for CMT-3 — the **joint outer map**
+derived triple `D(c) = (k_in(c), k_out(c), enc_seed(c))` (in `v0.3` all three values are the
+256-bit `subkey`'s output, so a `subkey` collision implies `D`; the 512-bit block-0 event — equal
+`(k_in, k_out)` — is the alternative route, and equal keystreams/derived keys are a *consequence*
+of `D`, not a separate object), and — for CMT-3 — the **joint outer map**
 `O(c) = (k_out(c), I(c))` (512 bits). For a `q`-evaluation adversary, in the ideal model
 
 ```
@@ -257,8 +307,10 @@ and the **`O` collision resistance — which only CMT-3 uses — is assumed only
 different `enc_seed`**. That is a strictly smaller event than "all `O` collisions": an
 `enc_seed`-equal `O`-collision is CMT-1, not CMT-3 (the lemma tool checks that direction). The
 excluded subset is a `2^-256` fraction of the `2^-512` per-pair event, so `δ_O ≤ q²/2^513`
-stands. The tag map `R` is also used by CMT-1, so it stays stated over all pairs; the CMT-3
-`R` event is the subset with different `enc_seed`, covered a fortiori by that bound.
+stands. The tag map `R` is also used by CMT-1, so it stays stated over all pairs; write `R_≠` for
+its different-`enc_seed` subset, the only part CMT-3 uses. `R_≠ ⊆ R`, so
+`δ_{R_≠} ≤ δ_R ≤ q²/2^513`: CMT-3's bound charges the larger event and remains valid, while
+CMT-1's unaffected.
 
 *Status*: assumed in the chosen-key collision form (the adversary knows the key); the random-key
 PRF statements above do not
@@ -294,14 +346,44 @@ bound at `2^256`
 (§4.5), so A7 is not needed for the security statement; it is kept because the separation is
 real and because it is the property an alternative lower-bound route would use.
 
-**A5 (standard model).** No related-key, nonce-respecting-only, or quantum-model claims are made
-here except where §6 or §8.1 states them explicitly. The single-level construction also
+**The one A7-shaped statement the document does use (the tag instance).** In the *target* game
+the adversary may test candidate keys offline against the published tag, so a candidate whose
+derived material does not match the hidden key's can still be accepted if its own tag computation
+hits the given 65-byte `T`. That event is a chosen-key preimage of the *tag map* at the game's
+`(N, A, C, T)` — write it **A7-tag**: for adversarially chosen keys, the probability that a
+candidate's tag equals `T` with different material is `≤ 2^-520` per candidate. It is the only
+chosen-key target statement anywhere in this document, it is dominated by the `2^-256` material
+route (`2^-264` expected over the key space), and no attacker-chosen game uses it. Without it the
+honest statement of the target bound is "`2^-256` per candidate *plus* the tag-hit route"; with
+it, the `2^-256` figure stands as written.
+
+**A5 (standard model, with the quantum rows pinned to their own model).** No related-key or
+nonce-respecting-only claims are made here. The classical bounds are stated in the standard model
+with classical oracle access to the primitives. The two quantum rows are stated in the **quantum
+random-oracle model** — the adversary may query the idealized primitive in superposition — because
+that is the model in which Grover (`2^128` on the 256-bit key) and BHT (`≈2^85` collisions in a
+256-bit state, and it additionally needs large quantum-addressable memory) are the bounds. The two
+models are not combined: a quantum row is the quantum-oracle bound for the same event, not a claim
+that the classical `q²` terms carry over, and no reduction in this document mixes them. No
+post-quantum claim is made for the wide tag (§4.5 explains why the 256-bit state caps the quantum
+collision bound regardless of tag width). The single-level construction also
 declared one *correlation* — the master key both keyed the tag derivation and appeared in the
 tag's input — as L3.6. The two-level tag removes it (NMAC-shaped) and no
 hash message contains the master key, so the tag/encryption assumptions are A1–A4; the target
 key-commitment statements additionally use A2′; the attacker-chosen commitment games use A6,
 including its `O`-instance A6⁺ (Theorem 5). §2.1 keeps L3.6 and its separation as the
 record of *why* that revision was made.
+
+**Multi-key and multi-target — stated once, so no theorem has to hide it.** A1–A3 are single-key
+statements ("for a uniformly random key"); A2′/A3′ already carry their multi-key forms
+(`q·Q/2^256`; `q·Q/2^512` or `q·Q/2^768`); A6 is per key, because the commitment games output the
+keys themselves. The `Q`-device figures in §3's multi-key section are the standard union bound over
+independent keys — `Adv_multi ≤ Q·Adv_single` — applied to the theorems as written, not a separate
+assumption: no reduction crosses keys. The multi-*target* direction (an adversary content to break
+any one of `Q` keys pays `2^256/Q`) is a cost statement about key search, not an assumption, and
+it is why the README quotes a per-key strength. Collision/birthday terms do not divide by `Q`:
+they too are per key, because a cross-key tag collision derives different keystreams (§3's
+multi-key section), so `Q` multiplies the `q²/2^257` term rather than dividing it.
 
 ### 2.1 The assumption tree, layer by layer
 
@@ -356,7 +438,10 @@ L3  primitive-level conjectures -- each one a statement about an object, not a m
      |         map from the full compression input to its 64-byte output is
      |         indistinguishable from a random function, jointly over distinct
      |         tweaks. At a fixed tweak this is the message-block PRF; the joint
-     |         statement is what the tree and XOF reductions use (see below)
+     |         statement is what the tree and XOF reductions use (see below).
+     |         Assumed only on the reachable tweak set of this construction --
+     |         chunk counters <= 2^29, XOF counters <= 1, keyed-mode flags
+     |         (scope paragraph below; checked by tools/reachable_tweaks.py)
      |-- L3.4  the BLAKE3 tree preserves PRF-ness: the root node's output is a PRF
      |         [reduced to L3.3 + Lemma T in §2.1; a proof sketch, this document's own]
      |-- L3.5  the BLAKE3 XOF keeps that property past the first output block
@@ -385,22 +470,22 @@ proofs, different bounds and different failure modes, so a construction that use
 both. (XChaCha20 needs both, which is why the pair is standard practice rather than a
 corollary of anything.)
 
-**Why A2 does not imply A2′ — a separation, not only a caveat.** The A2′ text says A2 does not
-imply it; here is the counterexample. In the random-function model let `H` be a random function
-`{0,1}^256 × {0,1}^128 → {0,1}^256` and fix two distinct keys `k0 ≠ k1`. Define
-`G(k, n) = H(k, n)` for `k ≠ k0` and `G(k0, n) = H(k1, n)` for all `n`. For a uniformly random
-key `K`, `G(K, ·)` is a random function: the alias only doubles the probability of the single
-function `H(k1, ·)`, so the nonce-direction PRF advantage is at most `2^-256` over the ideal (the
-statistical distance of the marginal). But `G(k0, n) = G(k1, n)` for every `n`; the key-direction
-collision `(k0, k1)` is public and found with probability 1, so `G` fails A2′. Replacing
-`H(k0, ·)` by a fixed value instead separates the preimage part: the value is hit trivially while
-the nonce-direction PRF is unchanged up to `2^-256`. Hence no black-box reduction from A2 to A2′
-exists, and the target commitment's `≈2^-256`-per-candidate bound is a genuine extra assumption,
-not a consequence of XChaCha20's standard nonce-direction PRF. The v0.4 alternative in §4.11
-removes A2′ — and A2 — by deriving the tag/keystream material from `K` directly, and is
-implemented behind the opt-in `v04` feature; but it replaces the key-direction assumption with
-**A3′**, the same statement on BLAKE3 (the alias separation above applies to B3 unchanged), so
-the assumption class persists and the default `v0.3` keeps the HChaCha20 form.
+**Why A2 does not imply A2′ — a separation, not only a caveat.** A2′ is the hidden-key subkey
+preimage statement of §2, and A2 does not imply it. The sharpest counterexample needs no planted
+collision at all: let `P` be a *public* permutation on `n` bits and define `G(K, N) = P(K ⊕ N)`.
+For a uniformly random `K`, `N ↦ G(K, N)` is a permutation of the nonce space — a PRP, hence a
+PRF up to `q²/2^{n+1}` — so A2 holds. But the key direction is the same permutation: from one
+derived value `v = G(K*, N₁)` the adversary computes `K* = P^{-1}(v) ⊕ N₁` in a single public
+inversion. So a *bijective* key-direction map gives no one-wayness at all, and no black-box
+reduction from A2 to A2′ exists. The older alias construction (`G(k0, ·) = G(k1, ·)`, with the
+nonce-direction marginal a random function up to `2^-256`) still shows that the *collision* half
+the document used to assume is public — which is why that half is now dropped and the
+attacker-chosen key route is charged by A6's `D` instance instead. `tools/assumption_separation.py`
+runs both families. The v0.4 alternative in §4.11 removes A2′ — and A2 — by deriving the
+tag/keystream material from `K` directly, and is implemented behind the opt-in `v04` feature; but
+it replaces the key-direction assumption with **A3′**, the same hidden-key preimage statement on
+BLAKE3's derived map (the same `P(K ⊕ m)` separation applies), so the assumption class persists —
+narrowed in the same three ways — and the default `v0.3` keeps the HChaCha20 form.
 
 **Why L3.4 is not inherited from Merkle–Damgård results.** There are real theorems that an
 iterated hash built from a PRF compression function is a PRF — Bellare–Canetti–Krawczyk for
@@ -431,8 +516,9 @@ structural and one primitive-level.
 * **Theorem (L3.4, from L3.3 + Lemma T).** For a uniformly random key `k`, `M ↦ root_output(k, M)`
   is a PRF, with loss `q_c · Adv^{L3.3} + q_c²/2^257`, where `q_c` is the number of compression
   calls whose chaining value is *not* the master key (the cascade blocks of each chunk after its
-  first) plus the tree height (a conservative count for the parent levels): for `MAX_MSG_SIZE`,
-  `q_c ≤ MAX_MSG_SIZE/64 + depth ≤ 2^32 + 28`.
+  first) plus the tree height (a conservative count for the parent levels): for the largest input
+  (`2·MAX_MSG_SIZE + 48` bytes, since `A` and `M` are each capped at `MAX_MSG_SIZE` and the head
+  adds 48), `q_c ≤ (2·MAX_MSG_SIZE + 48)/64 + depth ≤ 2^33 + 28`.
   *Proof sketch (hybrid, bottom-up).* (1) The first block of every chunk and every parent compress
   with the master key as the chaining value; by Lemma T their inputs are at distinct points — the
   first blocks by the chunk `counter` and `CHUNK_START`/`CHUNK_END`, the parents by their message
@@ -464,6 +550,29 @@ already separates by counters and flags, so this is the same primitive conjectur
 form, not an extra assumption. `tools/tweak_separation.py` is the finite witness of the
 separation between the two statements; it says nothing about BLAKE3 itself.
 
+**Reachable tweaks — the scope L3.3 is assumed on.** The statement is needed only for the tweaks
+keyed BLAKE3 actually emits in this construction, and the assumed set is strictly smaller than the
+full `(block, counter, block_len, flags)` domain:
+
+* **`counter`.** The inner hash's input is a 48-byte head plus `A ‖ M`, and each of `A` and `M`
+  is separately bounded by `MAX_MSG_SIZE`, so the largest keyed-BLAKE3 input is
+  `2·MAX_MSG_SIZE + 48 = 2^39 + 48` bytes: at most `2^29` chunks, i.e. chunk counters `≤ 2^29` —
+  a tiny fraction of the 64-bit counter field. Parent nodes use counter 0; the root XOF output
+  block is 0 or 1 (65-byte tag) and 0 only for the 44-byte KDF and the 32-byte material/digest. No
+  reachable input has a chunk counter above `2^29`, and no XOF counter above 1.
+* **`block_len`.** 64 for every block except the last of a chunk, which is shorter; zero-length
+  inputs are never hashed (every input carries an 8-byte domain prefix).
+* **`flags`.** `KEYED_HASH` combined with the positional bits the tree emits — `CHUNK_START`,
+  `CHUNK_END`, `PARENT`, `ROOT` — so at most 16 values; the unkeyed-mode flags are unreachable.
+* **`block`.** The message block, which L3.3 ranges over anyway. The domain prefixes
+  (`DOM_PRE`/`DOM_TAG`/`DOM_ENC`, and `DOM_KIN`/`DOM_KOUT`/`DOM_SEED` in `v0.4`/`v0.5`) are message
+  bytes, not tweak bits, and the three call shapes differ in their message.
+
+So nothing is assumed for chunk counters `> 2^29`, XOF counters `≥ 2`, or flags outside the
+keyed-mode set. `tools/reachable_tweaks.py` re-derives this set from the source constants
+(`MAX_MSG_SIZE`, `TAG_LEN`, the 44-byte KDF and 32-byte digests) and fails if a future change
+widens it, so the scope cannot drift silently (§7).
+
 So L3.4 is **not a separate primitive conjecture**: it is L3.3 applied to a tree, with Lemma T as
 the only construction-specific input. The non-redundancy table in §2.3 is consistent with this and
 not contradicted by it — it shows L3.3 *alone* does not imply L3.4, because a *different* root
@@ -477,8 +586,8 @@ document's* argument, not a cited or peer-reviewed theorem — BCK covers sequen
 says nothing about a tree, so what is offered is a proof sketch with its kernel named (Lemma T);
 the nodes stay on the conjecture list until an independent party checks the sketch. Second, the
 loss counts the chunk's later blocks (the cascade) and the parent levels: `q_c` calls, not a
-single advantage and not merely the tree height. At `q_c ≈ 2^32` the term is `2^-224` and the CV
-birthday `2^-193`, both negligible next to the tag's `2^128` collision, so the qualitative
+single advantage and not merely the tree height. At `q_c ≈ 2^33` the term is `2^-223` and the CV
+birthday `2^-191`, both negligible next to the tag's `2^128` collision, so the qualitative
 reduction and the headline are unchanged; an earlier count of `depth` missed the sequential
 blocks. The irreducible primitive conjectures are therefore **L3.1, L3.2 and L3.3**; L3.4 and
 L3.5 are reductions, and A4 is proved outright.
@@ -602,15 +711,15 @@ was treated as a real assumption and why `v0.3` removed it rather than keeping i
 structure is known in BLAKE3. A4 (the encoding) is not a conjecture: it is proven in §4.4.
 
 **The honest bottom line.** Every tag/encryption claim in this document rests on **L3.1, L3.2
-and L3.3**; the target key-commitment statements additionally rest on **A2′**, the key-direction
-collision/preimage assumption in §2, and the attacker-chosen commitment games on **A6**, the
+and L3.3**; the target key-commitment statements additionally rest on **A2′**, the hidden-key
+subkey preimage statement of §2, and the attacker-chosen commitment games on **A6**, the
 collision-resistance assumption on the maps those games collide (the adversary knows the key).
 There is no proof of
 any of them, and no test in this
 repository — or any other — can establish them, because they are statements about the
 infeasibility of computation. What the remainder of the document does is make sure that *nothing
 else* is assumed. Three irreducible PRF conjectures — one per primitive — plus A2′
-(key-direction collision/preimage) and A6 (chosen-key collision resistance over the maps used,
+(hidden-key key-direction preimage) and A6 (chosen-key collision resistance over the maps used,
 including the 512-bit joint outer map `O`) are the assumptions; A2′ and A6 are not PRF
 conjectures, but they
 are primitive-family assumptions and are listed
@@ -689,8 +798,9 @@ separation needs to be when the two statements are about different objects:
 | L3.3 (keyed compression is a PRF) | L3.4 (the tree preserves it) | keep BLAKE3's compression, change only the *root's input assembly* so that half of the left chaining value is ignored: the compression is still a PRF, but two messages differing in the ignored half have identical roots *deterministically*, and no PRF does that. So L3.3 **alone** does not give L3.4 — but L3.3 + Lemma T does (§2.1): the separated object is precisely one where Lemma T fails, and BLAKE3's own assembly is one where it holds |
 | L3.3 | L3.5 (the XOF keeps it past block 1) | keep the compression and the tree, define output block `i ≥ 1` as a constant: the first block is still a PRF and the tree is untouched, while the multi-block output carries no input-dependence at all. Again L3.3 alone does not give it, but with the output counter in the compression input (BLAKE3's own assembly) the blocks are distinct points and §2.1 reduces it |
 | L3.3 | L3.6 (the composed tag map is a PRF) — **the row that motivated `v0.3`** | the grep-the-key hash of §2.1: `B3'(k, x) = 0` if `k` occurs in `x`, else `B3(k, x)`. L3.3 holds up to `|x|·2^-256` per query, and for the **key-dependent-input shape** (`K ↦ B3'(K, P ‖ K ‖ S)`) the composed map is the constant zero function. It does *not* reach the `v0.2` map (`B3'(D(K,N), P ‖ K ‖ S)`), where the value keying the hash does not occur in the message; that gap rests on §2.1's reduction-impossibility argument. This is why the two-level tag exists: it removes the key-dependent-input shape rather than assuming the composed map is a PRF |
-| A2 (nonce-direction PRF) | A2′ (key-direction collision/preimage) | alias two keys in a random function: `G(k0, n) = G(k1, n)` for two distinct `k0, k1`. The nonce-direction marginal is a random function up to `2^-256` (the alias only doubles one function's mass), while the key-direction collision `(k0,k1)` is public and found with probability 1; a fixed-value variant separates the preimage part. §2.1's separation; `tools/assumption_separation.py` |
-| A3 (input-direction PRF) | A3′ (key-direction collision/preimage, `v0.4`) | the same alias construction with `B3` in place of `HC`: alias two BLAKE3 keys so the input-direction marginal is a random function up to `2^-256`, while the key-direction collision is public; the fixed-value variant separates the preimage part. This is why `v0.4`'s target commitment still needs an assumption and why A3 alone does not imply it. `tools/assumption_separation.py` models the shape; the argument is the §2.1 one |
+| A2 (nonce-direction PRF) | A2′ (hidden-key subkey preimage) | let `P` be a public permutation on `n` bits and set `G(K, N) = P(K ⊕ N)`: for random `K` the nonce-direction map is a permutation (a PRF up to `q²/2^{n+1}`), yet `K* = P^{-1}(v) ⊕ N₁` recovers the hidden key from one derived value, so a bijective key direction is no one-wayness at all. The older alias family (`G(k0, ·) = G(k1, ·)`, nonce-direction marginal random up to `2^-256`) shows the *collision* half — no longer assumed — was public. §2.1's separation; `tools/assumption_separation.py` |
+| A3 (input-direction PRF) | A3′ (hidden-key material preimage, `v0.4`/`v0.5`) | the same public-permutation family with `B3` in place of `HC`: `G(K, m) = P(K ⊕ m)` is a permutation in `m` for random `K`, and one inversion of `P` recovers the hidden key from a single derived value. This is why `v0.4`'s target commitment still needs an assumption and why A3 alone does not imply it. `tools/assumption_separation.py` models the shape; the argument is the §2.1 one |
+| A6's `D` instance (collisions in the derived map) | A2′/A3′ (hidden-key preimage of the same map) | the same public-permutation family: `K ↦ P(K ⊕ N₁)` is a *bijection*, so it has no collisions at all — the `D` instance holds vacuously — and yet one inversion of `P` recovers the hidden key, so the preimage statement fails. Collision resistance of the derived map therefore does not give its hidden-key one-wayness; the two halves that used to sit inside one assumption are separate statements, and only the second is the target game's. (The converse direction is not claimed: a *public* collision pair does hand the adversary a `2^-255` hidden-key shortcut, so a broken `D` instance costs a factor 2 on A2′, which is why the collision half was redundant with A6 rather than with A2′) |
 | A6 on the marginals (`I`) | A6 on the joint outer map `O` (A6⁺) | a family whose two marginals are collision-resistant but whose pair map is aligned: `O(c) = (H(c), H(c))` (or an `H` collision made an `O` collision), so the joint birthday is `2^(n/2)` while each marginal matches its ideal rate. The marginal instances hold, the `O`-instance does not. `tools/joint_collision_separation.py` is the finite witness; the two statements are instances of the *same* A6 property on maps of different width, which is why A6 lists `O` explicitly rather than implying it from `I` |
 | any of L3.1–L3.3 | any other | different objects: they are statements about three different primitives, so nothing follows in either direction, and the document cites each only for the layer that uses it |
 
@@ -767,7 +877,8 @@ PRF/collision accounting,
 Adv^{tag}(q) ≤ Adv^{A2} + Adv^{A1} + (q_c+1)·Adv^{A3} + q(q-1)/2^257,
 ```
 
-where `q_c` bounds the compression calls in the inner tag's BLAKE3 tree (L3.4; `≤ 2^32+28`) and
+where `q_c` bounds the compression calls in the inner tag's BLAKE3 tree (L3.4;
+`≤ (2·MAX_MSG_SIZE + 48)/64 + depth ≤ 2^33+28`) and
 the outer tag contributes one more A3 call; `q(q-1)/2^257` is that worst-case (repeated-nonce)
 upper bound; it is the same
 inner-digest collision that appears in Thm 4. The outer 520-bit collision term `q²/2^521` is
@@ -819,7 +930,8 @@ they are stated separately:
   key-search level; a game that requires the adversary to output one key different from `K₁`
   without being given `K₁` wins with `E[N/(1+N)] = e^-1 ≈ 0.368`. (The
   *pure tag-collision* route — a candidate whose `subkey` misses and whose computation still
-  lands on the published `T₁` — is `2^-520` per candidate and is dominated by it. An earlier
+  lands on the published `T₁` — is `2^-520` per candidate under A7's tag instance in §2 (a
+  chosen-key preimage of the tag map) and is dominated by the subkey route. An earlier
   revision of this bullet quoted that one alone, as
   `2^-520` per candidate and `≈ 2^-264` over the key space; §4.5 carries the correction.)
   Neither route is moved by the chaining-value
@@ -941,7 +1053,7 @@ Adv^{auth} ≤ 2·Adv^{A1} + Adv^{A2} + (q_c+2)·Adv^{A3} + q·2^-256 + q·2^-52
 ```
 
 where `q` bounds the adversary's oracle queries, `q_c` bounds the compression calls in the tag's
-inner BLAKE3 tree (`≤ MAX_MSG_SIZE/64 + depth ≤ 2^32 + 28`), and each `Adv` is the *multi-query*
+inner BLAKE3 tree (`≤ (2·MAX_MSG_SIZE + 48)/64 + depth ≤ 2^33 + 28`), and each `Adv` is the *multi-query*
 PRF advantage of the corresponding assumption (each is already defined for a polynomial query
 bound). `Adv^{A1}` is the ChaCha20 term, charged **twice** — the key-material block function
 (Thm 1, hop 1) and the message keystream (hop 4) — and `Adv^{A2}` is the HChaCha20 term of the
@@ -954,7 +1066,7 @@ MRAE security is the pair.
 The two forgery routes differ, and the larger is the *key guess*: a decryption
 query can be computed **offline under a guessed key** `K′`, and it is accepted whenever `K′`'s
 256-bit `subkey` is the real one — `≈ 2^-256` per query, the same event as Thm 2's commitment
-bullet (§3, §4.5; the `subkey` reproduction is the key-direction assumption A2′) — while the
+bullet (§3, §4.5; the `subkey` reproduction is the hidden-key assumption A2′) — while the
 alternative is a **fresh-tag guess** at `2^-520` (a PRF output hit directly, at a point
 determined by the guessed `T` itself). The displayed bound keeps both routes, `q·2^-256` and
 `q·2^-520`; the fresh-tag term is dominated and may be omitted. Printing
@@ -964,8 +1076,8 @@ headline is unaffected: it is the minimum of the two, `min(2^256 key search, 2^5
 2^256`, and the key-guess route is a key search.
 
 The bound uses `(q_c+2)·Adv^{A3}` and `q²/2^257`: the inner tag's tree contributes `q_c`
-compression calls (L3.4), the outer tag and KDF one each, and `q_c ≤ 2^32+28` puts that term at
-`2^-224`, far below the tag's `2^-129` collision at `q = 2^64`. `q²/2^521` would treat the 65-byte tag as 65 independent
+compression calls (L3.4), the outer tag and KDF one each, and `q_c ≤ 2^33+28` puts that term at
+`2^-223`, far below the tag's `2^-129` collision at `q = 2^64`. `q²/2^521` would treat the 65-byte tag as 65 independent
 random bits, which §4.5 shows it is not; `Adv^{L3.6}` would price the single-level tag's extra
 assumption, which the two-level tag removes. Neither change lowers anything that was not already
 lower: the `q²/2^257` term is `2^-129` at `q = 2^64`.
@@ -1017,7 +1129,7 @@ lower: the `q²/2^257` term is `2^-129` at `q = 2^64`.
 
 *Where each assumption enters:* A1 in the keystream (hop 4) and in the key material (hop 1);
 A2 in the subkey (hop 1); A3 in the tag (hop 2, twice — the two-level cascade) and in the
-per-message key derivation (hop 3). **A2′** is the key-direction preimage assumption behind the
+per-message key derivation (hop 3). **A2′** is the hidden-key subkey preimage assumption behind the
 `q·2^-256` key-guess/commitment term; it is not used by the tag PRF itself. There is no L3.6
 hop: the tag's two hashes have no secret in their messages, so hop 2 is the ordinary cascade.
 A4 is needed for the *statement* of the game (that the encoded input defines the
@@ -1448,12 +1560,13 @@ the object it hangs from is 256-bit: a second key succeeds by reproducing the 25
 with probability `≈ 2^-256` per candidate, so a full enumeration of the `2^256`-key space expects
 `≈ 1` second key (existence `≈ 0.63`; a one-output game `≈ 0.368`, Thm 2) — key-search level. The *pure tag-collision* route — a
 candidate whose `subkey` misses yet whose tag computation still lands on the given tag — is
-`2^-520` per candidate and is dominated by it (a tag
+`2^-520` per candidate under A7's tag instance (§2) and is dominated by the subkey route (a tag
 *guess* is the `2^520` search; a key search cannot run more trials than there are keys).
 
 **Consequently, the numbers are these, and the pair (target, birthday) is now written out
 wherever the distinction matters. All of the classical bounds still carry at least 128 bits of
-margin** (the model-dependent BHT row below is the one exception, at ≈`2^85`).
+margin** (the BHT row below is the one exception: ≈`2^85` in the quantum random-oracle model
+pinned in A5, not a classical bound).
 
 | Event | Bound |
 | --- | --- |
@@ -1464,7 +1577,7 @@ margin** (the model-dependent BHT row below is the one exception, at ≈`2^85`).
 | **Attacker-chosen commitment game** (CMT-1/CMT-3 as the literature writes them — the adversary *outputs* both keys, both messages and `(C,T)`) | **two of its three routes are priced at `2^128`, both with identical plaintexts**: the *key* route (a `subkey` collision gives equal `k_in`/`k_out`/`enc_seed`) and the *AAD-context* route (an inner-digest collision under a fixed key and nonce gives equal `T`, and the KDF takes `T` rather than the context, so equal keystreams too). Both completions are immediate. A nonce change is **not** this route: it re-derives the keys and is hashed into `X`, so a second nonce must match the tag, and a subkey collision alone does not complete. The **different-message** route — the salamander — is **priced by construction at `≈ 2^256`; Theorem 5's refined bound is `q²/2^512` (the joint 512-bit outer-input collision plus the 512-bit tag), so the route is tight up to constants under A6⁺**: it needs `KS₁ ≠ KS₂`, so two keys, but the cheapest construction this document can find never searches the tag space — equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`, which ≈`2^256` candidates hit. See "The two commitment games" below |
 | Exhaustive key search | `2^256` |
 | Quantum: Grover on the key | `2^128` |
-| Quantum: BHT collision finding on the 256-bit state | ≈`2^85` — model-dependent (it needs large quantum memory), and a property of *any* 256-bit state, SHA-256's collisions included; see the note below |
+| Quantum: BHT collision finding on the 256-bit state | ≈`2^85` — quantum random-oracle model (A5; it also needs large quantum memory), and a property of *any* 256-bit state, SHA-256's collisions included; see the note below |
 
 **The two commitment games, kept apart — and the one priced by construction rather than by a
 bound.** Two different games are both called "commitment", and they do not share a number. Putting
@@ -1481,7 +1594,8 @@ game's number either.
   whole key space expects `≈ 1` second key (existence `≈ 0.63`; a one-output game `≈ 0.368`) — key-search level. This is the
   number in Thm 2's commitment bullet, in the table above, and in the README's security table.
   What the wide tag prices in this game is only the *pure tag-collision* route (`2^-520` per
-  candidate), which the `subkey` route dominates above 256 bits; below 256 bits the tag itself
+  candidate, A7's tag instance in §2), which the `subkey` route dominates above 256 bits; below
+  256 bits the tag itself
   becomes the binding object, which is why the width is not free to shrink (§4.10, and Thm 2's
   commitment bullet on the derivation route).
 * **The *attacker-chosen* game — this is what the literature's CMT-1/CMT-3 are.** Those games are
@@ -1547,8 +1661,8 @@ instance, which is where a reader looking for "what would settle it" should go.
   digest and the tag. So the attempt succeeds with probability `≈ 2^-256`, and enumerating the whole
   `2^256` key space expects **`≈ 1` second key** (existence `≈ 0.63`; a one-output game `≈ 0.368`) — key-search level, the same
   tier as the context route above. The *pure tag-collision* route — a candidate whose `subkey`
-  misses and whose tag nonetheless lands on the published one — is `2^-520` per candidate, and
-  the `subkey` route dominates it. A 32-byte tag
+  misses and whose tag nonetheless lands on the published one — is `2^-520` per candidate under
+  A7's tag instance (§2), and the `subkey` route dominates it. A 32-byte tag
   would raise the expectation from `≈ 1` to `≈ 2` and change nothing else; it is *not* the
   `2^256 · 2^-256 ≈ 1` non-committing failure the SIV literature is about. So the earlier rationale
   reached the right *decision* — a tag must not be short enough for its own guess route to become
@@ -1632,7 +1746,8 @@ that is exactly how such things get lost.
 ### 4.9 What the composition does **not** introduce
 
 The tag and encryption reduction uses A1–A4. The target key-commitment and Thm 4's key-guess
-forgery term additionally use **A2′**, the key-direction collision/preimage assumption of §2;
+forgery term additionally use **A2′**, the hidden-key subkey preimage assumption of §2 (its
+collision half is not used — A6's `D` instance charges the attacker-chosen key route);
 that is a real extra assumption, not a consequence of A2, and it is listed rather than absorbed
 into "A1–A4". The attacker-chosen commitment games use **A6** (Theorem 5), the collision-
 resistance property of the maps the theorem collides; **A6⁺** is its 512-bit
@@ -1801,14 +1916,15 @@ C = M ⊕ ChaCha20(enc_key, enc_nonce)
 
 HChaCha20 disappears; so do A2 (L3.2) and A2′. The scheme is then keyed by BLAKE3 (A3) for all
 material and tag derivation and by ChaCha20 (A1) for the keystream; A6 covers the commitment
-games, with its `O`-instance A6⁺ for the tight CMT-3 bound, and **A3′** (BLAKE3's key
-direction, §2) takes A2′'s place for the target commitment and the key-guess forgery term. The figures below are exact in `tools/commitment_bound.py` (`--v04`):
+games, with its `O`-instance A6⁺ for the tight CMT-3 bound, and **A3′** (BLAKE3's hidden-key
+material preimage, §2) takes A2′'s place for the target commitment and the key-guess forgery term. The figures below are exact in `tools/commitment_bound.py` (`--v04`):
 
 - **Target commitment.** The binding object is the 512-bit `(k_in, k_out)` pair, because an
   **empty** ciphertext never uses `enc_seed`: a candidate `K′` with `k_in′ = k_in` and
   `k_out′ = k_out` decrypts the empty ciphertext to the empty message and reproduces the tag.
   That route is `2^-512` under A3′. A *non-empty* ciphertext also needs `enc_seed` (768
-  bits total) or a 65-byte tag collision, so its route is `2^-520` (A3′/A6); the worst case is
+  bits total) or the chosen-key tag route at `2^-520` (A7's tag instance), so its route is
+  `2^-520`; the worst case is
   the empty one. Over the actual `2^256`-key space the expected number of second keys is
   `2^256 · 2^-512 = 2^-256`, so a full sweep of the key space succeeds with probability
   `2^-256`; the per-candidate inverse `2^512` is an extrapolation **outside** the key space and
@@ -1831,7 +1947,8 @@ direction, §2) takes A2′'s place for the target commitment and the key-guess 
   `≈2^128`; CMT-3 is `≈2^256` (the joint outer-input collision under A6⁺), and the key route
   meets it.
 - **Assumption list.** A1 (ChaCha20 keystream), A3 (BLAKE3 input direction: tag and material
-  derivation), **A3′** (BLAKE3 key direction: the target commitment and the key-guess term) and
+  derivation), **A3′** (BLAKE3 hidden-key material preimage: the target commitment and the
+  key-guess term) and
   A6 (chosen-key collision resistance for the attacker-chosen games, including the joint outer
   map). The HChaCha-specific
   A2/A2′ are gone, but the key-direction assumption class is **not** eliminated — it moves from
@@ -1885,7 +2002,8 @@ collide in the tag). This is the structural change behind the new target number.
 Adv^{tag'}(q) ≤ (q_c+4)·Adv^{A3} + q(q-1)/2^257,
 ```
 
-with `q_c ≤ MAX_MSG_SIZE/64 + depth ≤ 2^32 + 28` the inner tree's compression calls (L3.4) and
+with `q_c ≤ (2·MAX_MSG_SIZE + 48)/64 + depth ≤ 2^33 + 28` the inner tree's compression calls
+(L3.4) and
 the four other A3 applications being the three material calls (Lemma V) and the outer tag. The
 `q(q-1)/2^257` term is the same repeated-nonce chaining-value collision as Thm 2: it is a
 property of the 256-bit `X`, not of the 65-byte width.
@@ -1910,7 +2028,8 @@ where `q_c` is as above and each `Adv` is a multi-query advantage. The `Adv^{A1}
 message keystream only; the key-material block that Thm 4 charges a second time is gone, because
 `V` is BLAKE3. The `q_c+5` is `q_c` (inner tree) + 1 (outer tag) + 1 (KDF) + 3 (material).
 The forgery-key-guess term improves from `q·2^-256` to `q·2^-512`: a wrong `K′` must reproduce
-the 512-bit `(k_in, k_out)` under **A3′** to make the tag check accept, not a 256-bit subkey; the
+the 512-bit `(k_in, k_out)` under **A3′** (the hidden-key material preimage statement) to make
+the tag check accept, not a 256-bit subkey; the
 private bound and the rest of the auth bound use A1/A3 only. The pure fresh-tag guess is still
 `q·2^-520` and is dominated. The headline is unchanged in the sense that key recovery is still
 `2^256`; what changed is that the *offline forgery* route moved off the key-search level.
@@ -1962,7 +2081,7 @@ same empty-message reason, as in Thm 4′. Key recovery remains `2^256`.
 
 | | `v0.3` (default) | `v0.4` (`v04` feature) |
 | --- | --- | --- |
-| Key material | A1 + A2 (+ A2′ key direction) | A3 (input direction) + A3′ (key direction, for commitment) |
+| Key material | A1 + A2 (+ A2′ hidden-key subkey preimage) | A3 (input direction) + A3′ (hidden-key material preimage, for commitment) |
 | Tag | A3 | A3 |
 | Keystream | A1 | A1 |
 | Commitment (attacker-chosen) | A6 | A6 |
@@ -1997,8 +2116,9 @@ candidate `K′` must reproduce all 768 material bits or collide in the 65-byte 
 §4.12's with one extra 32-byte field in the outer input, and the assumptions are unchanged
 (A1, A3, A3′, A6, whose `O`-instance A6⁺ gives the tight CMT-3 bound).
 
-- **Target commitment:** `2^-520` per candidate (the tag route; the 768-bit material is
-  `2^-768`), so over the `2^256` key space the expected number of second keys is `2^-264` and a
+- **Target commitment:** `2^-520` per candidate (the chosen-key tag route, A7's tag instance; the
+  768-bit material route under A3′ is `2^-768`), so over the `2^256` key space the expected number
+  of second keys is `2^-264` and a
   key-space sweep succeeds with probability `2^-264` — a `2^264` factor improvement in the
   expected count over v0.3's `≈1`, and 8 bits over v0.4's `2^-256`. The per-candidate inverse
   `2^520` is outside the key space and is not an available attack.
@@ -2120,7 +2240,7 @@ weight of the claims is visible:
    mounted with the final block held fixed.** Kills the collision bound, and with it the
    nonce-reuse story (the two-time pad stops being negligible) — this is the most attractive
    target for a practical attacker, because `2^128` is the smallest *classical* number in
-   §4.5's table (the quantum BHT row is smaller but model-dependent).
+   §4.5's table (the BHT row is smaller but only in the quantum random-oracle model, A5).
 4. **Anything that makes the target preimages cheap** — structure in BLAKE3's key-versus-message
    separation that a 520-bit tag *target* search could exploit, or the same in HChaCha20 for the
    256-bit `subkey`, which is what actually sets the key-commitment bound (§4.5). This is the
@@ -2128,10 +2248,10 @@ weight of the claims is visible:
    unpredictability one: it would say the tag map is *invertible* where the assumption list says
    only that it is *unpredictable*. (Through `v0.2` this item was paired with L3.6, which said the
    composed map was unpredictable; `v0.3` removed the composed map, so the pair is now A3 against
-   its inversion, which is the ordinary PRF-versus-preimage distinction — plus **A2′** in the
-   key direction, which is the tighter of the two and the one the target commitment row rests
-   on; `v0.4` replaces that with **A3′**, the same key-direction statement on the B3 material
-   map, so this item reaches v0.4 through A3′ rather than A2′.)
+   its inversion, which is the ordinary PRF-versus-preimage distinction — plus **A2′**, the
+   hidden-key subkey preimage statement, which is the tighter of the two and the one the target
+   commitment row rests on; `v0.4` replaces that with **A3′**, the same hidden-key statement on the
+   B3 derived material map, so this item reaches v0.4 through A3′ rather than A2′.)
 
 ### 5.3 The reduced-round experiment: running the falsifiers on the primitives themselves
 
@@ -2282,8 +2402,8 @@ missing later (L3.6, §2.1).
 conclusion as one paragraph, because it is easy to read the rest as more than it is:
 
 > Given the three irreducible primitive conjectures of §2.1 — L3.1, L3.2 and L3.3, with L3.4/L3.5
-> reduced to L3.3 there and A4 proved by inspection — plus **A2′** for the key-direction
-> commitment statements in `v0.3` (**A3′** in `v0.4`/`v0.5`), the scheme is a secure MRAE/DAE
+> reduced to L3.3 there and A4 proved by inspection — plus **A2′** for the hidden-key
+> key-direction commitment statements in `v0.3` (**A3′** in `v0.4`/`v0.5`), the scheme is a secure MRAE/DAE
 > authenticated encryption: its confidentiality and authenticity follow from those conjectures
 > by the reductions in §3, its collision-limited properties sit at `2^128`, its target key and
 > AAD commitments at `2^256` in `v0.3` (`2^-512`/`2^-256` expected in `v0.4`, `2^-520`/`2^-264`
@@ -2321,9 +2441,10 @@ a falsifier, and all three are about single primitives rather than about this sc
 | The arithmetic of Theorem 5's bounds | `tools/commitment_bound.py`: exact integer/`Fraction` recomputation of every term and crossing point; exits nonzero on a mismatch; prints the `q = 2^64 … 2^256` table |
 | The route costs are the ones Theorem 5's terms name — AAD/key at the birthday, the salamander at the inner target, and no cheaper birthday completion | `tools/commitment_search.py`: a scaled random-oracle model with `n`-bit outputs, run over independent seeds and classified per win. It measures the cost structure, not the real primitives, and is a falsifier of the route accounting rather than a lower-bound proof |
 | The assumption separation — the commitment games need collisions, not a PRF | the structural lemma itself uses no PRF hybrid, and the Z3 encoding has no indistinguishability axiom; if A3 fails without collisions, the games survive. `tools/commitment_lemma.py` is the executable form of that statement |
-| The A3 tree reduction's loss — `q_c` compression calls, not `depth` | `tools/commitment_bound.py`: exact `q_c ≤ 2^32+28`, `q_c·2^-256 ≈ 2^-224`, `q_c²/2^257 ≈ 2^-193`, both below the tag collision at `q = 2^64`; Lemma T itself is checked by `tools/tree_injectivity.py` (next rows) |
+| The A3 tree reduction's loss — `q_c` compression calls, not `depth` | `tools/commitment_bound.py`: exact `q_c ≤ 2^33+28` (the inner input is `2·MAX_MSG_SIZE + 48` bytes), `q_c·2^-256 ≈ 2^-223`, `q_c²/2^257 ≈ 2^-191`, both below the tag collision at `q = 2^64`; Lemma T itself is checked by `tools/tree_injectivity.py` (next rows) |
 | L3.3's domain is the full compression tweak, not only the message block | `tools/tweak_separation.py`: the toy family `F_c(k,b) = H(k,b) xor c` is a PRF at every fixed `c`, yet `F_1 = F_0 xor 1` for every block, so a two-query cross-counter distinguisher wins with advantage `1 − 2^-n`. The tree's chunk counters and the XOF's output counters vary the tweak, so the message-block-only statement is insufficient for L3.4/L3.5; the assumption is stated over `(block, counter, block_len, flags)`. A finite separation of the two statements, not of BLAKE3 |
-| The A2 / A2′ separation — A2 does not imply the key direction | `tools/assumption_separation.py`: the alias family's nonce-direction marginal is a random function up to `2^-key_bits`, while the key-direction collision (and the preimage variant) succeeds with probability 1; a finite model of the counterexample, not of HChaCha20 |
+| A1 and A3/L3.3 are assumed only at the reachable call sites and tweaks | `tools/reachable_tweaks.py`: re-derives the scope from the source constants — `MAX_MSG_SIZE = 2^38` is exactly `2^32` ChaCha20 blocks (largest counter `u32::MAX`), material counters `{0,1}`, inner-hash input `2^39 + 48` bytes (chunk counters `≤ 2^29`, a tiny fraction of the 64-bit field), tag XOF counters `≤ 1` and KDF/digest/material counter 0, keyed-mode flags only (`DERIVE_KEY` absent), six distinct 8-byte domain prefixes. A change that widens any set fails the check instead of silently broadening the assumption |
+| The A2 / A2′ separation — A2 does not imply the key direction | `tools/assumption_separation.py`: the public-permutation family `G(K,N) = P(K ⊕ N)` is a permutation in `N` for random `K` (so A2 holds up to `q²/2^{n+1}`) yet one inversion of `P` recovers the hidden key from a single derived value; the older alias family shows the dropped *collision* half was public. A finite model of the counterexamples, not of HChaCha20 |
 | The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (the 512-bit `(k_in, k_out)` pair, which is all an empty ciphertext needs; a non-empty one is `2^-520` via the tag), expected `2^-256` second keys over the key space; offline key-guess `2^-512` per guess (`2^-256` per key-space sweep); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; independent model + KAT in `tests/v04.rs`); `v0.3` remains the default |
 | The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-520` (the tag; the material is `2^-768`), expected `2^-264` over the key space, offline key-guess `2^-520` per guess (`2^-264` per sweep), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`, CMT-3 `2^256` (tight under A6⁺). Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
 | The reduced-round falsifiers see the structure they are meant to see, and see none at the production round counts | `tools/reduced_rounds.py` + `tools/reduced_rounds.c`: the C kernel's full-round outputs are cross-checked against an independent Python implementation before any statistic is printed (8/8 agree), and the Python HChaCha20 is anchored to the XChaCha draft's §2.2.1 vector; the positive controls are the low-round columns of §5.3 — 2^23-trial avalanches, 2^23-sample birthday counts, 2^18 preimages, and a Z3 partial-key recovery that verifies its model. Run off-CI by design: a statistical experiment on a shared runner would be a flaky gate |
