@@ -832,14 +832,19 @@ jobs:
       # `target/`), and running those executes stale code. Measured locally: three such
       # binaries failed with counts from an older revision of their own tests, which reads
       # as "the cross target is broken" and is not.
-      # `--features ultra,pure`: `pure` because BLAKE3's build script compiles C kernels
-      # for x86_64/aarch64 and needs a *target* C toolchain to do it, while this job exists
-      # to run *this crate's* code; `ultra` because it is the configuration with the most
-      # code in it and the parts of it that are architecture-sensitive -- the
+      # `--features ultra,pure,v04,v05`: `pure` because BLAKE3's build script compiles C
+      # kernels for x86_64/aarch64 and needs a *target* C toolchain to do it, while this
+      # job exists to run *this crate's* code; `ultra` because it is the configuration with
+      # the most code in it and the parts of it that are architecture-sensitive -- the
       # `from_le_bytes`/`to_le_bytes` conversions on every ChaCha20 and BLAKE3 word, 64-bit
       # chunk counters and lengths on a 32-bit `usize` -- are only reachable there. Leaving
       # `ultra` out meant the only architecture-dependent code in the crate was the only
       # code never executed on another architecture.
+      # `v04,v05` are required for a mechanical reason: `tests/v04.rs` and `tests/v05.rs`
+      # open with `#![cfg(feature = "...")]`, so without the features cargo still builds
+      # and lists two test binaries that contain no tests. The execute step's zero-test
+      # guard then fails every target -- which is exactly what it is for. Enabling the two
+      # features also executes the opt-in revisions' code on the foreign architectures.
       - name: build ${{ matrix.target }} test binaries
         run: |
           set -euo pipefail
@@ -866,7 +871,7 @@ jobs:
           # nothing is not the same as a build that produced nothing, and "count > 0" accepts
           # any non-empty parse, including a wrong one.
           CARGO_TERM_COLOR=never cargo test --locked --target ${{ matrix.target }} --release \
-            --no-run --features ultra,pure 2>&1 | tee "$work/build.log"
+            --no-run --features ultra,pure,v04,v05 2>&1 | tee "$work/build.log"
           sed -n 's/^ *Executable .*(\(.*\))$/\1/p' "$work/build.log" > "$work/executables.txt"
           count="$(grep -c . "$work/executables.txt" || true)"
           [ "$count" -gt 0 ] || { echo "cargo reported no executables" >&2; exit 1; }
