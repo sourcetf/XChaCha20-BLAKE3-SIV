@@ -276,6 +276,21 @@ jobs:
           - profile: release, v05 with ultra
             args: --release --features v05,ultra
             cache: release-v05-ultra
+          # The v0.6 one-block seed-bound revision: the RFC candidate. Its own row
+          # keeps `tests/v06.rs`, the KAT and the Python fixture honest.
+          - profile: release, v06
+            args: --release --features v06
+            cache: release-v06
+          # The single-gate v0.6 build: the `#[cfg(not(feature = "hardened"))]` arms in
+          # `v06::decrypt`/`decrypt_in_place_detached`.
+          - profile: release, no default features with v06
+            args: --release --no-default-features --features v06
+            cache: release-none-v06
+          # v0.6 under `ultra`: the independent witness's v0.6 material, tag and whole
+          # decryption.
+          - profile: release, v06 with ultra
+            args: --release --features v06,ultra
+            cache: release-v06-ultra
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -306,7 +321,7 @@ jobs:
             tests/decision_scope.rs tests/differential_reference.rs tests/locked.rs \
             tests/mac_commitment.rs tests/plaintext_drop.rs tests/plaintext_wipe.rs \
             tests/security.rs tests/threads.rs tests/timing.rs tests/ultra.rs \
-            tests/variable_latency.rs tests/v04.rs tests/v05.rs; do
+            tests/variable_latency.rs tests/v04.rs tests/v05.rs tests/v06.rs; do
             if [ ! -f "$target" ]; then
               echo "::error::expected test target $target is missing"
               exit 1
@@ -328,7 +343,7 @@ jobs:
               "blake3_fork_equivalence", "construction_inventory", "counter_range",
               "ctgrind", "decision", "decision_scope", "differential_reference",
               "locked", "mac_commitment", "plaintext_drop", "plaintext_wipe",
-              "security", "threads", "timing", "ultra", "variable_latency", "v04", "v05",
+              "security", "threads", "timing", "ultra", "variable_latency", "v04", "v05", "v06",
           }
           meta = json.loads(
               subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -515,6 +530,9 @@ jobs:
       # v0.5 has the full entry-point set but is still `no_std` (it allocates like v0.4).
       - name: cargo build (v05)
         run: cargo build --locked --target thumbv7em-none-eabihf --features v05
+      # v0.6, the one-block seed-bound revision, has the same full entry-point set.
+      - name: cargo build (v06)
+        run: cargo build --locked --target thumbv7em-none-eabihf --features v06
 
   timing-instrument:
     name: timing instrument (blocking)
@@ -832,7 +850,7 @@ jobs:
       # `target/`), and running those executes stale code. Measured locally: three such
       # binaries failed with counts from an older revision of their own tests, which reads
       # as "the cross target is broken" and is not.
-      # `--features ultra,pure,v04,v05`: `pure` because BLAKE3's build script compiles C
+      # `--features ultra,pure,v04,v05,v06`: `pure` because BLAKE3's build script compiles C
       # kernels for x86_64/aarch64 and needs a *target* C toolchain to do it, while this
       # job exists to run *this crate's* code; `ultra` because it is the configuration with
       # the most code in it and the parts of it that are architecture-sensitive -- the
@@ -840,9 +858,10 @@ jobs:
       # chunk counters and lengths on a 32-bit `usize` -- are only reachable there. Leaving
       # `ultra` out meant the only architecture-dependent code in the crate was the only
       # code never executed on another architecture.
-      # `v04,v05` are required for a mechanical reason: `tests/v04.rs` and `tests/v05.rs`
-      # open with `#![cfg(feature = "...")]`, so without the features cargo still builds
-      # and lists two test binaries that contain no tests. The execute step's zero-test
+      # `v04,v05,v06` are required for a mechanical reason: `tests/v04.rs`,
+      # `tests/v05.rs` and `tests/v06.rs` open with `#![cfg(feature = "...")]`, so
+      # without the features cargo still builds and lists test binaries that contain
+      # no tests. The execute step's zero-test
       # guard then fails every target -- which is exactly what it is for. Enabling the two
       # features also executes the opt-in revisions' code on the foreign architectures.
       - name: build ${{ matrix.target }} test binaries
@@ -871,7 +890,7 @@ jobs:
           # nothing is not the same as a build that produced nothing, and "count > 0" accepts
           # any non-empty parse, including a wrong one.
           CARGO_TERM_COLOR=never cargo test --locked --target ${{ matrix.target }} --release \
-            --no-run --features ultra,pure,v04,v05 2>&1 | tee "$work/build.log"
+            --no-run --features ultra,pure,v04,v05,v06 2>&1 | tee "$work/build.log"
           sed -n 's/^ *Executable .*(\(.*\))$/\1/p' "$work/build.log" > "$work/executables.txt"
           count="$(grep -c . "$work/executables.txt" || true)"
           [ "$count" -gt 0 ] || { echo "cargo reported no executables" >&2; exit 1; }
@@ -979,13 +998,14 @@ jobs:
       # runs, so the gate is not vacuous.
       - name: proof-artifact checks
         run: |
-          python3 tools/commitment_bound.py --quiet --v04 --v05
+          python3 tools/commitment_bound.py --quiet --v04 --v05 --v06
           python3 tools/commitment_lemma.py
           python3 tools/joint_collision_separation.py --quiet
           python3 tools/tweak_separation.py --quiet
           python3 tools/assumption_separation.py
           python3 tools/gap_separation.py
           python3 tools/reachable_tweaks.py
+          python3 tools/tag_state.py
 
   stack-residue:
     name: stack residue (blocking, every build)

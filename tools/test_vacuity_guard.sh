@@ -107,6 +107,13 @@ if [ -s "$zero_targets" ]; then
             bad=1 ;;
           *) echo "note: tests/v05.rs is empty because this leg does not enable v05" ;;
         esac ;;
+      tests/v06.rs)
+        case "$test_args" in
+          *v06*|*all-features*)
+            echo "::error::tests/v06.rs reported 0 passed (ignored $i, filtered $x) in a leg that enables v06 ($test_args)"
+            bad=1 ;;
+          *) echo "note: tests/v06.rs is empty because this leg does not enable v06" ;;
+        esac ;;
       "<unattributed>")
         echo "::error::a summary line could not be attributed to a test target -- the log format changed, so this guard proved nothing"
         bad=1 ;;

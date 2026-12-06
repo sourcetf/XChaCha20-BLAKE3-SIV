@@ -137,10 +137,11 @@ criterion = { version = "0.5", default-features = false, features = ["cargo_benc
 # `rand_core`/`getrandom` features: these are test-only comparisons using fixed
 # keys, and the defaults pull a second legacy RNG stack into every test build.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
-# Raw ChaCha20 for the v0.4/v0.5 reference models in `tests/v04.rs` and
-# `tests/v05.rs`. This is the same `chacha20` version that `chacha20poly1305`
-# already resolves; a direct dev edge makes the reference models independent of
-# this crate's internal keystream code rather than calling it.
+# Raw ChaCha20 for the v0.4/v0.5/v0.6 reference models in `tests/v04.rs`,
+# `tests/v05.rs` and `tests/v06.rs`. This is the same `chacha20` version that
+# `chacha20poly1305` already resolves; a direct dev edge makes the reference
+# models independent of this crate's internal keystream code rather than
+# calling it.
 chacha20 = { version = "0.9", default-features = false }
 aead = { version = "0.5", default-features = false, features = ["alloc"] }
 # Property-based tests. The security tests in `tests/security.rs` are the main
@@ -250,13 +251,23 @@ locked = []
 v04 = []
 
 # Opt-in v0.5 variant: v0.4's direct-material derivation plus a tag bound to
-# `enc_seed` (`T = B3(k_out, DOM_TAG || enc_seed || X)`), which removes the
-# empty-message shortcut and restores a 2^-520 per-candidate target (expected
-# 2^-264 over the key space). It also provides the full v0.3 entry-point set
-# (allocating, in-place, bounded) and the `ultra` witness cross-check.
-# Additive and wire-incompatible with v0.3/v0.4 for the same inputs. See
+# `enc_seed` (`T = B3(k_out, DOM_TAG || enc_seed || X)`). The 72-byte input is
+# two BLAKE3 blocks, so the effective state is 320 bits and the target is
+# 2^-320 (expected 2^-64), with CMT-3 2^160 -- *worse* than v0.4; v0.5 is kept
+# as a documented, tested stepping stone, not an RFC candidate. It provides the
+# full v0.3 entry-point set and the `ultra` witness cross-check. See
 # `src/v05.rs` and `SECURITY-ANALYSIS.md` §4.13.
 v05 = []
+
+# Opt-in v0.6 variant, the repaired seed-binding candidate for the RFC: v0.5's
+# formula with a **one-block, 64-byte** outer input
+# `T = B3(k_out, DOM_TAG || enc_seed[0..24] || X)`. The 704-bit state exceeds
+# the 520-bit output, so the target is output-bound at 2^-520 per second key
+# (2^-264 expected over the key space) and CMT-3 is 2^260. Full v0.3
+# entry-point set, `ultra` witness, independent vectors. Additive and
+# wire-incompatible with v0.3/v0.4/v0.5. See `src/v06.rs` and
+# `SECURITY-ANALYSIS.md` §4.15.
+v06 = []
 
 # Opt-in OS randomness for `generate_key` / `generate_nonce`.  Off by default:
 # `no_std` builds and users who already have an entropy source pay nothing.

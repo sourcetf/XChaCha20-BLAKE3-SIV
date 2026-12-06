@@ -8,6 +8,88 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### v0.5's target is `2^-320`, not `2^-520`; v0.4 dominates it
+
+A target commitment is not a fresh-tag guess: the adversary is given a *real* tag and must
+produce a second key, so the per-candidate probability is set by the tag's **effective state**
+`h` (the value fed to the final BLAKE3 compression), not by the 65-byte output. Writing the tag
+as `g∘h`, a second key matches it at `2^-|h|` (or `2^-520` for a fresh guess, which is the other
+direction); the smaller object sets the bound.
+
+* **v0.4:** `h = (k_out, X)` is 512 bits, so the target is `2^-512` per candidate and `2^-256`
+  expected over the key space — for **every** ciphertext length. The earlier "non-empty is
+  `2^-520`" was wrong: the 65-byte width does not set a target.
+* **v0.5:** `T = B3(k_out, DOM_TAG ‖ enc_seed ‖ X)` is a 72-byte, **two-block** message. BLAKE3's
+  root output is `compress(CV₁, tail, c, |tail|, ROOT)` with a 256-bit `CV₁` and the 8-byte
+  `X[24..32]` as the tail, so `h` is only **320 bits**. The target is `2^-320` per candidate and
+  `2^-64` expected, and the attacker-chosen CMT-3 bound is `q²/2^321 ≈ 2^160` — not
+  `2^-520`/`2^-264`/`2^256`. The 832-bit `(k_out, enc_seed, X)` input is unreachable for a CMT-3
+  pair (those have different `enc_seed`), so it is not charged.
+* **Consequence:** `v0.5` as implemented is **dominated by v0.4** (320 vs 512 bits of target,
+  160 vs 256 bits of CMT-3). The minimal repair is a one-block, 64-byte outer input
+  (`DOM_TAG ‖ enc_seed[0..24] ‖ X`): a 704-bit state, output-bound at `2^-520` for the target
+  and at the output birthday `2^260` for CMT-3 (slightly better than v0.4's `2^256`).
+  That repair is now **implemented as the opt-in `v0.6` revision** (next entry); `v0.3` is
+  unaffected (its 256-bit subkey dominates the 512-bit tag state).
+
+`tools/tag_state.py` re-derives the state sizes from the source layouts and checks every number
+(fresh-tag forgery stays `2^-520`); it is gated in `verify.sh` and CI, as is the corrected
+`commitment_bound.py --v05`. No wire-format change to `v0.3`/`v0.4`/`v0.5`.
+
+### v0.6 implemented: the one-block seed-bound tag (RFC candidate)
+
+`src/v06.rs` (feature `v06`) is v0.5 with the repaired outer tag input
+`T = B3(k_out, DOM_TAG ‖ enc_seed[0..24] ‖ X)`: exactly 64 bytes, one BLAKE3 block. The final
+compression sees a **704-bit state** (256-bit key plus the 448 free block bits) against the
+520-bit output, so the tag is **output-bound**:
+
+* target commitment `2^-520` per second key (`2^-264` expected over the `2^256` key space),
+  through the named A7-tag statement; the 768-bit material route is `2^-768` and does not bind;
+* attacker-chosen CMT-3 is the 520-bit output birthday, **`2^260`** (better than v0.4's
+  `2^256`); the 704-bit joint map is far rarer and does not set it;
+* offline forgery stays `2^-256` per query (key guessing), CMT-1 `2^128`, key recovery `2^256`.
+
+Only `enc_seed[0..24]` is tag-bound; the full 32 bytes key the KDF, so a candidate that ignores
+the tail produces a different keystream and fails on the recovered message. The revision has the
+**full v0.3 entry-point set**, the `ultra` witness, the same five named assumptions as v0.5
+(A1, A3, A3′, A6, A7-tag) and the same fail-closed decision shape. RFC-grade anchors:
+`tests/v06.rs` (independent Rust model, KAT, boundaries/tampering, in-place/bounded, proptest),
+`tests/vectors_v06.txt` (25 rows from `tools/gen_v06_vectors.py` via `tools/ref_impl.py`, whose
+primitives self-check against RFC 8439/XChaCha/BLAKE3 vectors), source/counter inventories, the
+no_std build, and the qemu cross-architecture matrix. `SECURITY-ANALYSIS.md` §4.14/§4.15 specify
+it; `v0.5` stays in the tree, tested, as the documented stepping stone. **`v0.3` remains the
+default; `v0.6` is a new wire format and is not a drop-in replacement.**
+
+### v0.4/v0.5/v0.6 do not improve offline forgery: it stays `2^-256` (correction)
+
+Thm 4′ carried a forgery key-guess term `q·2^-512`, and §4.13 a `2^-320` per-guess figure for
+v0.5. Both forgot the cheapest key-guess event: a guessed key equal to the real one forges with
+probability `2^-256`. The 512-/320-/520-bit figures are the *distinct-key* events — the target
+commitment's second-key counts (`2^-512`/`2^-256` expected in v0.4, `2^-320`/`2^-64` in v0.5,
+`2^-520`/`2^-264` in v0.6), where an equal key does not count — not forgery bounds. The auth
+bound is `q·2^-256 + q·2^-520 + q²/2^257` plus the A1/A3 losses in every revision, and key
+recovery is `2^256`.
+v0.4's real gain remains the commitment count (`≈1` → `2^-256`); v0.6's is the target count
+(`2^-520`, expected `2^-264`) and CMT-3 (`2^260`). The mistake was treating a key sweep's
+*expected second-key count* as a per-sweep forgery probability (a sweep contains the real key and
+forges). No wire-format change.
+
+### A7-tag is the binding v0.4/v0.5/v0.6 target; the assumption count does not fall
+
+The target's tag-state route is the named **A7-tag** statement of §2, not A3′. A3′ is a
+hidden-key preimage of the *material* map: in v0.4 it gives the empty-message `(k_in, k_out)`
+pair at `2^-512` (otherwise the full 768-bit material at `2^-768`), but it does not fix `X` once
+the recovered message can differ, so it cannot supply the non-empty `2^-512` (v0.4), `2^-320`
+(v0.5) or `2^-520` (v0.6) bound; v0.5's and v0.6's tags bind `enc_seed`, so even their empty case
+needs the tag state and A3′ gives only `2^-768`.
+That route is the tag-map target instance, A7-tag — already defined in §2 but previously listed
+as dominated; it is *binding* in v0.4/v0.5/v0.6. Consequently the v0.4/v0.5/v0.6 assumption list
+is `A1, A3, A3′, A6, A7-tag` versus v0.3's `A1, A2, A2′, A3, A6`: **five either way**.
+HChaCha20's two key-direction statements are replaced by two BLAKE3 ones, not by fewer
+assumptions. Numbers (`2^-512`/`2^-256`, `2^-320`/`2^-64` and `2^-520`/`2^-264` per target,
+expected over the key space); the maps, the §2 revision notes, the §8.1 headline, the README and
+the `v04`/`v05`/`v06` rustdoc now list A7-tag. No wire-format change.
+
 ### Assumption scopes narrowed to the reachable call set; quantum model pinned
 
 Four scope tightenings, none of which moves a number:
@@ -61,6 +143,8 @@ recovers the hidden key, so a *bijective* key direction gives no one-wayness at 
 and `tools/commitment_bound.py` checks the narrowed per-candidate figure, the multi-key cost
 `2^256/Q`, and the dominated A7-tag term. No number moves: `2^-256` per candidate (expected `≈1`
 second key over the key space), `2^-512` for v0.4, `2^-520` for v0.5. No wire-format change.
+(The v0.5 figure is later corrected to `2^-320`/`2^-64` — see the top entry: the 72-byte tag
+binds only a 320-bit root state.)
 
 ### CMT-3 tightened to `2^256` under A6; A7 demoted to historical
 
@@ -97,9 +181,11 @@ a different commitment shape, so all three revisions inherit the tightened bound
 ### v0.5 implemented: seed-bound tag, full entry-point set, and a named A7
 
 `src/v05.rs` (feature `v05`) is v0.4's direct material derivation with the outer tag input
-changed to `DOM_TAG ‖ enc_seed ‖ X`. An empty ciphertext no longer bypasses `enc_seed`, so the
-target commitment is `2^-520` per candidate and `2^-264` expected over the `2^256` key space
-(offline key-guess forgery the same), the attacker-chosen key route is `2^384`, and
+changed to `DOM_TAG ‖ enc_seed ‖ X`. An empty ciphertext no longer bypasses `enc_seed`. (Later
+corrected: the 72-byte input is two BLAKE3 blocks, so the tag's effective state is 320 bits and
+the target is `2^-320`/`2^-64`, with CMT-3 `2^160`; see the top entry. The `2^-520`/`2^-264`
+figures below were the fresh-tag/output-width confusion, not a target bound.) The
+attacker-chosen key route is `2^384`, and
 CMT-1/CMT-3 remain `2^128`. Unlike v0.4 it has the full v0.3 entry-point set — allocating,
 in-place detached, and both bounded decrypt wrappers — and the `ultra` witness cross-checks
 it; the witness's v0.5 material/tag are separate functions with duplicated, unit-pinned
@@ -140,9 +226,11 @@ bottleneck), Thm 2′ (`(q_c+4)·Adv^{A3} + q²/2^257`), Thm 4′ (private `Adv^
 forgery key-guess `q·2^-512`) and Thm 5′ (CMT-1/CMT-3 still `2^128` through the AAD route; the
 key route moves to a `2^256` birthday on the 512-bit `(k_in, k_out)` pair for empty messages, or
 `2^384` on the full 768-bit material; the salamander gap is unchanged). The
-assumption map is A1+A3+A3′+A6 for v0.4, versus A1+A2+A2′+A3+A6 for v0.3: HChaCha20 is gone,
+assumption map is A1+A3+A3′+A6+A7-tag for v0.4 (the A7-tag correction is a later top entry), versus A1+A2+A2′+A3+A6 for v0.3: HChaCha20 is gone,
 but the key-direction class does not disappear — A3′ (BLAKE3's key direction, stated in §2)
-takes A2′'s place for the target commitment and the key-guess term.
+takes A2′'s place for the target commitment. (Later corrected: the forgery term stays `q·2^-256`
+— a guessed key equal to the real one forges — and A3′ governs the second-key commitment event,
+not forgery; see the top entry.)
 
 §4.5 now names what closing the CMT-3 gap would require. The `2^128` bound is a collision
 bound (A6); a `2^256` upper bound needs chosen-key *target* resistance (A7), and collision
@@ -161,13 +249,14 @@ An empty ciphertext never uses `enc_seed`, so a candidate key that reproduces th
 draft quoted (that figure treated the tag as binding). A key-space sweep therefore expects
 `2^-256` second keys, not `2^-264`. This is corrected in §4.11/§4.12, the
 `v04` rustdoc, the README, and `tools/commitment_bound.py --v04`. A non-empty ciphertext is
-still `2^520` through the tag. §4.13 records the minimal fix if full tag strength is wanted:
+still `2^520` through the tag. (Later corrected: the tag's one-block state is 512 bits, so it
+is `2^-512` for every length — see the top entry.) §4.13 records the minimal fix if full tag strength is wanted:
 compute `T = B3(k_out, DOM_TAG ‖ enc_seed ‖ X)`, which makes all 768 material bits binding and
 restores `2^-520` per candidate (expected `2^-264` second keys per key space, a `2^264` factor
 improvement; the per-candidate inverse `2^520` is outside the `2^256` key space) at the cost of
-32 bytes in one hash and another wire-format change. It is a design note, not implemented;
-the `v04` feature pins
-the §4.11 form.
+32 bytes in one hash and another wire-format change. It was a design note at the time; it is
+now implemented as the separate opt-in `v0.6` revision (see the top entry), while the `v04`
+feature pins the §4.11 form.
 
 ### Reduced-round experiments for A2′ and A3: the falsifiers are not blind, and the production round counts look random
 
@@ -213,8 +302,11 @@ The target commitment's
 binding object becomes the 512-bit `(k_in, k_out)` pair, because an empty ciphertext never uses
 `enc_seed`: the per-candidate route is `2^-512`, so a key-space sweep expects `2^-256` second
 keys (a `2^256` factor improvement over v0.3's `≈1`), and the offline key-guess forgery is
-`2^-512` per guess (`2^-256` per sweep). A non-empty ciphertext is `2^-520` through the 65-byte
-tag; the worst case is the empty one. The attacker-chosen key route is a `2^256` birthday on
+`2^-512` per guess (`2^-256` per sweep). (Later corrected: forgery stays `2^-256` per query,
+because a guessed key equal to the real one forges; the `2^-512` is the distinct-key commitment
+event — see the top entry.) A non-empty ciphertext is `2^-520` through the 65-byte
+tag; the worst case is the empty one. (Later corrected to `2^-512` for non-empty too: the width
+does not set a target — see the top entry.) The attacker-chosen key route is a `2^256` birthday on
 the 512-bit pair for empty messages (or `2^384` on the full material, outside the `2^256`-key
 space); the AAD/inner routes stay `2^128`. The cost is a wire-format
 change, so it is **additive and opt-in**: `src/v04.rs` (`v04::encrypt`/`v04::decrypt`, allocating

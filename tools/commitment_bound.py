@@ -12,6 +12,7 @@ Usage:
     python3 tools/commitment_bound.py --quiet  # verify, one line
     python3 tools/commitment_bound.py --v04    # also verify the §4.11 alternative
     python3 tools/commitment_bound.py --v05    # also verify the §4.13 seed-bound revision
+    python3 tools/commitment_bound.py --v06    # also verify the §4.15 one-block repair
 
 Exit status 0 iff every assertion holds.
 """
@@ -72,6 +73,7 @@ def main():
     quiet = "--quiet" in sys.argv[1:]
     v04 = "--v04" in sys.argv[1:]
     v05 = "--v05" in sys.argv[1:]
+    v06 = "--v06" in sys.argv[1:]
 
     # --- widths and the theorem's terms -------------------------------------
     TAG_BYTES = 65
@@ -232,11 +234,15 @@ def main():
               cost == pow2(256 - bits), f"{cost}")
     check("the attacker-chosen key route is A6's D term (2^128), not A2'",
           abs(birthday(1 << 128, HC_BITS) - Fraction(1, 2)) < Fraction(1, 1 << 100))
-    tag_hit = pow2(-520)
-    check("A7-tag (chosen-key tag preimage) is 2^-520 per candidate and dominated",
-          tag_hit < per_candidate)
-    check("A7-tag over the key space is 2^-264 expected, dominated by the 2^-256 route",
-          tag_hit * (1 << 256) == pow2(-264) and pow2(-264) < 1)
+    tag_state_v03 = pow2(-512)
+    check("the v0.3 tag-state route is 2^-512 per candidate (state-bound, not 2^-520)",
+          tag_state_v03 == pow2(-512))
+    check("the v0.3 tag-state route is dominated by the 2^-256 subkey route",
+          tag_state_v03 < per_candidate)
+    check("the v0.3 tag-state route expects 2^-256 second keys over the key space, dominated",
+          tag_state_v03 * (1 << 256) == pow2(-256) and pow2(-256) < 1)
+    check("fresh-tag forgery stays 2^-520 (adversary chooses T)",
+          min(256, 520) == 256)
 
     # --- the A3 tree loss (L3.4), §2.1 --------------------------------------
     # The inner hash covers a 48-byte head plus AAD and message, each capped at
@@ -275,16 +281,18 @@ def main():
               v04_target_cost == pow2(512))
         check("v0.4 expected-count improvement factor over v0.3 is 2^256",
               512 - 256 == 256)
-        check("v0.4 empty-ciphertext sweep success is 2^-256, not 1",
-              v04_expected < 1)
-        check("v0.4 non-empty tag route is 2^-520 (does not set the empty-case target)",
-              pow2(-520) < pow2(-512))
-        v04_forgery_expected = pow2(-V04_PAIR) * (1 << 256)
-        check("v0.4 offline key-guess per guess = 2^-512 (empty message)",
-              pow2(-V04_PAIR) == pow2(-512))
-        check("v0.4 offline expected count per key-space sweep = 2^-256",
-              v04_forgery_expected == pow2(-256), str(v04_forgery_expected))
-        check("v0.4 offline per-guess inverse is 2^512 (outside the key space)",
+        check("v0.4 target is A7-tag's 512-bit (k_out, X) tag state for every ciphertext (2^-512, not 2^-520)",
+              max(pow2(-V04_PAIR), pow2(-520)) == pow2(-512))
+        check("v0.4 target is the A7-tag route, not A3's 768-bit material",
+              V04_PAIR < V04_MATERIAL)
+        # Forgery is key guessing: K' = K* forges at 2^-256. The distinct-key
+        # 2^-512 event is the commitment count above, not a forgery route.
+        v04_forgery = max(pow2(-256), pow2(-V04_PAIR), pow2(-520))
+        check("v0.4 offline key-guess forgery is 2^-256 per query (K' = K* forges)",
+              v04_forgery == pow2(-256), str(v04_forgery))
+        check("v0.4's 2^-512 is the distinct-key event, not a forgery bound",
+              pow2(-V04_PAIR) < v04_forgery)
+        check("the 2^-512 distinct-key inverse is outside the key space",
               1 / pow2(-V04_PAIR) == pow2(512))
         v04_pair_route = birthday(1 << 256, V04_PAIR)
         check("v0.4 empty-message key route at 2^256 sampled keys is ~1/2",
@@ -322,26 +330,38 @@ def main():
 
     # --- the v0.5 seed-bound revision (§4.13), opt-in -----------------------
     # Same direct material as v0.4, but the outer tag input is
-    # DOM_TAG || enc_seed || X, so an empty ciphertext no longer bypasses the
-    # seed. The target is the 520-bit tag (or the 768-bit material), not v0.4's
-    # 512-bit pair.
+    # DOM_TAG || enc_seed || X: 72 bytes, two BLAKE3 blocks.  The root output
+    # depends on a 256-bit CV plus the 8-byte tail, so the effective state is
+    # 320 bits -- the target is 2^-320 per candidate, NOT the 520-bit output
+    # (tools/tag_state.py derives the state from the source layouts).
     if v05:
-        V05_TAG_BITS = 520
+        V05_STATE = 320
         V05_MATERIAL = 768
-        v05_per_candidate = max(pow2(-V05_TAG_BITS), pow2(-V05_MATERIAL))
-        check("v0.5 target per candidate is the 520-bit tag route, 2^-520",
-              v05_per_candidate == pow2(-520), str(v05_per_candidate))
+        # The three routes: state (2^-320), fresh tag (2^-520), full material
+        # (2^-768).  The *easiest* sets the target.
+        v05_per_candidate = max(pow2(-V05_STATE), pow2(-520), pow2(-V05_MATERIAL))
+        check("v0.5 target per candidate is the 320-bit state route, 2^-320",
+              v05_per_candidate == pow2(-320), str(v05_per_candidate))
         v05_expected = v05_per_candidate * (1 << 256)
-        check("v0.5 expected second keys over the key space = 2^-264",
-              v05_expected == pow2(-264), str(v05_expected))
-        check("v0.5 per-candidate inverse is 2^520 (outside the key space)",
-              1 / v05_per_candidate == pow2(520))
-        check("v0.5 improves on v0.4 by 8 bits per candidate (2^-512 -> 2^-520)",
-              520 - 512 == 8)
-        check("v0.5 improves on v0.3 by 264 bits in the expected count (1 -> 2^-264)",
-              264 == 264)
-        check("v0.5 full-material route is 2^-768 and does not set the target",
-              pow2(-768) < pow2(-520))
+        check("v0.5 expected second keys over the key space = 2^-64",
+              v05_expected == pow2(-64), str(v05_expected))
+        check("v0.5 per-candidate inverse is 2^320 (outside the key space)",
+              1 / v05_per_candidate == pow2(320))
+        # As in v0.4, forgery is key guessing; the 2^-320 event is a DISTINCT
+        # key's chance to open the ciphertext, i.e. the commitment count.
+        v05_forgery = max(pow2(-256), pow2(-V05_STATE), pow2(-520))
+        check("v0.5 offline key-guess forgery is 2^-256 per query (K' = K* forges)",
+              v05_forgery == pow2(-256), str(v05_forgery))
+        check("v0.5's 2^-320 is the distinct-key event, not a forgery bound",
+              pow2(-V05_STATE) < v05_forgery)
+        check("v0.5 is WORSE than v0.4 by 192 bits per candidate (2^-320 vs 2^-512)",
+              V05_STATE < 512 and 512 - 320 == 192)
+        check("v0.5 is worse than v0.4 by 192 bits in the expected count (2^-64 vs 2^-256)",
+              (256 - V05_STATE) - (256 - 512) == 192)
+        check("v0.5 target is A7-tag's 320-bit tag state; A3′'s 768-bit material is 2^-768, rarer",
+              pow2(-768) < pow2(-320))
+        check("v0.5 fresh-tag route is 2^-520 and does not set the target either",
+              pow2(-520) < pow2(-320))
         v05_key_route = birthday(1 << 384, V05_MATERIAL)
         check("v0.5 attacker-chosen key route at 2^384 sampled keys is ~1/2",
               abs(v05_key_route - Fraction(1, 2)) < Fraction(1, 1 << 100),
@@ -349,21 +369,72 @@ def main():
         check("v0.5 AAD/inner route at 2^128 is ~1/2",
               abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2))
               < Fraction(1, 1 << 100))
-        check("v0.5 tag PRF loss is q_c+4 A3 applications", Q_C + 4 == (1 << 33) + 32)
-        check("v0.5 DAE loss is q_c+5 A3 applications", Q_C + 5 == (1 << 33) + 33)
+        # The two-block outer tag costs one more A3 application than v0.4's
+        # one-block tag, so the hybrid counts are q_c+5 / q_c+6.
+        check("v0.5 tag PRF loss is q_c+5 A3 applications", Q_C + 5 == (1 << 33) + 33)
+        check("v0.5 DAE loss is q_c+6 A3 applications", Q_C + 6 == (1 << 33) + 34)
         v05_q = 1 << 128
         v05_cmt1 = birthday(v05_q, INNER_BITS) + 2 * birthday(v05_q, TAG_COLL_BITS)
-        # The outer input is 832 bits (k_out || enc_seed || X), so delta_O is
-        # even smaller; the 512-bit tag term R still dominates the union.
-        v05_cmt3 = 2 * birthday(v05_q, TAG_COLL_BITS)
-        v05_o = birthday(v05_q, 832)
-        check("v0.5 joint outer map is 832 bits (q^2/2^833 at 2^128 is ~2^-577)",
-              pow2(-578) <= v05_o <= pow2(-576), f"{log2_frac(v05_o):.1f}")
+        # The tag's effective state is 320 bits, so the R collision is
+        # q^2/2^321 -- about 2^-65 at q=2^128 -- and CMT-3 is ~2^160, not 2^256.
+        # The 832-bit (k_out || enc_seed || X) O-instance cannot be hit by a
+        # CMT-3 pair (every such pair has different enc_seed), so it is not charged.
+        v05_cmt3 = birthday(v05_q, V05_STATE)
         check("v0.5 CMT-1 at q=2^128 is the same 2^128-level bound",
               v05_cmt1 < Fraction(1, 1) + pow2(-200))
-        check("v0.5 CMT-3 is the same tight 2^256 bound (R dominates)",
-              abs(v05_cmt3 - pow2(-256)) < pow2(-356),
-              f"{log2_frac(v05_cmt3):.3f}")
+        check("v0.5 CMT-3 at q=2^128 is ~2^-65 (state-bound), not 2^-256",
+              pow2(-66) <= v05_cmt3 <= pow2(-64), f"{log2_frac(v05_cmt3):.3f}")
+        check("v0.5 CMT-3 reaches 1/2 at q ~ 2^160, not 2^256",
+              320 / 2 == 160 and (V05_STATE + 1) // 2 == 160)
+
+    # --- the v0.6 one-block repair (§4.15), opt-in --------------------------
+    # v0.5's formula with the outer tag input exactly 64 bytes:
+    # DOM_TAG || enc_seed[0..24] || X.  The state is 704 bits (the 256-bit key
+    # plus the 448 free block bits) against a 520-bit output, so the target is
+    # output-bound: 2^-520 per second key (2^-264 expected), CMT-3 2^260.
+    if v06:
+        V06_STATE = 704
+        V06_MATERIAL = 768
+        v06_per_candidate = max(pow2(-V06_STATE), pow2(-520), pow2(-V06_MATERIAL))
+        check("v0.6 target per candidate is the 520-bit output route, 2^-520",
+              v06_per_candidate == pow2(-520), str(v06_per_candidate))
+        v06_expected = v06_per_candidate * (1 << 256)
+        check("v0.6 expected second keys over the key space = 2^-264",
+              v06_expected == pow2(-264), str(v06_expected))
+        check("v0.6 per-candidate inverse is 2^520 (outside the key space)",
+              1 / v06_per_candidate == pow2(520))
+        check("v0.6 tag binds only enc_seed[0..24], so the state is 704 > 520",
+              V06_STATE > 520)
+        check("v0.6 full-material route is 2^-768 and does not set the target",
+              pow2(-768) < pow2(-520))
+        check("v0.6 fresh-tag route is 2^-520 and coincides with the output target",
+              pow2(-520) == v06_per_candidate)
+        v06_key_route = birthday(1 << 384, V06_MATERIAL)
+        check("v0.6 attacker-chosen key route at 2^384 sampled keys is ~1/2",
+              abs(v06_key_route - Fraction(1, 2)) < Fraction(1, 1 << 100),
+              f"{float(v06_key_route):.6f}")
+        check("v0.6 AAD/inner route at 2^128 is ~1/2",
+              abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2))
+              < Fraction(1, 1 << 100))
+        check("v0.6 offline key-guess forgery is 2^-256 per query (K' = K* forges)",
+              max(pow2(-256), pow2(-520), pow2(-768)) == pow2(-256))
+        check("v0.6 tag PRF loss is q_c+4 A3 applications (one-block tag)",
+              Q_C + 4 == (1 << 33) + 32)
+        check("v0.6 DAE loss is q_c+5 A3 applications",
+              Q_C + 5 == (1 << 33) + 33)
+        v06_q = 1 << 128
+        v06_cmt1 = birthday(v06_q, INNER_BITS) + 2 * birthday(v06_q, TAG_BITS)
+        # The state is 704 bits but the output is 520, so the tag collision is
+        # the 520-bit output birthday: q^2/2^521, 1/2 at q ~ 2^260.
+        v06_cmt3 = birthday(v06_q, TAG_BITS)
+        check("v0.6 CMT-1 at q=2^128 is the same 2^128-level bound",
+              v06_cmt1 < Fraction(1, 1) + pow2(-200))
+        check("v0.6 CMT-3 at q=2^128 is ~2^-265 (output-bound)",
+              pow2(-266) <= v06_cmt3 <= pow2(-264), f"{log2_frac(v06_cmt3):.3f}")
+        check("v0.6 CMT-3 reaches 1/2 at q ~ 2^260, not 2^256",
+              TAG_BITS / 2 == 260 and (TAG_BITS + 1) // 2 == 260)
+        check("v0.6 dominates v0.4 on the target (520 > 512)", 520 > 512)
+        check("v0.6 dominates v0.4 on CMT-3 (260 > 256)", 260 > 256)
 
     # --- the numbers quoted in the analysis ---------------------------------
     check("outer tag collision is 2^-512-class per pair, not 2^-521 only",
@@ -401,12 +472,21 @@ def main():
         print()
         if v04:
             print("v0.4 (direct derivation; A2/A2' removed; target uses A3'):")
-            print("  per-candidate target 2^-512")
-            print("  (the 512-bit (k_in,k_out) pair on an empty ciphertext; a non-empty")
-            print("  one is 2^-520 via the tag); the 2^256-key sweep expects 2^-256")
-            print("  second keys (a 2^256 factor better than v0.3's ~1). Offline")
-            print("  key-guess 2^-512 per guess / 2^-256 per sweep; key route 2^256")
-            print("  (empty) / 2^384 (material); AAD/inner 2^128.")
+            print("  per-candidate target 2^-512 for every ciphertext")
+            print("  (A7-tag's 512-bit (k_out, X) tag-state route; for an empty")
+            print("  ciphertext A3' covers the (k_in,k_out) pair). The 2^256-key sweep expects")
+            print("  2^-256 SECOND keys (the real key is not a second opening). Offline")
+            print("  key-guess forgery stays 2^-256 per query: a guess equal to K* forges;")
+            print("  the 2^-512 distinct-key event is that commitment count, not forgery.")
+            print("  Key route 2^256 (empty) / 2^384 (material); AAD/inner 2^128.")
+            print()
+        if v06:
+            print("v0.6 (one-block seed-bound tag; the RFC seed-binding candidate):")
+            print("  per-candidate target 2^-520, expected 2^-264 second keys")
+            print("  (A7-tag's output-bound route: state 704 > 520-bit tag;")
+            print("  the 768-bit material is 2^-768 and does not bind).")
+            print("  CMT-3 output birthday 2^260; CMT-1 2^128; forgery 2^-256")
+            print("  (key guessing: K' = K* forges); key route 2^384; AAD/inner 2^128.")
             print()
 
     if FAIL:

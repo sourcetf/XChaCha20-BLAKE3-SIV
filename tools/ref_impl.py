@@ -255,7 +255,10 @@ def compute_tag_v05(k_in32, k_out32, enc_seed32, nonce24, aad, msg):
     """v0.5 tag: `B3(k_out, DOM_TAG || enc_seed || X)`.
 
     The seed is bound into the outer input, so an empty ciphertext cannot bypass
-    it; the target commitment is `2^-520` per candidate, not v0.4's `2^-512`.
+    it.  The 72-byte outer message is two BLAKE3 blocks, so the root depends on a
+    320-bit state (256-bit CV plus the 8-byte tail): the target commitment is
+    `2^-320` per candidate, *worse* than v0.4's `2^-512`, and CMT-3 is `2^160`
+    (`SECURITY-ANALYSIS.md` §4.5, `tools/tag_state.py`).
     """
     inner = blake3_keyed_xof(
         k_in32,
@@ -277,6 +280,42 @@ def decrypt_v05(key, nonce24, aad, ct, tag):
     enc_key, enc_nonce = derive_enc(enc_seed, tag)
     pt = chacha20_xor(enc_key, 0, enc_nonce, ct)
     if compute_tag_v05(k_in, k_out, enc_seed, nonce24, aad, pt) != tag:
+        return None
+    return pt
+
+
+# ── v0.6: v0.5's seed binding in one BLAKE3 block ────────────────────────
+#
+# The tag input is exactly 64 bytes (DOM_TAG 8 + enc_seed[0..24] 24 + X 32),
+# so BLAKE3 compresses one block and the root state is
+#   key 256 + (block 512 - fixed domain 64) = 704 bits
+# against a 520-bit output.  The tag is therefore output-bound: target 2^-520
+# per second key (expected 2^-264 over the 2^256 key space), attacker-chosen
+# CMT-3 birthday 2^260.  Only enc_seed[0..24] is tag-bound; the full 32 bytes
+# key the KDF, which is what binds the keystream material.
+
+def compute_tag_v06(k_in32, k_out32, enc_seed32, nonce24, aad, msg):
+    """v0.6 tag: `B3(k_out, DOM_TAG || enc_seed[0..24] || X)`, a 64-byte input."""
+    inner = blake3_keyed_xof(
+        k_in32,
+        DOM_PRE + nonce24 + struct.pack("<QQ", len(aad), len(msg)) + aad + msg,
+        32,
+    )
+    return blake3_keyed_xof(k_out32, DOM_TAG + enc_seed32[:24] + inner, TAG_LEN)
+
+
+def encrypt_v06(key, nonce24, aad, pt):
+    k_in, k_out, enc_seed = derive_material_v05(key, nonce24)
+    tag = compute_tag_v06(k_in, k_out, enc_seed, nonce24, aad, pt)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    return chacha20_xor(enc_key, 0, enc_nonce, pt), tag
+
+
+def decrypt_v06(key, nonce24, aad, ct, tag):
+    k_in, k_out, enc_seed = derive_material_v05(key, nonce24)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    pt = chacha20_xor(enc_key, 0, enc_nonce, ct)
+    if compute_tag_v06(k_in, k_out, enc_seed, nonce24, aad, pt) != tag:
         return None
     return pt
 
@@ -441,10 +480,10 @@ VECTORS = [
 
 
 def main():
-    unknown = [a for a in sys.argv[1:] if a not in ("--kat", "--v05")]
+    unknown = [a for a in sys.argv[1:] if a not in ("--kat", "--v05", "--v06")]
     if unknown:
         print(f"error: unknown argument(s) {unknown}; usage: "
-              "python3 tools/ref_impl.py [--kat] [--v05]", file=sys.stderr)
+              "python3 tools/ref_impl.py [--kat] [--v05] [--v06]", file=sys.stderr)
         sys.exit(2)
     self_check()
 
@@ -494,6 +533,36 @@ def main():
         tag_b = compute_tag_v05(k_in, k_out, seed_b, n, b"", b"")
         assert tag_a != tag_b, "v0.5 empty-message tag ignores enc_seed"
         print("v0.5 empty-message tag depends on enc_seed (required): True")
+        print()
+
+    # ── v0.6 vectors (opt-in; the one-block repair) ──
+    if "--v06" in sys.argv:
+        print("=== v0.6 (direct material, one-block seed-bound tag) ===")
+        for name, test_name, k, n, aad, pt in VECTORS:
+            ct, tag = encrypt_v06(k, n, aad, pt)
+            assert decrypt_v06(k, n, aad, ct, tag) == pt, name
+            bad = bytearray(tag)
+            bad[0] ^= 1
+            assert decrypt_v06(k, n, aad, ct, bytes(bad)) is None, name
+            print(f"--- {name} ---")
+            print(f"ct  = {hx(ct)}")
+            print(f"tag = {hx(tag)}")
+        k, n = VECTORS[0][2], VECTORS[0][3]
+        k_in, k_out, seed_a = derive_material_v05(k, n)
+        # Bytes 0..24 are tag-bound: changing them changes an empty-message tag.
+        seed_b = bytes([seed_a[0] ^ 1]) + seed_a[1:]
+        assert compute_tag_v06(k_in, k_out, seed_a, n, b"", b"") != compute_tag_v06(
+            k_in, k_out, seed_b, n, b"", b""
+        ), "v0.6 empty-message tag ignores enc_seed[0..24]"
+        # Byte 24 is *not* tag-bound: the tag is unchanged, while the KDF differs.
+        seed_c = seed_a[:24] + bytes([seed_a[24] ^ 1]) + seed_a[25:]
+        tag_a = compute_tag_v06(k_in, k_out, seed_a, n, b"", b"")
+        tag_c = compute_tag_v06(k_in, k_out, seed_c, n, b"", b"")
+        assert tag_a == tag_c, "v0.6 tag must bind only enc_seed[0..24]"
+        assert derive_enc(seed_a, tag_a) != derive_enc(seed_c, tag_c), (
+            "v0.6 KDF must use the full enc_seed"
+        )
+        print("v0.6 tag binds enc_seed[0..24] only; the full seed keys the KDF: True")
         print()
 
     # ── The CMT-3 demonstration: same (K,N,M), different AAD ──

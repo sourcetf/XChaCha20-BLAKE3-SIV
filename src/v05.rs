@@ -13,17 +13,25 @@
 //! C = M ⊕ ChaCha20(enc_key, 0, enc_nonce)
 //! ```
 //!
-//! Binding `enc_seed` into the outer hash removes v0.4's empty-message shortcut:
-//! a candidate key must now reproduce all 768 material bits or collide in the
-//! 65-byte tag. The target commitment is therefore `2^-520` per candidate key and
-//! `2^-264` expected over the `2^256` key space, not `2^-512`/`2^-256`; a
-//! non-empty ciphertext is also `2^-520`. The proof is §4.12's with one extra
-//! 32-byte field in the outer input, and the assumption list is unchanged:
-//! A1 (ChaCha20 keystream), A3 (keyed BLAKE3, input direction), A3′ (keyed BLAKE3,
-//! hidden-key material preimage, for the target commitment), A6 (chosen-key collision
-//! resistance for the commitment games) and A6⁺ (A6's 512-bit joint outer-map
-//! instance, for the tight CMT-3 bound; only pairs with different `enc_seed` are
-//! charged, since equal `enc_seed` and the common tag force equal keystreams).
+//! Binding `enc_seed` into the outer hash removes v0.4's empty-message shortcut.
+//! **It does not restore a `2^-520` target.** The 72-byte outer input is two
+//! BLAKE3 blocks, and the root output depends only on a 320-bit state (the
+//! 256-bit chaining value after block 0 plus the 8-byte tail), so the
+//! target commitment is `2^-320` per candidate and `2^-64` expected over the
+//! `2^256` key space -- *worse* than v0.4's `2^-512`/`2^-256` -- and the
+//! attacker-chosen CMT-3 bound is `2^160`, not `2^256` (`SECURITY-ANALYSIS.md`
+//! §4.5 and `tools/tag_state.py`). A one-block, 64-byte repair
+//! (`DOM_TAG ‖ enc_seed[0..24] ‖ X`) restores `2^-520`/`2^260`; it is a
+//! different wire format, so it is implemented as the separate opt-in `v0.6`
+//! revision (`v06`, `SECURITY-ANALYSIS.md` §4.15) rather than by changing this
+//! one. The assumption list is
+//! unchanged: A1 (ChaCha20 keystream), A3 (keyed BLAKE3, input direction), A3′
+//! (keyed BLAKE3, hidden-key material preimage, for the 768-bit material route),
+//! **A7-tag** (the tag-map target instance of §2, which binds the target here) and
+//! A6 (chosen-key collision resistance for the commitment games; its 832-bit
+//! `O`-instance over `(k_out, enc_seed, X)` is not reachable by a CMT-3 pair,
+//! since those always have different `enc_seed`; what CMT-3 then binds is the
+//! tag's 320-bit root state).
 //!
 //! HChaCha20 is not used, so the v0.3 counter-0 derivation/keystream coincidence
 //! (§4.1) does not exist here: the only ChaCha20 use is the message keystream, so

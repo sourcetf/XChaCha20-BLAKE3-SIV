@@ -56,6 +56,7 @@ def read(rel):
 LIB = read("src/lib.rs")
 V04 = read("src/v04.rs")
 V05 = read("src/v05.rs")
+V06 = read("src/v06.rs")
 WITNESS = read("src/witness.rs")
 
 
@@ -161,7 +162,7 @@ check("L3.3: the four positional flags are bits 0..3",
       sorted(pos_bits) == [0, 1, 2, 3], f"bits = {sorted(pos_bits)}")
 check("L3.3: keyed-mode flags number at most 2^4", (1 << len(pos_bits)) == 16,
       f"{len(pos_bits)} positional bits")
-for text, rel in ((LIB, "lib.rs"), (V04, "v04.rs"), (V05, "v05.rs")):
+for text, rel in ((LIB, "lib.rs"), (V04, "v04.rs"), (V05, "v05.rs"), (V06, "v06.rs")):
     check(f"L3.3: no derive-key mode in {rel}",
           "DERIVE_KEY" not in text, "a DERIVE_KEY flag would be outside the assumed flag set")
 
@@ -183,6 +184,12 @@ check("A4: v05 reuses the v04 domain bytes",
       domain_bytes(V05, "DOM_KIN") == present.get("DOM_KIN")
       and domain_bytes(V05, "DOM_KOUT") == present.get("DOM_KOUT")
       and domain_bytes(V05, "DOM_SEED") == present.get("DOM_SEED"))
+check("A4: v06 reuses the v04 domain bytes",
+      domain_bytes(V06, "DOM_KIN") == present.get("DOM_KIN")
+      and domain_bytes(V06, "DOM_KOUT") == present.get("DOM_KOUT")
+      and domain_bytes(V06, "DOM_SEED") == present.get("DOM_SEED"))
+check("A4: v0.6's outer tag input is the one-block 8+24+32 layout",
+      "let mut outer = [0u8; 8 + 24 + 32];" in V06)
 
 # --- report ---------------------------------------------------------------
 if not FAIL and not QUIET:

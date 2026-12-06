@@ -159,10 +159,10 @@
 //! with them the derived key pair, the recovered message, the inner digest and the tag.  So
 //! the event is `≈ 2^-256` per candidate key, and a full sweep of the `2^256` key space
 //! expects `≈ 1` second key (existence `≈ 0.63`; a one-output game `≈ 0.368`) — key-search
-//! level, the same tier as the context route.  The `2^-520` per-candidate-key figure
-//! (`≈ 2^-264` over the space, "the width is what makes the scheme committing") prices only
-//! the *pure tag-collision* route, which is dominated
-//! above 256 bits. At 32 bytes the pure tag-collision route ties the `subkey` route (both
+//! level, the same tier as the context route.  The "pure tag" route is bounded by the tag's
+//! *effective state*, not by its 65 bytes: `2^-512` per candidate for the one-block
+//! `(k_out, X)` state, which the `subkey` route dominates
+//! above 256 bits. At 32 bytes the pure tag route would tie the `subkey` route (both
 //! are `2^-256` per candidate, so their union expects `≈ 2` second keys), and below 32
 //! bytes it becomes the binding object: a 16-byte tag is `2^-128` per candidate and
 //! therefore the thing to hit.  What the width does *not* buy is collision resistance
@@ -452,8 +452,9 @@ pub const KEY_LEN: usize = 32;
 ///   under A2′ (the hidden-key preimage statement for that derived map),
 ///   at `≈ 2^-256` per candidate, so enumerating the whole `2^256` key space expects `≈ 1`
 ///   second key (existence `≈ 0.63`; a one-output game `≈ 0.368`): key-search level. The
-///   `2^-520` per-candidate figure (`≈ 2^-264` over the space) prices only the *pure
-///   tag-collision* route (A7's tag instance) and is not set by the width. What the width keeps is that that route is never
+///   "pure tag" route is bounded by the tag's *effective state* — `2^-512` per candidate
+///   for the one-block `(k_out, X)` state — not by its 65 bytes, and the `subkey` route
+///   dominates it. What the width keeps is that that route is never
 ///   the cheapest one — a 32-byte tag would sit exactly at the 256-bit level, and a 16-byte one
 ///   (the short-tag SIV family's setting) would be `2^-128` per candidate. A revision therefore
 ///   cannot shorten the tag much without making the tag itself the binding object;
@@ -4943,10 +4944,21 @@ mod witness;
 pub mod v04;
 
 /// Opt-in v0.5 direct-material variant with the tag bound to `enc_seed`, and the
-/// full v0.3 entry-point set. Additive; the default v0.3 API is unchanged. See
-/// the module documentation and `SECURITY-ANALYSIS.md` §4.13.
+/// full v0.3 entry-point set. Its 72-byte tag input makes the effective state
+/// 320 bits, so it is dominated by v0.4; it is kept as a tested stepping stone,
+/// not an RFC candidate. Additive; the default v0.3 API is unchanged. See the
+/// module documentation and `SECURITY-ANALYSIS.md` §4.13.
 #[cfg(feature = "v05")]
 pub mod v05;
+
+/// Opt-in v0.6 direct-material variant: v0.5's seed binding in a one-block,
+/// 64-byte outer tag input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`). The 704-bit state
+/// makes the tag output-bound, restoring the `2^-520` target (expected
+/// `2^-264`) with CMT-3 `2^260`; this is the seed-binding RFC candidate.
+/// Additive; the default v0.3 API is unchanged. See the module documentation
+/// and `SECURITY-ANALYSIS.md` §4.15.
+#[cfg(feature = "v06")]
+pub mod v06;
 
 #[cfg(test)]
 mod tests {

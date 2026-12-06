@@ -834,6 +834,40 @@ fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
 }
 
 #[test]
+fn the_v06_primitive_uses_are_the_ones_the_analysis_covers() {
+    let src = include_str!("../src/v06.rs");
+    let body = src
+        .split("#[cfg(test)]")
+        .next()
+        .expect("v06.rs must have a source half");
+
+    // Same primitive inventory as v0.5: three material calls + the tag's
+    // inner/outer pair (q_c+4 in the tag hybrid), and the keystream/apply pair.
+    for (name, want) in [
+        ("blake3_keyed_multi(", 5usize),
+        ("chacha20_keystream(", 2usize),
+        ("chacha20_apply(", 2usize),
+    ] {
+        let got = body.matches(name).count();
+        assert_eq!(
+            got, want,
+            "src/v06.rs has {got} `{name}` sites; §4.15 expects {want}"
+        );
+    }
+
+    for d in ["DOM_KIN", "DOM_KOUT", "DOM_SEED"] {
+        assert!(
+            body.contains(&format!("&{d}")),
+            "the {d} domain must reach the keyed-BLAKE3 input"
+        );
+    }
+    assert!(
+        body.contains("outer[8..8 + 24].copy_from_slice(&enc_seed[..24])"),
+        "v0.6's one-block outer tag input must bind exactly enc_seed[0..24]"
+    );
+}
+
+#[test]
 fn every_source_file_is_accounted_for() {
     fn collect(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).expect("src/ must be readable") {
@@ -849,7 +883,14 @@ fn every_source_file_is_accounted_for() {
         }
     }
 
-    const ACCOUNTED: &[&str] = &["lib.rs", "proofs.rs", "v04.rs", "v05.rs", "witness.rs"];
+    const ACCOUNTED: &[&str] = &[
+        "lib.rs",
+        "proofs.rs",
+        "v04.rs",
+        "v05.rs",
+        "v06.rs",
+        "witness.rs",
+    ];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
     collect(&dir, &dir, &mut found);

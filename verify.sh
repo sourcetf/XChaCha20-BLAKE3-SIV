@@ -363,13 +363,14 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # L3.3's tweak-domain check. Nothing else in CI runs them, so a stale number in
   # the prose would otherwise pass every gate.
   if command -v "$PYTHON" >/dev/null 2>&1; then
-    "$PYTHON" tools/commitment_bound.py --quiet --v04 --v05
+    "$PYTHON" tools/commitment_bound.py --quiet --v04 --v05 --v06
     "$PYTHON" tools/commitment_lemma.py >/dev/null
     "$PYTHON" tools/joint_collision_separation.py --quiet
     "$PYTHON" tools/tweak_separation.py --quiet
     "$PYTHON" tools/assumption_separation.py >/dev/null
     "$PYTHON" tools/gap_separation.py >/dev/null
     "$PYTHON" tools/reachable_tweaks.py --quiet
+    "$PYTHON" tools/tag_state.py --quiet
   else
     skip "proof-artifact checks" "$PYTHON is not installed; the executable form of Theorem 5 and the assumption separations did not run."
   fi
@@ -393,10 +394,12 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # `--all-features` leg lints it; lint it here too so a `-D warnings` violation cannot
   # pass `--deep` and fail only in CI.
   cargo clippy --locked --all-targets --features v04 -- -D warnings
-  # `v05` is the complete opt-in revision (seed-bound tag, full entry-point set); lint
-  # it both alone and with the `ultra` witness, since CI's `--all-features` covers both.
+  # `v05`/`v06` are the seed-bound opt-in revisions (full entry-point sets); lint them
+  # both alone and with the `ultra` witness, since CI's `--all-features` covers both.
   cargo clippy --locked --all-targets --features v05 -- -D warnings
   cargo clippy --locked --all-targets --features v05,ultra -- -D warnings
+  cargo clippy --locked --all-targets --features v06 -- -D warnings
+  cargo clippy --locked --all-targets --features v06,ultra -- -D warnings
   # The two `--no-default-features` feature pairs the CI test matrix also compiles
   # (`--features pure` and `--features locked` with the defaults off), so every
   # combination that matrix names is compiled here too -- a `-D warnings` violation
@@ -535,7 +538,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # own stage 3c instead), `ctgrind` (all of its tests are `#[ignore]`d outside the
   # static valgrind build, so a plain run reports `0 passed; 5 ignored` on a
   # healthy tree -- an emptied file would look identical, which is why the ctgrind
-  # stage's own tool, not this list, is what covers it), and `locked`/`ultra`/`v04`/`v05`
+  # stage's own tool, not this list, is what covers it), and `locked`/`ultra`/`v04`/`v05`/`v06`
   # (whole files `#![cfg(feature = ...)]`-gated off when the feature is not on,
   # which is why each is promised only by the invocation that turns its feature on).
   suite_targets="lib blake3_fork_equivalence construction_inventory counter_range \
@@ -577,6 +580,11 @@ plaintext_wipe security threads variable_latency"
   # only invocation that promises it; the `v05,ultra` run exercises the witness.
   cargo_test "the v05 suite" "$suite_targets v05" test --release --features v05 -- --skip timing_
   cargo_test "the v05 ultra suite" "$suite_targets v05" test --release --features v05,ultra -- --skip timing_
+
+  # `v06` is the one-block seed-bound revision: the RFC candidate. Its gate is
+  # `#![cfg(feature = "v06")]`; the `v06,ultra` run exercises the witness.
+  cargo_test "the v06 suite" "$suite_targets v06" test --release --features v06 -- --skip timing_
+  cargo_test "the v06 ultra suite" "$suite_targets v06" test --release --features v06,ultra -- --skip timing_
 
   # The security tests are in `tests/security.rs` and run with the rest above,
   # but they are called out because one of them is a fuzz loop -- if it starts
@@ -635,8 +643,9 @@ plaintext_wipe security threads variable_latency"
     cargo build --locked --target thumbv7em-none-eabihf --features pure
     # `v04` allocates but does not need std, so it is a bare-metal build too.
     cargo build --locked --target thumbv7em-none-eabihf --features v04
-    # `v05` has the full entry-point set and still allocates only.
+    # `v05`/`v06` have the full entry-point set and still allocate only.
     cargo build --locked --target thumbv7em-none-eabihf --features v05
+    cargo build --locked --target thumbv7em-none-eabihf --features v06
   else
     skip "thumbv7em-none-eabihf build" "target not installed"
     echo "         (rustup target add thumbv7em-none-eabihf)"
@@ -765,7 +774,7 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # broken cross target. Two are excluded because the emulator cannot provide what they
     # need: `timing*` a real clock (and `security`'s timing screen with it), `ctgrind*`
     # valgrind on x86_64.
-    # `--features ultra,pure,v04,v05`: `pure` because BLAKE3 needs a *target* C toolchain
+    # `--features ultra,pure,v04,v05,v06`: `pure` because BLAKE3 needs a *target* C toolchain
     # for its C kernels on x86_64/aarch64, and this stage exists to execute *this crate's*
     # SIMD code, not BLAKE3's; the wire format is identical either way. `ultra` because it
     # is the configuration with the most code in it, and its second implementation is
@@ -773,7 +782,8 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # word of a ChaCha20 block and a BLAKE3 state -- which is exactly what a big-endian
     # target is here to exercise, and whose 64-bit length and chunk-counter arithmetic is
     # what the 32-bit target exercises.
-    # `v04,v05` are required mechanically: `tests/v04.rs` and `tests/v05.rs` are gated with
+    # `v04,v05,v06` are required mechanically: `tests/v04.rs`, `tests/v05.rs` and
+    # `tests/v06.rs` are gated with
     # `#![cfg(feature = "...")]`, so without the features cargo still builds and lists two
     # binaries that contain no tests, and the zero-test check below fails every target --
     # which is what it is for. With the features on, those binaries test the opt-in
@@ -789,7 +799,7 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # and the caller saw cargo's 101 -- measured: `exes="$( (echo error >&2; exit 101) |
     # sed ... )"` exits 101 with no message. Same fix as the tool preflights.
     if ! exes="$(CARGO_TERM_COLOR=never cargo test --locked --target "$target" --release --no-run \
-            --features ultra,pure,v04,v05 2>&1 \
+            --features ultra,pure,v04,v05,v06 2>&1 \
             | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')"; then
       echo "FAILED: cargo could not build the $target test binaries (exit $?), so there is" >&2
       echo "        nothing to execute under qemu for that target." >&2

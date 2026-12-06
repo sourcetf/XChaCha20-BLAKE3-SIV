@@ -20,17 +20,22 @@
 //! **not** disappear: it is restated on BLAKE3 as **A3′** (the hidden-key analogue
 //! of A2′ for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
 //! is A1 (ChaCha20's keystream), A3 (keyed BLAKE3, including the tree and XOF
-//! reductions of §2.1), A3′ (BLAKE3's hidden-key material preimage) and A6 (chosen-key
+//! reductions of §2.1), A3′ (BLAKE3's hidden-key material preimage, for the
+//! empty-message material pair), **A7-tag** (the tag-map target instance of §2,
+//! which binds a non-empty ciphertext) and A6 (chosen-key
 //! collision resistance for the commitment games), with A6⁺ — its 512-bit joint
 //! outer-map instance, not a separate assumption — for the tight CMT-3 bound. The target commitment's
 //! binding object is
-//! the 512-bit `(k_in, k_out)` pair, not the 256-bit `subkey`: for an empty
-//! ciphertext `enc_seed` is never used, so a candidate key that reproduces that
-//! pair opens it; the target is `2^-512` per candidate (expected `2^-256` second
+//! the tag's effective state `(k_out, X)` — 512 bits — not the 256-bit `subkey`: a
+//! candidate key that reproduces that state opens the ciphertext; the target is
+//! `2^-512` per candidate for **every** ciphertext length (expected `2^-256` second
 //! keys over the key space; the per-candidate inverse `2^512` is outside that
-//! space and is not an available attack). A *non-empty* ciphertext also needs
-//! `enc_seed` or a 65-byte tag collision, so its route is `2^-520`; the worst case
-//! is the empty one. See §4.11 for the full comparison and the wire-format cost.
+//! space and is not an available attack). For an empty ciphertext the same state
+//! reduces to the `(k_in, k_out)` pair (`enc_seed` is unused), which A3′ covers; a
+//! non-empty one does not need `k_in` to match, because `X` is a target the
+//! candidate's own inner hash can hit — that is the A7-tag half. The 65-byte width
+//! does not lower this. See §4.11 for the full comparison
+//! and the wire-format cost.
 //!
 //! # Scope of this module
 //!

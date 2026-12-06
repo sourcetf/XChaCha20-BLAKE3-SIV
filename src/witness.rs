@@ -1052,6 +1052,128 @@ pub fn encrypt_tag_v05(
     t
 }
 
+// ── v0.6: direct material + one-block seed-bound tag ─────────────────────
+//
+// The same three keyed-BLAKE3 material calls as v0.5. The outer tag input is
+// exactly 64 bytes (`DOM_TAG ‖ enc_seed[0..24] ‖ X`), one BLAKE3 block; the
+// witness spells the 24-byte prefix explicitly rather than slicing a 32-byte
+// buffer, so the one-block property is visible in the code it cross-checks.
+
+#[cfg(feature = "v06")]
+const V06_DOM_KIN: [u8; 8] = *b"XSIV-KIN";
+#[cfg(feature = "v06")]
+const V06_DOM_KOUT: [u8; 8] = *b"XSIV-KOU";
+#[cfg(feature = "v06")]
+const V06_DOM_SEED: [u8; 8] = *b"XSIV-SED";
+
+/// v0.6 material: the same three domain-separated keyed-BLAKE3 calls as v0.5.
+#[cfg(feature = "v06")]
+fn material_v06(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    k_in: &mut [u8; 32],
+    k_out: &mut [u8; 32],
+    enc_seed: &mut [u8; 32],
+) {
+    let mut input = [0u8; 8 + NONCE_LEN];
+    input[8..].copy_from_slice(nonce);
+
+    input[0..8].copy_from_slice(&V06_DOM_KIN);
+    keyed_xof(key, &[&input], k_in);
+    input[0..8].copy_from_slice(&V06_DOM_KOUT);
+    keyed_xof(key, &[&input], k_out);
+    input[0..8].copy_from_slice(&V06_DOM_SEED);
+    keyed_xof(key, &[&input], enc_seed);
+
+    wipe(&mut input);
+}
+
+/// v0.6 tag: `B3(k_out, DOM_TAG || enc_seed[0..24] || X)`, a 64-byte input.
+#[cfg(feature = "v06")]
+fn tag_v06(
+    k_in: &[u8; 32],
+    k_out: &[u8; 32],
+    enc_seed: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    msg: &[u8],
+) -> [u8; TAG_LEN] {
+    let mut head = [0u8; 8 + NONCE_LEN + 16];
+    head[0..8].copy_from_slice(&DOM_PRE);
+    head[8..8 + NONCE_LEN].copy_from_slice(nonce);
+    head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+    head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
+
+    let mut inner = [0u8; 32];
+    keyed_xof(k_in, &[&head, aad, msg], &mut inner);
+
+    let mut outer = [0u8; 8 + 24 + 32];
+    outer[0..8].copy_from_slice(&DOM_TAG);
+    outer[8..8 + 24].copy_from_slice(&enc_seed[..24]);
+    outer[8 + 24..].copy_from_slice(&inner);
+
+    let mut out = [0u8; TAG_LEN];
+    keyed_xof(k_out, &[&outer], &mut out);
+
+    wipe(&mut inner);
+    wipe(&mut outer);
+    out
+}
+
+/// The whole v0.6 decryption, independently: writes the plaintext into
+/// `plaintext` and returns the recomputed tag.
+#[cfg(feature = "v06")]
+pub fn decrypt_v06(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    received_tag: &[u8; TAG_LEN],
+    plaintext: &mut [u8],
+) -> [u8; TAG_LEN] {
+    assert_eq!(
+        plaintext.len(),
+        ciphertext.len(),
+        "witness: the output buffer must be the length of the ciphertext"
+    );
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v06(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, received_tag, &mut enc_key, &mut enc_nonce);
+
+    keystream_xor(&enc_key, 0, &enc_nonce, ciphertext, plaintext);
+
+    let recomputed = tag_v06(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
+    recomputed
+}
+
+/// The v0.6 tag the *encryption* side would produce, independently.
+#[cfg(feature = "v06")]
+pub fn encrypt_tag_v06(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> [u8; TAG_LEN] {
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v06(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let t = tag_v06(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1066,6 +1188,14 @@ mod tests {
         assert_eq!(V05_DOM_KIN, crate::v05::DOM_KIN);
         assert_eq!(V05_DOM_KOUT, crate::v05::DOM_KOUT);
         assert_eq!(V05_DOM_SEED, crate::v05::DOM_SEED);
+    }
+
+    #[cfg(feature = "v06")]
+    #[test]
+    fn v06_domains_match_the_public_constants() {
+        assert_eq!(V06_DOM_KIN, crate::v06::DOM_KIN);
+        assert_eq!(V06_DOM_KOUT, crate::v06::DOM_KOUT);
+        assert_eq!(V06_DOM_SEED, crate::v06::DOM_SEED);
     }
 
     // The witness's own code is allocation-free (see `CvStack`); only these tests build
