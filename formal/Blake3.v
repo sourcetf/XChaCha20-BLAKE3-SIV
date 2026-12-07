@@ -97,18 +97,13 @@ Definition bytes_of_word (w : N) : list N :=
   [N.land w 0xFF; N.land (N.shiftr w 8) 0xFF;
    N.land (N.shiftr w 16) 0xFF; N.land (N.shiftr w 24) 0xFF].
 
-Definition groups (n : nat) (l : list N) : list (list N) :=
-  let fix go (fuel : nat) (l : list N) : list (list N) :=
-    match fuel, l with
-    | 0%nat, _ => []
-    | S _, [] => []
-    | S f, _ => firstn n l :: go f (skipn n l)
-    end in
-  go (length l) l.
+(* The i-th 4-byte little-endian word of a padded block. *)
+Definition word_at (bs : list N) (i : nat) : N :=
+  word_of_bytes (map (fun j => nth (4 * i + j) bs 0%N) (seq 0 4)).
 
 Definition words_of_block (bs : list N) : list N :=
   let bs := bs ++ repeat 0 (BLOCK_LEN - length bs) in
-  map word_of_bytes (firstn 16 (groups 4 bs)).
+  map (word_at bs) (seq 0 16).
 
 Definition block_bytes (ws : list N) : list N :=
   concat (map bytes_of_word (firstn 16 ws)).
@@ -204,7 +199,8 @@ Definition hash_bytes (bs : list N) (k : nat) : list N :=
   root_bytes (tree IV 0 bs) k.
 
 Definition words_of_key (key : list N) : list N :=
-  map word_of_bytes (firstn 8 (groups 4 (key ++ repeat 0 (32 - length key)))).
+  let key := key ++ repeat 0 (32 - length key) in
+  map (word_at key) (seq 0 8).
 
 Definition keyed_hash_bytes (key bs : list N) (k : nat) : list N :=
   root_bytes (tree (words_of_key key) KEYED_HASH bs) k.

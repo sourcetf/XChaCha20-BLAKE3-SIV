@@ -80,12 +80,17 @@ Formal workflow in CI) and run by `verify.sh` when `coqc` is on `PATH`:
   the message permutation, the IV and flag words, chunking, the binary tree with its counter
   offsets, and the extended root output) in `hash`, `keyed_hash` and `derive_key` modes. Words
   are unbounded naturals with explicit 32-bit masking, so `vm_compute` executes it.
-* **`formal/Blake3Vectors.v`** — replays a subset of the **official BLAKE3 test vectors**
-  against that model in all three modes, checking all 131 output bytes per case; the subset
-  covers empty input, partial and full blocks, the two-block tail, a full chunk and the chunk
-  boundary. `vm_compute` evaluates the model, so a constant, schedule or tree-shape error fails
-  the kernel check. (The full 35-case set is replayed by `tools/ref_impl.py` and the Rust
-  tests.) The BLAKE3 PRF property itself remains assumption A3.
+* **`formal/Blake3Vectors.v`** — replays the **official BLAKE3 test vectors** against that
+  model, checking all 131 output bytes per case. The cases up to 1025 bytes run in all three
+  modes (hash, keyed_hash, derive_key), covering empty input, partial and full blocks, the
+  two-block tail, a full chunk and the chunk boundary; three larger cases (2048, 4096, 8192
+  bytes) run in hash mode to exercise trees of 2, 4 and 8 chunks. `vm_compute` evaluates the model, so a constant,
+  schedule or tree-shape error fails the kernel check. The BLAKE3 PRF property itself remains
+  assumption A3.
+* **`formal/Blake3Struct.v`** — the widths the layout assumes, as theorems: the compression
+  output has 16 words, a block is 16 words, `block_bytes` has 4 bytes per word (64 for a full
+  block), the `output_wf` invariant is preserved by `parent_output`, and every root output
+  block is 64 bytes.
 * **`formal/Blake3Tree.v`** — the flag disjointness behind Lemma T: chunk-first, parent and
   root compression points are pairwise distinct, and two parent calls share a point only in
   their message block, i.e. through a chaining-value collision.
