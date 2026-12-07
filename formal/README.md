@@ -23,12 +23,14 @@ The mode-level steps of the SIV/DAE reduction (§3 Thm 4) are checked in
 `easycrypt/` (EasyCrypt r2022.04, Why3 1.4.0, Z3): `Stream.ec` proves the
 counter-mode-from-PRF joint as an exact reduction, `SIV.ec` the correctness and
 perfect CMT-1 core, `Forge.ec` the per-query fresh-tag bound, `Union.ec`
-the adaptive `q`-query union bound (`q · max_mass`, with the query budget as a
-hoare assumption on the adversary), `Collision.ec` the generic PRF ⇒ collision
-reduction with the birthday term `q(q-1)/2 · max_mass` explicit, and `Target.ec`
-the generic PRF ⇒ target reduction (`max_mass + Adv_PRF`, no oracle access and
-no termination assumption on the adversary). `easycrypt/README.md` states
-exactly what remains prose there.
+the adaptive `q`-query forgery bound (`q · max_mass`, with the query budget as
+a hoare assumption on the adversary) and its lift to the PRF
+(`q · max_mass + Adv_PRF`, the real world differing from the ideal one by
+exactly the reduction's PRF advantage), `Collision.ec` the generic PRF ⇒
+collision reduction with the birthday term `q(q-1)/2 · max_mass` explicit, and
+`Target.ec` the generic PRF ⇒ target reduction (`max_mass + Adv_PRF`, no oracle
+access and no termination assumption on the adversary). `easycrypt/README.md`
+states exactly what remains prose there.
 
 ## What is deliberately not here
 

@@ -27,13 +27,15 @@ available):
   acceptance probability is exactly `mu1 dtag (guessed tag)`, and at most the
   largest atom (`max_mass`); plus the birthday atom, that two independent
   uniform tags coincide with probability at most `max_mass`.
-* **`Union.ec`** — the **q-query union bound**, adaptively: an adversary with a
-  `q`-query budget submits one tag per attempt and sees each comparison bit, so
-  the next tag may depend on every previous answer; each query is answered with
-  an independent fresh uniform tag, and the fundamental lemma (the stdlib
-  `Birthday.ec` pattern) gives `Pr[some query accepted] ≤ q · max_mass`. The
-  budget is a hoare assumption on the adversary; the truncation is removed with
-  Birthday's two-step shape.
+* **`Union.ec`** — the **q-query forgery bound**, adaptively and in two worlds:
+  in the random-function world every query is answered with an independent
+  fresh uniform tag, and the fundamental lemma (the stdlib `Birthday.ec`
+  pattern) gives `Pr[some query accepted] ≤ q · max_mass`; the truncation is
+  removed with Birthday's two-step shape. The same file lifts the bound to the
+  PRF world — the difference between the two worlds is exactly the PRF
+  advantage of the reduction that returns the accept flag — giving
+  `Pr[forgery(PRF)] ≤ q · max_mass + Adv_PRF`, with the query budget needed
+  only in the ideal world and no termination assumption on the adversary.
 * **`Collision.ec`** — the generic L1.3 joint *PRF ⇒ collision resistance* with
   the birthday term explicit: in the random-function ideal world the `!uniq`
   log event has probability `≤ q(q-1)/2 · max_mass` (the stdlib `fel`
