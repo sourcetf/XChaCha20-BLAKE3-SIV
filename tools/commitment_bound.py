@@ -262,18 +262,20 @@ def main():
 
     # --- the v0.4 direct-derivation alternative (§4.11), opt-in -------------
     # k_in, k_out, enc_seed are 768 bits derived directly from K by BLAKE3;
-    # HChaCha20 and A2/A2' are not used. The target varies the B3 *key*, so it
-    # rests on A3' (B3's key direction), not on the input-direction PRF A3.
-    # An empty ciphertext never uses enc_seed, so the binding object is the
-    # 512-bit (k_in, k_out) pair; a non-empty ciphertext is the 65-byte tag
-    # (2^-520) or the full material.
+    # HChaCha20 and A2/A2' are not used. The target is A7-tag's 512-bit
+    # (k_out, X) tag state for EVERY ciphertext length. A3' is the 512-bit
+    # (k_in, k_out) material second-key guard: a complete equal-2^-512 route
+    # for the empty ciphertext, and a guard (not a target route) once a message
+    # is present. The 768-bit full-material preimage is dominated by the pair
+    # and is NOT assumed; 768 still appears for A6's full-material *collision*
+    # (the CMT-1 key route), which is a different statement.
     if v04:
         V04_MATERIAL = 768
         V04_PAIR = 512
-        v04_per_candidate = max(pow2(-520), pow2(-V04_MATERIAL), pow2(-V04_PAIR))
+        v04_per_candidate = max(pow2(-520), pow2(-V04_PAIR))
         v04_expected = v04_per_candidate * (1 << 256)   # expected count: 2^-256
         v04_target_cost = 1 / v04_per_candidate          # attack cost: 2^512
-        check("v0.4 target per candidate is the 512-bit pair route, 2^-512",
+        check("v0.4 target per candidate is A7-tag's 512-bit tag state, 2^-512",
               v04_per_candidate == pow2(-512), str(v04_per_candidate))
         check("v0.4 expected second keys over the key space = 2^-256",
               v04_expected == pow2(-256), str(v04_expected))
@@ -283,8 +285,10 @@ def main():
               512 - 256 == 256)
         check("v0.4 target is A7-tag's 512-bit (k_out, X) tag state for every ciphertext (2^-512, not 2^-520)",
               max(pow2(-V04_PAIR), pow2(-520)) == pow2(-512))
-        check("v0.4 target is the A7-tag route, not A3's 768-bit material",
-              V04_PAIR < V04_MATERIAL)
+        check("A3' guard is the 512-bit pair; the 768-bit full-material preimage is dominated and not assumed",
+              pow2(-V04_MATERIAL) < pow2(-V04_PAIR))
+        check("A3' guard: at q=2^256 the pair-match probability is 2^-256 (no distinct second key before key search)",
+              (1 << 256) * pow2(-V04_PAIR) == pow2(-256))
         # Forgery is key guessing: K' = K* forges at 2^-256. The distinct-key
         # 2^-512 event is the commitment count above, not a forgery route.
         v04_forgery = max(pow2(-256), pow2(-V04_PAIR), pow2(-520))
@@ -336,10 +340,13 @@ def main():
     # (tools/tag_state.py derives the state from the source layouts).
     if v05:
         V05_STATE = 320
+        V05_PAIR = 512
         V05_MATERIAL = 768
-        # The three routes: state (2^-320), fresh tag (2^-520), full material
-        # (2^-768).  The *easiest* sets the target.
-        v05_per_candidate = max(pow2(-V05_STATE), pow2(-520), pow2(-V05_MATERIAL))
+        # Target routes: the tag's 320-bit state (2^-320) and the fresh tag
+        # (2^-520); the easier sets it. A3' is the 512-bit pair GUARD, not a
+        # route here: a pair match does not fix the seed-bound tag. The 768-bit
+        # object below is A6's full-material *collision* (the CMT-1 key route).
+        v05_per_candidate = max(pow2(-V05_STATE), pow2(-520))
         check("v0.5 target per candidate is the 320-bit state route, 2^-320",
               v05_per_candidate == pow2(-320), str(v05_per_candidate))
         v05_expected = v05_per_candidate * (1 << 256)
@@ -358,8 +365,9 @@ def main():
               V05_STATE < 512 and 512 - 320 == 192)
         check("v0.5 is worse than v0.4 by 192 bits in the expected count (2^-64 vs 2^-256)",
               (256 - V05_STATE) - (256 - 512) == 192)
-        check("v0.5 target is A7-tag's 320-bit tag state; A3′'s 768-bit material is 2^-768, rarer",
-              pow2(-768) < pow2(-320))
+        check("v0.5 target is A7-tag's 320-bit tag state; A3′'s 512-bit pair is a guard, not a target route",
+              max(pow2(-V05_STATE), pow2(-520)) == pow2(-320)
+              and pow2(-V05_PAIR) < pow2(-V05_STATE))
         check("v0.5 fresh-tag route is 2^-520 and does not set the target either",
               pow2(-520) < pow2(-320))
         v05_key_route = birthday(1 << 384, V05_MATERIAL)
@@ -394,8 +402,9 @@ def main():
     # output-bound: 2^-520 per second key (2^-264 expected), CMT-3 2^260.
     if v06:
         V06_STATE = 704
+        V06_PAIR = 512
         V06_MATERIAL = 768
-        v06_per_candidate = max(pow2(-V06_STATE), pow2(-520), pow2(-V06_MATERIAL))
+        v06_per_candidate = max(pow2(-V06_STATE), pow2(-520))
         check("v0.6 target per candidate is the 520-bit output route, 2^-520",
               v06_per_candidate == pow2(-520), str(v06_per_candidate))
         v06_expected = v06_per_candidate * (1 << 256)
@@ -405,7 +414,9 @@ def main():
               1 / v06_per_candidate == pow2(520))
         check("v0.6 tag binds only enc_seed[0..24], so the state is 704 > 520",
               V06_STATE > 520)
-        check("v0.6 full-material route is 2^-768 and does not set the target",
+        check("A3' guard is the 512-bit pair and is NOT a target route here: 2^-512 is larger than 2^-520, but a pair match alone does not produce the seed-bound tag",
+              pow2(-V06_PAIR) > pow2(-520))
+        check("v0.6 full-material collision (A6's key route) is 2^-768, dominated",
               pow2(-768) < pow2(-520))
         check("v0.6 fresh-tag route is 2^-520 and coincides with the output target",
               pow2(-520) == v06_per_candidate)
@@ -417,7 +428,7 @@ def main():
               abs(birthday(1 << 128, INNER_BITS) - Fraction(1, 2))
               < Fraction(1, 1 << 100))
         check("v0.6 offline key-guess forgery is 2^-256 per query (K' = K* forges)",
-              max(pow2(-256), pow2(-520), pow2(-768)) == pow2(-256))
+              max(pow2(-256), pow2(-520), pow2(-768), pow2(-V06_PAIR)) == pow2(-256))
         check("v0.6 tag PRF loss is q_c+4 A3 applications (one-block tag)",
               Q_C + 4 == (1 << 33) + 32)
         check("v0.6 DAE loss is q_c+5 A3 applications",
@@ -471,10 +482,13 @@ def main():
         print("        is CMT-1's same-material route and not a bound on this game.")
         print()
         if v04:
-            print("v0.4 (direct derivation; A2/A2' removed; target uses A3'):")
+            print("v0.4 (direct derivation; A2/A2' removed; target uses A7-tag;")
+            print("      A3' is the 512-bit material guard):")
             print("  per-candidate target 2^-512 for every ciphertext")
             print("  (A7-tag's 512-bit (k_out, X) tag-state route; for an empty")
-            print("  ciphertext A3' covers the (k_in,k_out) pair). The 2^256-key sweep expects")
+            print("  ciphertext A3' gives the same 2^-512 (k_in,k_out) pair route).")
+            print("  A3' carries only the pair inequality; the 768-bit full-material")
+            print("  preimage is dominated and not assumed. The 2^256-key sweep expects")
             print("  2^-256 SECOND keys (the real key is not a second opening). Offline")
             print("  key-guess forgery stays 2^-256 per query: a guess equal to K* forges;")
             print("  the 2^-512 distinct-key event is that commitment count, not forgery.")
@@ -484,7 +498,10 @@ def main():
             print("v0.6 (one-block seed-bound tag; the RFC seed-binding candidate):")
             print("  per-candidate target 2^-520, expected 2^-264 second keys")
             print("  (A7-tag's output-bound route: state 704 > 520-bit tag;")
-            print("  the 768-bit material is 2^-768 and does not bind).")
+            print("  A3' is the 512-bit pair guard and is NOT a target route: 2^-512")
+            print("  is numerically larger than 2^-520, but a pair match alone does")
+            print("  not produce the seed-bound tag. The 768-bit full-material")
+            print("  collision is A6's key route, 2^-768, dominated.)")
             print("  CMT-3 output birthday 2^260; CMT-1 2^128; forgery 2^-256")
             print("  (key guessing: K' = K* forges); key route 2^384; AAD/inner 2^128.")
             print()

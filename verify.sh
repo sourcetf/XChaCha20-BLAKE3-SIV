@@ -359,9 +359,12 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # The commitment-analysis tools use only the Python stdlib, so they run even when
   # the `blake3` module above is absent. They are the executable form of the bounds
   # in SECURITY-ANALYSIS.md: Theorem 5 (CMT-1/CMT-3, including the tight
-  # `q²/2^512` result under A6⁺), the A6-vs-A6⁺ and A6-vs-A7 separations, and
-  # L3.3's tweak-domain check. Nothing else in CI runs them, so a stale number in
-  # the prose would otherwise pass every gate.
+  # `q²/2^512` result under A6⁺), the A6-vs-A6⁺ and A6-vs-A7 separations, A4's
+  # encoding injectivity, Lemma T's node-input injectivity, and L3.3's
+  # tweak-domain check. Where Z3 is installed the structural checks run
+  # width-parametrically; without it the source/arithmetic checks still run.
+  # Nothing else in CI runs them, so a stale number in the prose would otherwise
+  # pass every gate.
   if command -v "$PYTHON" >/dev/null 2>&1; then
     "$PYTHON" tools/commitment_bound.py --quiet --v04 --v05 --v06
     "$PYTHON" tools/commitment_lemma.py >/dev/null
@@ -371,8 +374,37 @@ if [ "$KANI_ONLY" -eq 0 ]; then
     "$PYTHON" tools/gap_separation.py >/dev/null
     "$PYTHON" tools/reachable_tweaks.py --quiet
     "$PYTHON" tools/tag_state.py --quiet
+    "$PYTHON" tools/tree_injectivity.py --quiet
+    "$PYTHON" tools/encoding_injectivity.py --quiet
   else
     skip "proof-artifact checks" "$PYTHON is not installed; the executable form of Theorem 5 and the assumption separations did not run."
+  fi
+
+  # The Coq kernel checks in formal/ are independent of Z3: A4's list algebra,
+  # the abstract structural lemma of Theorem 5, and the counter bounds for every
+  # length up to the limit (the fixed-size tests cannot quantify over lengths).
+  # They run whenever coqc is on PATH; the Formal workflow installs Coq, so the
+  # skip below cannot hide there.
+  if command -v coqc >/dev/null 2>&1; then
+    make -s -C formal
+  else
+    skip "Coq kernel checks" "coqc is not installed; formal/Encoding.v, Commitment.v and Counter.v did not run. The Formal workflow installs Coq, so CI still checks them."
+  fi
+
+  # The EasyCrypt game proofs in formal/easycrypt/ cover the mode-level steps:
+  # the exact counter-mode-from-PRF reduction, the deterministic/CMT core, the
+  # per-query fresh-tag bound, the adaptive union bound and the generic
+  # PRF => collision / PRF => target reductions. They need an EasyCrypt binary with a
+  # configured prover (Why3 + Z3); `$EASYCRYPT` or `easycrypt` on PATH enables
+  # them. formal/easycrypt/ci_check.sh builds the pinned toolchain; the Formal
+  # workflow always runs it.
+  EASYCRYPT_BIN="${EASYCRYPT:-easycrypt}"
+  if command -v "$EASYCRYPT_BIN" >/dev/null 2>&1; then
+    for f in SIV Stream Forge Union Collision Target; do
+      "$EASYCRYPT_BIN" -I formal/easycrypt "formal/easycrypt/$f.ec"
+    done
+  else
+    skip "EasyCrypt game proofs" "easycrypt is not installed; formal/easycrypt/{SIV,Stream,Forge,Union,Collision,Target}.ec did not run. Set EASYCRYPT=<binary> (formal/easycrypt/ci_check.sh builds the pinned toolchain); the Formal workflow always runs them."
   fi
 
   step "2. formatting and lints"

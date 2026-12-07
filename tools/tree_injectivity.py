@@ -173,6 +173,73 @@ def z3_check():
           r == sat, str(r))
 
 
+# ---------------------------------------------------------------------------
+# The width-parametric copy (uninterpreted message, integer counters/flags).
+# The finite check above uses 4-bit bit-vectors; Lemma T's case split does not
+# depend on those widths, so this copy proves the same implications for all
+# widths.  A disagreement between the two runs is a modelling bug.
+# ---------------------------------------------------------------------------
+def z3_check_general():
+    from z3 import (DeclareSort, Const, Int, Solver, Or, And, Implies, Not,
+                    Bool, sat, unsat)
+
+    Msg = DeclareSort("Msg")
+
+    def node(name):
+        return {
+            "kind": Int(f"{name}_kind"),
+            "msg": Const(f"{name}_msg", Msg),
+            "ctr": Int(f"{name}_ctr"),
+            "blen": Int(f"{name}_blen"),
+            "flags": Int(f"{name}_flags"),
+        }
+
+    def constraints(n):
+        return Or(
+            And(n["kind"] == 0, n["flags"] == CHUNK_START),
+            And(n["kind"] == 1, n["flags"] == PARENT, n["ctr"] == 0, n["blen"] == 64),
+            And(n["kind"] == 2, n["flags"] == PARENT | ROOT, n["ctr"] == 0, n["blen"] == 64),
+        )
+
+    a, b = node("a"), node("b")
+    s = Solver()
+    s.set(timeout=15000)
+    s.add(constraints(a), constraints(b))
+    same_point = And(
+        a["msg"] == b["msg"], a["ctr"] == b["ctr"],
+        a["blen"] == b["blen"], a["flags"] == b["flags"],
+    )
+    same_node = Bool("same_node")
+    cv_collision = Bool("cv_collision")
+    s.add(Implies(same_node, same_point))
+    s.add(Implies(And(same_point, a["kind"] == 0), same_node))
+    s.add(Implies(And(same_point, a["kind"] == 2), same_node))
+    s.add(Implies(And(same_point, Not(same_node), a["kind"] == 1, b["kind"] == 1),
+                  cv_collision))
+
+    s.push()
+    s.add(same_point, Not(same_node), Not(cv_collision))
+    r = s.check()
+    s.pop()
+    check("Z3 general: same point + distinct + no CV collision is UNSAT",
+          r == unsat, str(r))
+
+    s.push()
+    s.add(same_point, Not(same_node), cv_collision)
+    r = s.check()
+    s.pop()
+    check("Z3 general: same point + distinct + planted CV collision is SAT",
+          r == sat, str(r))
+
+    s.push()
+    s.add(a["kind"] == 0, b["kind"] == 0, a["ctr"] != b["ctr"],
+          And(a["flags"] == CHUNK_START, b["flags"] == CHUNK_START))
+    r = s.check()
+    s.pop()
+    check("Z3 general: different chunk counters are satisfiable as distinct points",
+          r == sat, str(r))
+
+
 def main():
     quiet = "--quiet" in sys.argv[1:]
     require_z3 = "--require-z3" in sys.argv[1:]
@@ -182,11 +249,13 @@ def main():
     if require_z3:
         try:
             z3_check()
+            z3_check_general()
         except ImportError:
             check("Z3 is required", False, "python3-z3 is not installed")
     else:
         try:
             z3_check()
+            z3_check_general()
         except ImportError:
             if not quiet:
                 print("Z3 not installed; case table only (use --require-z3 to fail)")

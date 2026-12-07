@@ -117,6 +117,18 @@ if key_len is not None:
     check("A1 material: block 0 (64 bytes = k_in || k_out) and block 1 (32 bytes) are one block each",
           2 * key_len == 64 and key_len == 32, f"KEY_LEN = {key_len}")
 
+# The direct-derivation revisions use A1 only at the message-keystream shape;
+# their material is keyed BLAKE3. Every ChaCha20 call in v04/v05/v06 must have
+# the message shape (enc_key, counter 0, enc_nonce), and there must be at least
+# the encrypt/decrypt pair.  This is the source-level form of §2's per-revision
+# A1 scope table.
+for text, rel in ((V04, "v04.rs"), (V05, "v05.rs"), (V06, "v06.rs")):
+    calls = re.findall(r"chacha20_(?:keystream|apply)\(", text)
+    shaped = re.findall(r"chacha20_(?:keystream|apply)\(&enc_key, 0, &enc_nonce,", text)
+    check(f"A1 scope: {rel} calls ChaCha20 only at the message-keystream shape",
+          len(calls) >= 2 and len(calls) == len(shaped),
+          f"{len(shaped)} shaped of {len(calls)} call(s)")
+
 # --- L3.3: reachable chunk counters ---------------------------------------
 if max_msg is not None:
     head = 8 + 24 + 16  # domain prefix + nonce + two little-endian lengths

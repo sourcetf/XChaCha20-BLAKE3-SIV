@@ -22,10 +22,12 @@ statements the document no longer assumes: a public chosen-key *collision*
 (which A6's D instance now charges) and a public chosen-*target* preimage
 (which nothing in the composition uses).
 
-The same families are the separation for v0.4/v0.5's A3 / A3' (BLAKE3): replace
-the keyed map with B3.  A3 is the input-direction PRF statement, A3' the
-hidden-key material preimage statement; the argument does not depend on the
-primitive's internals, only on the two directions.
+The same families are the separation for v0.4/v0.5/v0.6's A3 / A3' (BLAKE3): replace
+the keyed map with B3.  A3 is the input-direction PRF statement; A3' is the
+hidden-key material second-key guard on the 512-bit pair (not the target's
+binding statement -- that is A7-tag, separated in gap_separation.py); the
+argument does not depend on the primitive's internals, only on the two
+directions.
 
 Usage:
     python tools/assumption_separation.py
@@ -182,8 +184,8 @@ def main():
         print(f"preimage family:  A2 TV distance = {tv2:.6f}; "
               f"chosen-target preimage of 0x{value_star:02x} succeeds")
         print("A2 does not imply A2': no black-box reduction exists in the model.")
-        print("The same families separate A3 from A3' (v0.4/v0.5): the input direction")
-        print("is unchanged, the hidden-key search is trivial.")
+        print("The same families separate A3 from A3' (v0.4/v0.5/v0.6): the input direction")
+        print("is unchanged, the hidden-key material-guard search is trivial.")
 
     if FAIL:
         print(f"{len(FAIL)} check(s) failed")

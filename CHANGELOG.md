@@ -8,6 +8,130 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### EasyCrypt game proofs for the mode-level reduction
+
+New `formal/easycrypt/`, checked by EasyCrypt r2022.04 on Why3 1.4.0 + Z3
+(built from pinned, checksummed sources by `formal/easycrypt/ci_check.sh`, run
+in the Formal workflow and by `verify.sh` when an EasyCrypt binary is
+available):
+
+* **`Stream.ec`** — the L1.3 joint *counter-mode encryption from a PRF* as an
+  **exact** reduction: the stream scheme's CPA advantage equals the PRF
+  advantage of the reduction, which is the game itself (fresh counter per
+  query, so the block function is queried at distinct points; no birthday term
+  at this step).
+* **`SIV.ec`** — correctness, and the perfect CMT-1 core: the recovered
+  plaintext is fixed by `(k,n,c,t)` because the keystream is, so two accepting
+  decryptions under different AADs return the same message.
+* **`Forge.ec`** — for a uniformly random tag, the per-query fresh-tag
+  acceptance probability is exactly `mu1 dtag (guessed tag)`, and at most the
+  largest atom (`max_mass`); plus the birthday atom, that two independent
+  uniform tags coincide with probability at most `max_mass`.
+* **`Union.ec`** — the **q-query union bound**, adaptively: an adversary with a
+  `q`-query budget submits one tag per attempt and sees each comparison bit, so
+  the next tag may depend on every previous answer; each query is answered with
+  an independent fresh uniform tag, and the fundamental lemma (the stdlib
+  `Birthday.ec` pattern) gives `Pr[some query accepted] ≤ q · max_mass`. The
+  budget is a hoare assumption on the adversary; the truncation is removed with
+  Birthday's two-step shape.
+* **`Collision.ec`** — the generic L1.3 joint *PRF ⇒ collision resistance* with
+  the birthday term explicit: in the random-function ideal world the `!uniq`
+  log event has probability `≤ q(q-1)/2 · max_mass` (the stdlib `fel`
+  argument), and the real world is that plus the PRF advantage of the
+  distinguisher that returns the collision flag. The `q`-query budget is a
+  hoare assumption on the adversary.
+* **`Target.ec`** — the generic L1.3 joint *PRF ⇒ target unpredictability*: an
+  adversary with **no oracle access** outputs a point and a candidate value,
+  and the check at that point accepts with probability `≤ max_mass` in the
+  ideal world; hence `≤ max_mass + Adv_PRF`. The target is a global, so the
+  bound is for the value the adversary actually chose, and the prefix needs
+  only partial correctness, so no termination assumption on the adversary is
+  used.
+
+`formal/easycrypt/README.md` states what is **not** covered: placing the
+construction's tag in the random-function model (the PRF step is A3; A7-tag is
+the chosen-key target statement for the direct-derivation revisions), the
+numeric specialization of the union bound (`q·2^-256`, `q·2^-520`, `q²/2^257`;
+the arithmetic stays in `tools/commitment_bound.py`) and the sum of the two
+acceptance routes, the A2′ key-guess route, and any primitive — no PRF or
+BLAKE3 formalization. The build patch (dropping two unused dune libraries) is
+documented there and touches no `.ec` file. No wire-format change.
+
+### Coq kernel checks for A4, Theorem 5 and the counter bound
+
+New `formal/` directory, checked by `coqc` (Coq 8.15 on the reference host; installed by the
+Formal workflow in CI) and run by `verify.sh` when `coqc` is on `PATH`:
+
+* **`formal/Encoding.v`** — A4's length-prefixed encoding is injective for an **arbitrary byte
+  type**, any 24-byte nonce, and any injective fixed-width (8-byte) length code, proved with
+  only list algebra (no solver). The shipped field order and a length-prefixed-nonce variant
+  are both covered.
+* **`formal/Commitment.v`** — the Theorem 5 case split as a Coq theorem with the primitives as
+  uninterpreted functions: equal `enc_seed` forces equal plaintexts, a CMT-3 pair cannot meet
+  both collision-freedom hypotheses, and a CMT-1 pair with collision-freedom of `HC` and of the
+  `(k_in, k_out)` map has equal contexts.
+* **`formal/Counter.v`** — for **every** `L ≤ 2^38`, the ChaCha20 block count is `≤ 2^32` and
+  the last counter `≤ u32::MAX`; `2^38 + 64` bytes need `2^32 + 1` blocks; the inner BLAKE3
+  input `2^39 + 48` bytes stays within `2^29 + 1` chunks. The Rust `const` assertion and
+  `tests/counter_range.rs` pin the implementation; this is the `∀L` statement they cannot make.
+
+`formal/README.md` states what these do **not** cover: the hybrid/DAE reduction's
+primitive conjectures and the Z3-owned finite/width-parametric case splits stay outside the
+Coq files (the mode-level steps of the reduction are in EasyCrypt, first entry above). No
+wire-format change.
+
+### A4 and the structural lemmas are machine-checked beyond inspection
+
+The remaining inspection-level/finite-domain proofs are now checked for arbitrary widths and
+lengths, where that is possible without a proof assistant:
+
+* **A4 (encoding injectivity)** — new `tools/encoding_injectivity.py` re-derives the
+  `8/24/8/8` head layout from the source, then proves the length-prefixed concatenation
+  injective with Z3 over **arbitrary byte sequences**; the 8-byte little-endian length
+  encoding's injectivity is proved separately over symbolic 64-bit values.
+* **Theorem 5 structural lemma** — `tools/commitment_lemma.py` now runs its case split twice,
+  over finite bit-vectors and over **uninterpreted sorts** (no fixed width; the ciphertext XOR
+  is an uninterpreted `Xor(C, KS)`). The second run makes each UNSAT a statement for all widths.
+* **Lemma T (node-input injectivity)** — `tools/tree_injectivity.py` adds a width-parametric
+  Z3 copy over an uninterpreted message sort with integer counters/flags, alongside the finite
+  bit-vector check and the explicit case table.
+* **Enforced, not skipped** — CI installs `z3-solver` and runs these tools with
+  `--require-z3`; `verify.sh` stage 1 runs them too. This closes the previous gap where
+  `commitment_lemma.py` silently skipped its Z3 half on a runner without Z3.
+
+Still not done at that point, and not claimed there: L3.4/L3.5's hybrid and the SIV/DAE
+instantiation were prose/cited arguments. The mode-level steps of the latter are now checked
+in EasyCrypt (first entry above), including the adaptive `q · max_mass` union bound in
+`Union.ec` and the generic birthday and target reductions in `Collision.ec` / `Target.ec`;
+the numeric specialization of the union bound and the primitive conjectures A1/A2/A3 still
+are not. No wire-format change.
+
+### A3′ narrowed to the 512-bit material guard; A1 scoped per revision
+
+Two assumption-scope tightenings, with every security number unchanged and no wire-format
+change:
+
+* **A3′ is now the 512-bit `(k_in, k_out)` material second-key guard only.** The old 768-bit
+  full-material inequality is dropped: matching all three material values is a *stronger*
+  condition than matching the pair, so the pair bound already charges it, and the full-material
+  *collision* route is A6's `D` instance, not A3′. The guard is not the target's binding
+  statement — **A7-tag** is, and its state is `(k_out, X)` (512 bits in v0.4, 320 in v0.5, the
+  520-bit output in v0.6). A3′ is a complete equal-`2^-512` route only for v0.4's empty
+  ciphertext; elsewhere it is a guard, not a route, and in v0.6 its `2^-512` is **not** the
+  target even though it is numerically larger than `2^-520`, because a pair match alone does not
+  produce the seed-bound tag. It is **not** a key-recovery lower bound (the real key matches its
+  own pair; key recovery remains key search `2^256`); it is retained as the formal independent
+  material guard, not removed to lower a count.
+* **A1 is scoped per revision.** v0.3 uses the two material blocks and the message keystream;
+  v0.4/v0.5/v0.6 use **only the message-keystream shape**, because their material is keyed
+  BLAKE3. The source-level check lives in `tools/reachable_tweaks.py`.
+
+The named-assumption count stays five (`A1, A3, A3′, A6, A7-tag`) for the direct-derivation
+revisions; A3′ is strictly weaker, and the target statement no longer depends on it. The
+arithmetic checks in `tools/commitment_bound.py` now assert that the A3′ guard is the 512-bit
+pair, that the dominated 768-bit inequality is not charged, and that v0.6's target is the
+520-bit output rather than the numerically larger pair guard.
+
 ### v0.5's target is `2^-320`, not `2^-520`; v0.4 dominates it
 
 A target commitment is not a fresh-tag guess: the adversary is given a *real* tag and must
@@ -81,7 +205,8 @@ hidden-key preimage of the *material* map: in v0.4 it gives the empty-message `(
 pair at `2^-512` (otherwise the full 768-bit material at `2^-768`), but it does not fix `X` once
 the recovered message can differ, so it cannot supply the non-empty `2^-512` (v0.4), `2^-320`
 (v0.5) or `2^-520` (v0.6) bound; v0.5's and v0.6's tags bind `enc_seed`, so even their empty case
-needs the tag state and A3′ gives only `2^-768`.
+needs the tag state. (The top entry later narrows A3′ to the 512-bit pair and drops the dominated
+768-bit inequality; the conclusion is unchanged.)
 That route is the tag-map target instance, A7-tag — already defined in §2 but previously listed
 as dominated; it is *binding* in v0.4/v0.5/v0.6. Consequently the v0.4/v0.5/v0.6 assumption list
 is `A1, A3, A3′, A6, A7-tag` versus v0.3's `A1, A2, A2′, A3, A6`: **five either way**.
@@ -229,8 +354,9 @@ key route moves to a `2^256` birthday on the 512-bit `(k_in, k_out)` pair for em
 assumption map is A1+A3+A3′+A6+A7-tag for v0.4 (the A7-tag correction is a later top entry), versus A1+A2+A2′+A3+A6 for v0.3: HChaCha20 is gone,
 but the key-direction class does not disappear — A3′ (BLAKE3's key direction, stated in §2)
 takes A2′'s place for the target commitment. (Later corrected: the forgery term stays `q·2^-256`
-— a guessed key equal to the real one forges — and A3′ governs the second-key commitment event,
-not forgery; see the top entry.)
+— a guessed key equal to the real one forges — and A3′ was then read as governing the second-key
+commitment event, not forgery; see the top entries. The later top entry narrows A3′ to the
+512-bit material guard, with A7-tag as the binding target statement.)
 
 §4.5 now names what closing the CMT-3 gap would require. The `2^128` bound is a collision
 bound (A6); a `2^256` upper bound needs chosen-key *target* resistance (A7), and collision

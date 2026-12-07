@@ -18,13 +18,17 @@ O-instance (written A6+ in the text) plus the CMT-3 scope: equal enc_seed with
 the common tag forces equal KDF keys, equal keystreams and equal plaintexts, so
 every CMT-3 win has different enc_seed and equal-enc_seed O-collisions are CMT-1.
 
-Two checks, deliberately independent:
+Three checks, deliberately independent:
 
 1.  A Z3 encoding of the construction over finite bit-vectors with
     *uninterpreted* primitives.  It proves that CMT-3 is unsatisfiable when the
     outer-input collision is ruled out (the planted variants are SAT), and the
     same for the CMT-1 case split.  This checks the case split itself, not the
     prose.
+
+1b. The same encoding over **uninterpreted sorts** (no fixed width; the
+    ciphertext XOR is an uninterpreted Xor(C, KS)).  UNSAT here is a proof for
+    every width, not only the finite one in check 1.
 
 2.  A tiny concrete model with dictionary-backed functions.  It enumerates
     every tuple, finds the wins empirically, and asserts that each win carries
@@ -157,6 +161,113 @@ def z3_check():
 
     r = solve(win1, no_R, *derived, d1["x"] == d2["x"], z3.Not(inner_eq))
     check("Z3: a planted I collision admits the CMT-1 AAD route", r == z3.sat, str(r))
+
+    return "checked"
+
+
+# ---------------------------------------------------------------------------
+# 1b. The same structural lemma over uninterpreted sorts.
+#
+# The finite check above uses 4-/8-bit bit-vectors so that the model runs fast;
+# the structural implication does not depend on those widths. This copy replaces
+# every sort by an uninterpreted one and the ciphertext XOR by an uninterpreted
+# Xor(C, KS), so UNSAT here is a proof for all widths, not only 4/8 bits. It
+# checks the same case split; a width-dependent modelling mistake would show up
+# as a disagreement between the two runs.
+# ---------------------------------------------------------------------------
+
+def z3_check_general():
+    try:
+        import z3
+    except ImportError:
+        return "missing"
+
+    K = z3.DeclareSort("K")
+    N = z3.DeclareSort("N")
+    A = z3.DeclareSort("A")
+    D = z3.DeclareSort("D")
+    M = z3.DeclareSort("M")
+    T = z3.DeclareSort("T")
+    C = z3.DeclareSort("C")
+
+    HC = z3.Function("HC", K, N, D)
+    CC0a = z3.Function("CC0a", D, N, D)
+    CC0b = z3.Function("CC0b", D, N, D)
+    CC1 = z3.Function("CC1", D, N, D)
+    KDFa = z3.Function("KDFa", D, T, D)
+    KDFb = z3.Function("KDFb", D, T, D)
+    I = z3.Function("I", D, N, A, M, D)
+    R = z3.Function("R", D, D, T)
+    KS = z3.Function("KS", D, D, T, M)
+    Xor = z3.Function("Xor", C, M, M)
+
+    k1, k2 = z3.Consts("k1 k2", K)
+    n1, n2 = z3.Consts("n1 n2", N)
+    a1, a2 = z3.Consts("a1 a2", A)
+    c = z3.Const("c", C)
+    t = z3.Const("t", T)
+
+    def decrypt(k, n, a):
+        s = HC(k, n)
+        kin, kout = CC0a(s, n), CC0b(s, n)
+        seed = CC1(s, n)
+        ek, en = KDFa(seed, t), KDFb(seed, t)
+        m = Xor(c, KS(ek, en, t))
+        x = I(kin, n, a, m)
+        tag = R(kout, x)
+        return dict(valid=tag == t, m=m, s=s, kin=kin, kout=kout, seed=seed,
+                    ek=ek, en=en, x=x, tag=tag)
+
+    d1, d2 = decrypt(k1, n1, a1), decrypt(k2, n2, a2)
+    ctx_distinct = z3.Or(k1 != k2, n1 != n2, a1 != a2)
+    inner_eq = z3.And(d1["kin"] == d2["kin"], n1 == n2, a1 == a2, d1["m"] == d2["m"])
+    outer_eq = z3.And(d1["kout"] == d2["kout"], d1["x"] == d2["x"])
+
+    no_I = z3.Implies(d1["x"] == d2["x"], inner_eq)
+    no_R = z3.Implies(d1["tag"] == d2["tag"], outer_eq)
+    no_HC = z3.Implies(HC(k1, n1) == HC(k2, n2), z3.And(k1 == k2, n1 == n2))
+    no_CC0 = z3.Implies(z3.And(d1["kin"] == d2["kin"], d1["kout"] == d2["kout"]),
+                        z3.And(d1["s"] == d2["s"], n1 == n2))
+    no_CC1 = z3.Implies(d1["seed"] == d2["seed"], z3.And(d1["s"] == d2["s"], n1 == n2))
+    no_KDF = z3.Implies(z3.And(d1["ek"] == d2["ek"], d1["en"] == d2["en"]),
+                        d1["seed"] == d2["seed"])
+    no_KS = z3.Implies(KS(d1["ek"], d1["en"], t) == KS(d2["ek"], d2["en"], t),
+                       z3.And(d1["ek"] == d2["ek"], d1["en"] == d2["en"]))
+    derived = [no_HC, no_CC0, no_CC1, no_KDF, no_KS]
+
+    win1 = z3.And(d1["valid"], d2["valid"], ctx_distinct, d1["m"] == d2["m"])
+    win3 = z3.And(d1["valid"], d2["valid"], ctx_distinct, d1["m"] != d2["m"])
+
+    def solve(*constraints):
+        s = z3.Solver()
+        s.set(timeout=15000)
+        s.add(*constraints)
+        return s.check()
+
+    r = solve(win3, d1["seed"] == d2["seed"])
+    check("Z3 general: a CMT-3 win cannot have equal enc_seed", r == z3.unsat, str(r))
+    r = solve(win3, no_I, no_R)
+    check("Z3 general: CMT-3 needs an I- or R-collision (UNSAT without one)",
+          r == z3.unsat, str(r))
+    r = solve(win3, z3.Not(outer_eq), no_R)
+    check("Z3 general: CMT-3 without an O- or R-collision is UNSAT", r == z3.unsat, str(r))
+    r = solve(win3, no_R, d1["x"] == d2["x"], z3.Not(inner_eq))
+    check("Z3 general: a planted I-collision admits a CMT-3 win", r == z3.sat, str(r))
+    r = solve(win3, no_I, z3.Not(outer_eq))
+    check("Z3 general: a planted R-collision admits a CMT-3 win", r == z3.sat, str(r))
+    r = solve(win1, no_I, no_R)
+    check("Z3 general: CMT-1 is not excluded by I/R alone (derived route)",
+          r == z3.sat, str(r))
+    r = solve(win1, no_I, no_R, *derived)
+    check("Z3 general: CMT-1 with I/R/derived collision-freedom is UNSAT",
+          r == z3.unsat, str(r))
+    r = solve(win1, no_I, no_R, no_CC0, no_CC1, no_KDF, no_KS,
+              HC(k1, n1) == HC(k2, n2), z3.Not(z3.And(k1 == k2, n1 == n2)))
+    check("Z3 general: a planted HC collision admits the CMT-1 key route",
+          r == z3.sat, str(r))
+    r = solve(win1, no_R, *derived, d1["x"] == d2["x"], z3.Not(inner_eq))
+    check("Z3 general: a planted I collision admits the CMT-1 AAD route",
+          r == z3.sat, str(r))
 
     return "checked"
 
@@ -343,13 +454,14 @@ def main():
     require_z3 = "--require-z3" in sys.argv[1:]
     toy_check()
     status = z3_check()
-    if status == "missing":
+    status_general = z3_check_general()
+    if status == "missing" or status_general == "missing":
         if require_z3:
             print("FAIL: z3 is not importable and --require-z3 was given")
             return 3
         print("z3: SKIP (not importable; the toy check ran)")
     else:
-        print("z3: structural lemma checked")
+        print("z3: structural lemma checked over finite bit-vectors and uninterpreted sorts")
     if FAIL:
         print(f"{len(FAIL)} check(s) failed")
         return 1

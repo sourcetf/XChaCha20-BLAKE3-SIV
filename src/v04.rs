@@ -17,12 +17,14 @@
 //! HChaCha20 is not used, so A2 (the nonce-direction HChaCha20 PRF) and A2′ (its
 //! hidden-key subkey preimage property) are gone from this variant's
 //! assumption list. The key-direction property the target commitment needs does
-//! **not** disappear: it is restated on BLAKE3 as **A3′** (the hidden-key analogue
-//! of A2′ for the three material calls; `SECURITY-ANALYSIS.md` §2). The assumption list
-//! is A1 (ChaCha20's keystream), A3 (keyed BLAKE3, including the tree and XOF
-//! reductions of §2.1), A3′ (BLAKE3's hidden-key material preimage, for the
-//! empty-message material pair), **A7-tag** (the tag-map target instance of §2,
-//! which binds a non-empty ciphertext) and A6 (chosen-key
+//! **not** disappear: it is restated on BLAKE3 as **A3′** (the hidden-key
+//! material second-key guard on the 512-bit `(k_in, k_out)` pair; a complete
+//! route for the empty ciphertext, a guard otherwise; `SECURITY-ANALYSIS.md` §2).
+//! The assumption list
+//! is A1 (ChaCha20's **message keystream only**), A3 (keyed BLAKE3, including the tree and XOF
+//! reductions of §2.1), A3′ (BLAKE3's hidden-key material second-key guard),
+//! **A7-tag** (the tag-map target instance of §2,
+//! which binds the target at every length) and A6 (chosen-key
 //! collision resistance for the commitment games), with A6⁺ — its 512-bit joint
 //! outer-map instance, not a separate assumption — for the tight CMT-3 bound. The target commitment's
 //! binding object is
@@ -31,9 +33,12 @@
 //! `2^-512` per candidate for **every** ciphertext length (expected `2^-256` second
 //! keys over the key space; the per-candidate inverse `2^512` is outside that
 //! space and is not an available attack). For an empty ciphertext the same state
-//! reduces to the `(k_in, k_out)` pair (`enc_seed` is unused), which A3′ covers; a
+//! reduces to the `(k_in, k_out)` pair (`enc_seed` is unused), so A3′ supplies an
+//! equal `2^-512` route there; a
 //! non-empty one does not need `k_in` to match, because `X` is a target the
-//! candidate's own inner hash can hit — that is the A7-tag half. The 65-byte width
+//! candidate's own inner hash can hit — that is the A7-tag half, and there A3′ is
+//! only a guard. A3′ carries the pair inequality only; the dominated 768-bit
+//! full-material inequality is not assumed. The 65-byte width
 //! does not lower this. See §4.11 for the full comparison
 //! and the wire-format cost.
 //!

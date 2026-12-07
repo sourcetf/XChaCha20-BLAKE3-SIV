@@ -225,3 +225,46 @@ jobs:
             exit 1
           fi
           echo "Kani verified all $verified requested harness(es)."
+
+  # Kernel-checked proofs, independent of Kani and of Z3: A4's encoding
+  # injectivity over an abstract byte type, the structural lemma of Theorem 5
+  # with uninterpreted primitives, and the counter-range arithmetic for every
+  # length up to the limit. Each file ends in Qed, so a broken proof fails the
+  # job; the file count guards against make silently checking nothing.
+  coq:
+    name: Coq kernel checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: install Coq
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends coq
+          coqc --version
+
+      - name: check formal/
+        run: |
+          set -euo pipefail
+          make -C formal
+          n="$(ls formal/*.vo | wc -l)"
+          if [ "$n" -ne 3 ]; then
+            echo "::error::expected 3 checked Coq files, found $n"
+            exit 1
+          fi
+
+  # The mode-level game proofs. The script pins EasyCrypt r2022.04 and Why3
+  # 1.4.0 (the release's dependency range), builds them from checksummed
+  # archives, and checks the .ec files. ubuntu-22.04 matches the OCaml
+  # 4.13 / dune 2.9 pairing the proofs were developed against.
+  easycrypt:
+    name: EasyCrypt game proofs
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: build pinned EasyCrypt and check formal/easycrypt
+        run: bash formal/easycrypt/ci_check.sh

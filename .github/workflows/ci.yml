@@ -974,8 +974,8 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: install the blake3 module
-        run: python3 -m pip install --quiet "blake3==1.0.11"
+      - name: install the blake3 module and Z3
+        run: python3 -m pip install --quiet "blake3==1.0.11" "z3-solver"
 
       # The reference implementation self-checks against the published RFC 8439,
       # HChaCha20 and c2sp.org vectors before it emits anything, so a failure
@@ -993,19 +993,22 @@ jobs:
       # (not the `blake3` module), and nothing else in CI runs them: they assert
       # every number Theorem 5 and the assumption separations put in the prose,
       # including the tight CMT-3 bound `q²/2^512` under A6⁺ and the A6/A6⁺
-      # separation (`joint_collision_separation.py`). `commitment_lemma.py`
-      # reports Z3 as skipped when it is not installed; its toy enumeration still
-      # runs, so the gate is not vacuous.
+      # separation (`joint_collision_separation.py`). Z3 is installed above and
+      # `--require-z3` is passed, so the width-parametric structural checks
+      # (`commitment_lemma.py`, `tree_injectivity.py`, `encoding_injectivity.py`)
+      # cannot silently skip in this job.
       - name: proof-artifact checks
         run: |
           python3 tools/commitment_bound.py --quiet --v04 --v05 --v06
-          python3 tools/commitment_lemma.py
+          python3 tools/commitment_lemma.py --require-z3
           python3 tools/joint_collision_separation.py --quiet
           python3 tools/tweak_separation.py --quiet
           python3 tools/assumption_separation.py
           python3 tools/gap_separation.py
           python3 tools/reachable_tweaks.py
           python3 tools/tag_state.py
+          python3 tools/tree_injectivity.py --require-z3
+          python3 tools/encoding_injectivity.py --require-z3
 
   stack-residue:
     name: stack residue (blocking, every build)

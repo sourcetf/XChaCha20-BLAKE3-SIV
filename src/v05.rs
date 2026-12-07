@@ -25,8 +25,9 @@
 //! different wire format, so it is implemented as the separate opt-in `v0.6`
 //! revision (`v06`, `SECURITY-ANALYSIS.md` §4.15) rather than by changing this
 //! one. The assumption list is
-//! unchanged: A1 (ChaCha20 keystream), A3 (keyed BLAKE3, input direction), A3′
-//! (keyed BLAKE3, hidden-key material preimage, for the 768-bit material route),
+//! unchanged: A1 (ChaCha20 **message keystream only**), A3 (keyed BLAKE3, input direction),
+//! A3′ (keyed BLAKE3, hidden-key material second-key guard on the 512-bit pair; not a target
+//! route here, because a pair match does not produce the seed-bound tag),
 //! **A7-tag** (the tag-map target instance of §2, which binds the target here) and
 //! A6 (chosen-key collision resistance for the commitment games; its 832-bit
 //! `O`-instance over `(k_out, enc_seed, X)` is not reachable by a CMT-3 pair,

@@ -35,11 +35,10 @@ Reachable states in this construction:
 Consequences, all checked below:
 
   * the binding statement behind these targets is the named A7-tag (§2), the
-    tag-map target instance: A3' is a hidden-key preimage of the *material*
-    map and gives v0.4's empty-message pair (2^-512) or the full 768-bit
-    material (2^-768) -- and in v0.5/v0.6 even the empty case binds enc_seed,
-    so A3' gives only 2^-768 -- which does not fix X once the message can
-    differ;
+    tag-map target instance. A3' is the 512-bit (k_in, k_out) material guard:
+    a complete 2^-512 route only for v0.4's empty ciphertext, and not a target
+    route in v0.5/v0.6, where the tag also binds enc_seed; the 768-bit
+    full-material inequality is dominated by the pair and is not assumed;
   * fresh-tag forgery (the adversary *chooses* T) stays 2^-520: a random
     520-bit T is unlikely to be in a smaller image at all;
   * target commitment per *second* key: 2^-256 / 2^-512 / 2^-320 / 2^-520,

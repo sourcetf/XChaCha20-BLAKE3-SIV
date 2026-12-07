@@ -22,9 +22,10 @@
 //! deliberate: it is enough to break v0.4's empty-message shortcut while keeping
 //! the input in one block; the full 32-byte seed keys the KDF, which is what binds
 //! the keystream material (`SECURITY-ANALYSIS.md` §4.5, §4.15;
-//! `tools/tag_state.py`). The assumption list is A1 (ChaCha20 keystream), A3
-//! (keyed BLAKE3, input direction), A3′ (keyed BLAKE3, hidden-key material
-//! preimage, for the 768-bit material route), **A7-tag** (the tag-map target
+//! `tools/tag_state.py`). The assumption list is A1 (ChaCha20 **message keystream only**), A3
+//! (keyed BLAKE3, input direction), A3′ (keyed BLAKE3, hidden-key material second-key guard on
+//! the 512-bit pair; not a target route here, because the tag also binds `enc_seed[0..24]` and a
+//! pair match alone does not produce it), **A7-tag** (the tag-map target
 //! instance of §2, which binds the target here) and A6 (chosen-key collision
 //! resistance for the commitment games; its 704-bit `O`-instance over
 //! `(k_out, enc_seed[0..24], X)` is far rarer than the 520-bit tag-output

@@ -129,25 +129,27 @@ assumption, it is a hope.
 
 > **Revision note (`v0.4`).** The opt-in `v0.4` revision derives the material from `K` with
 > keyed BLAKE3 instead of HChaCha20. It does not use A2 or A2′ at all, and it does not use A1 for
-> the material. The target commitment (the *second-key* event) still varies the *key* of a
-> keyed hash, so it rests on two BLAKE3 key-direction statements: **A3′** (BLAKE3's hidden-key
-> material preimage, stated immediately after A3) for the empty-message material pair, and the
-> named **A7-tag** statement of §2 (the tag-map instance) for the tag's `(k_out, X)` state, which
-> is the binding object for a **non-empty** ciphertext. A3′ alone would give only the 768-bit
-> material route there, so A7-tag is not redundant; the pair is the class A2′ occupies in
-> `v0.3`, moved to BLAKE3. The ordinary forgery
-> term is unchanged key guessing (`K′ = K*` forges) and uses neither A3′ nor A7-tag. `v0.4` therefore has five
-> named assumptions — A1, A3, A3′, A6 and **A7-tag** — versus `v0.3`'s five
-> (A1, A2, A2′, A3, A6); the count does not fall, because HChaCha20's two key-direction
-> statements are replaced by two BLAKE3 ones (A3′ for the empty-message material pair, A7-tag
-> for the tag state that binds a non-empty ciphertext). It removes HChaCha20, not the
-> key-direction assumption class. The attacker-chosen commitment
-> games' tight CMT-3 statement uses A6's `O`-instance (A6⁺), exactly as in `v0.3`.
+> the material. The target commitment (the *second-key* event) varies the *key* of a keyed hash,
+> so it rests on two BLAKE3 key-direction statements: the named **A7-tag** statement of §2 (the
+> tag-map target instance) for the tag's `(k_out, X)` state, which is the **binding** object for
+> every ciphertext length, and **A3′** (BLAKE3's hidden-key material second-key guard, stated
+> immediately after A3) on the 512-bit `(k_in, k_out)` pair. A3′ is a complete route for the
+> **empty** ciphertext at `2^-512` (there pair equality forces tag equality) and a formal guard,
+> not a target route, once a message is present; the pair is the class A2′ occupies in `v0.3`,
+> moved to BLAKE3. A3′ carries only the pair inequality; the 768-bit full-material inequality is
+> dominated and is not assumed. The ordinary forgery term is unchanged key guessing (`K′ = K*`
+> forges) and uses neither A3′ nor A7-tag. `v0.4` therefore has five named assumptions — A1, A3,
+> A3′, A6 and **A7-tag** — versus `v0.3`'s five (A1, A2, A2′, A3, A6); the count does not fall,
+> because HChaCha20's two key-direction statements are replaced by two BLAKE3 ones. It removes
+> HChaCha20, not the key-direction assumption class. The attacker-chosen commitment games' tight
+> CMT-3 statement uses A6's `O`-instance (A6⁺), exactly as in `v0.3`.
 
 > **Revision note (`v0.5`).** The opt-in `v0.5` revision is `v0.4`'s direct derivation with the
 > outer tag input changed to `DOM_TAG ‖ enc_seed ‖ X`. The material calls are the same three
-> A3 calls, so the assumption list is unchanged (A1, A3, A3′, A6, and the named A7-tag statement,
-> which is binding here). Binding `enc_seed` removes
+> A3 calls, so the assumption list is unchanged (A1, A3, A3′, A6, and the named A7-tag
+> statement, which is binding here); A3′ is the 512-bit material second-key guard and does not
+> bind the target, because binding `enc_seed` means a pair match alone no longer produces the
+> tag. Binding `enc_seed` removes
 > the empty-message shortcut, but the 72-byte tag message is **two BLAKE3 blocks**, and the
 > commitment target is set by the tag's effective state, not by the 65-byte output: the root
 > output is `compress(CV₁, tail, c, |tail|, ROOT)` with a 256-bit `CV₁` and an 8-byte `tail`, so
@@ -168,8 +170,9 @@ assumption, it is a hope.
 > sees the 256-bit key plus the 448 free block bits: a **704-bit state** against the 520-bit
 > output. The tag is therefore **output-bound**: target `2^-520` per second key (`2^-264`
 > expected over the `2^256` key space) and CMT-3 the 520-bit output birthday, `2^260`. The
-> assumption list is the same five as v0.5 (A1, A3, A3′, A6, A7-tag; A3′ covers the 768-bit
-> material route, A7-tag the tag target). It binds only `enc_seed[0..24]` in the tag; the full
+> assumption list is the same five as v0.5 (A1, A3, A3′, A6, A7-tag; **A7-tag** binds the tag
+> target, while **A3′** is the 512-bit material second-key guard and is not a target route —
+> a pair match alone does not produce the tag, which also binds `enc_seed[0..24]`). It binds only `enc_seed[0..24]` in the tag; the full
 > 32 bytes key the KDF. Full v0.3 entry-point set, `ultra` witness, independent model/KAT and
 > Python vectors; §4.15 is its specification, §4.14 the revision selection. `v0.3` remains the
 > default; `v0.5` is retained as a tested stepping stone.
@@ -185,18 +188,24 @@ rounds; the 20-round function is a NIST/IRTF standard and the assumption is the 
 one. It is also assumed by every deployment of ChaCha20-Poly1305 and XChaCha20.
 
 *Call sites — the scope the theorems actually consume.* `CC` is evaluated at exactly three
-shapes, each a distinct-point multi-query use, and A1 is only needed on them:
+shapes in `v0.3`; the direct-derivation revisions `v0.4`/`v0.5`/`v0.6` use **only the
+message-keystream shape**, because their material is keyed BLAKE3. Each is a distinct-point
+multi-query use, and A1 is needed only on the shapes the revision evaluates:
 
-| Shape | Points | Why it is a distinct-point use |
-| --- | --- | --- |
-| material block 0 | `CC(subkey, sn, 0)[0..64]` | one block at counter 0 |
-| material block 1 | `CC(subkey, sn, 1)[0..32]` | one block at counter 1 — a different point from the row above |
-| message keystream | `CC(enc_key, enc_nonce, c)`, `0 ≤ c < ⌈|M|/64⌉` | distinct counters in one message (§4.6, `≤ 2^32` blocks); across messages `(enc_key, enc_nonce)` differs unless the tags are equal (Thm 3) |
+| Shape | Points | Used by | Why it is a distinct-point use |
+| --- | --- | --- | --- |
+| material block 0 | `CC(subkey, sn, 0)[0..64]` | `v0.3` | one block at counter 0 |
+| material block 1 | `CC(subkey, sn, 1)[0..32]` | `v0.3` | one block at counter 1 — a different point from the row above |
+| message keystream | `CC(enc_key, enc_nonce, c)`, `0 ≤ c < ⌈|M|/64⌉` | `v0.3`, `v0.4`, `v0.5`, `v0.6` | distinct counters in one message (§4.6, `≤ 2^32` blocks); across messages `(enc_key, enc_nonce)` differs unless the tags are equal (Thm 3) |
 
 Nothing is claimed about `CC` at any other `(key, nonce, counter)`. A1's full statement implies
-these three uses; the narrowing matters at the audit level, because it says the constructions'
-security rests on ChaCha20 only as a two-block material PRF at fixed counters `{0, 1}` plus a
-counter-mode keystream, not on the block function at arbitrary points.
+these uses. For the RFC candidate `v0.6` (and for `v0.4`/`v0.5`) A1 is therefore a
+**single-shape** assumption: counter-mode keystream under one `(enc_key, enc_nonce)` per
+message, with no material-block claim at all. The narrowing matters at the audit level, because
+it says the default construction's security rests on ChaCha20 only as a two-block material PRF
+at fixed counters `{0, 1}` plus a counter-mode keystream, not on the block function at arbitrary
+points — and the direct-derivation revisions drop even the two material rows.
+`tools/reachable_tweaks.py` checks the call shapes from the source.
 
 **A2 (HChaCha20 is a PRF).** For a uniformly random key `K`, the function `N₁ ↦ HC(K, N₁)`
 is indistinguishable from a uniformly random function `{0,1}^128 → {0,1}^256`.
@@ -262,42 +271,61 @@ between internal nodes and the root), not a theorem, and tree hashing does not i
 Merkle–Damgård PRF proofs. There is no attack; there is also no proof, and this is the
 place where the whole construction is most exposed to future cryptanalysis.
 
-**A3′ (hidden-key material preimage resistance of the B3 derived map — `v0.4`/`v0.5`/`v0.6`).** Let
+**A3′ (hidden-key material second-key guard of the B3 derived map — `v0.4`/`v0.5`/`v0.6`).** Let
 `K*` be uniformly random and unknown, and let `N` be the nonce of the ciphertext under attack.
 For `q` offline evaluations of the derived map
 `K ↦ (B3(K, DOM_KIN‖N, 32), B3(K, DOM_KOUT‖N, 32), B3(K, DOM_SEED‖N, 32))`,
 
 ```
-Pr[∃ K′ ≠ K* : (k_in′, k_out′) = (k_in, k_out)]            ≤ q/2^512   (empty ciphertext)
-Pr[∃ K′ ≠ K* : (k_in′, k_out′, enc_seed′) = (k_in, k_out, enc_seed)] ≤ q/2^768   (material route)
+Pr[∃ K′ ≠ K* : (k_in′, k_out′) = (k_in, k_out)] ≤ q/2^512
 ```
 
-with the same three omissions as A2′: no collision half (A6's `D` charges the attacker-chosen key
-route at 512/768 bits), no adversarially chosen target, and no other nonce. A non-empty
-ciphertext also has the distinct-input tag-output collision (`2^-520` per candidate — A7's tag
-instance below), but the *binding* route is the 512-bit tag state `(k_out, X)`, `2^-512` per
-candidate, not that output collision (and not the 768-bit material route); see §4.5's state
-table.
+Only the **pair** inequality is stated. Matching all three material values is a *stronger*
+condition than matching the pair, so the pair bound already charges every full-material match;
+the former 768-bit inequality is dominated and is not assumed here. The full-material
+*collision* route is A6's `D` instance, not A3′. The same three omissions as A2′ apply: no
+collision half, no adversarially chosen target, and no other nonce.
+
+**Role — guard, not target.** A distinct candidate reproducing the real pair is *necessary* for
+a material-derived second opening, but it is not in general *sufficient*: the tag must also
+agree. For `v0.4`'s empty ciphertext, pair equality does force tag equality (`X` is the
+empty-message inner digest and `enc_seed` is unused), so there A3′ gives a complete `2^-512`
+route — and A7-tag's tag state gives the same `2^-512`. For a non-empty `v0.4` ciphertext, and
+for `v0.5`/`v0.6`, pair equality does not fix the tag (the tag binds `X`, and in `v0.5`/`v0.6`
+also `enc_seed`); there A3′ is a *guard*, not a target route, and the binding target statement
+is A7-tag. In particular, `v0.6`'s pair guard is `2^-512`, which is **not** the target even
+though it is numerically larger than the `2^-520` tag target: a pair match alone does not
+produce the tag.
 
 A3 does **not** imply it — A3 is an input-direction PRF statement for a uniformly random key,
 while this is a key-direction search statement at a fixed input — and the same `P(K ⊕ m)` family
 separates them (`tools/assumption_separation.py`). This is the direct analogue of A2′ for
 BLAKE3, narrowed in the same three ways.
 
-*Status*: assumed for the **target commitment** and Thm 4′'s key-guess term; it is not used by the
-tag PRF, which rests on A3 alone. It is not a new primitive — BLAKE3 is already the tag's
-primitive — but it is a separate assumption in the key direction, and it takes exactly the place
-A2′ occupies in `v0.3`. `v0.4` therefore does **not** eliminate the key-direction assumption
-class; it moves it from HChaCha20 to BLAKE3 and narrows it. What it eliminates is the HChaCha20
-primitive (A2 and A2′) entirely.
+*Status*: assumed as the **material second-key guard** for `v0.4`/`v0.5`/`v0.6`. It is not used
+by the target-commitment bound (A7-tag) nor by ordinary forgery (key guessing, `K′ = K*`), and
+it is **not a key-recovery lower bound**: the real key always matches its own pair, so key
+recovery remains key search at `2^256`. It is retained because it is a formal, independent
+statement that the material derivation itself yields no distinct second key, and because it is
+the complete `v0.4` empty-message route at `2^-512`. It is not a new primitive — BLAKE3 is
+already the tag's primitive — but it is a separate assumption in the key direction, and it takes
+exactly the place A2′ occupies in `v0.3`. `v0.4` therefore does **not** eliminate the
+key-direction assumption class; it moves it from HChaCha20 to BLAKE3 and narrows it. What it
+eliminates is the HChaCha20 primitive (A2 and A2′) entirely.
 
 **A4 (the encodings are injective).** The map `(N, A, M) ↦ DOM_PRE ‖ N ‖ ⟨|A|⟩₆₄ ‖ ⟨|M|⟩₆₄ ‖ A ‖ M`
 (the tag's inner-hash input) is injective, and the outer hash is applied to a fixed-width 32-byte
 digest, so the composed tag input is injective too.
 
-*Status*: **provable, and proven by inspection** — see §4.4. This is the one assumption
-that is not about a primitive, and it is the one that is fully discharged here. (It is also
-checked from the other side by Kani, see §7.)
+*Status*: **provable, proven by inspection, and machine-checked for arbitrary field lengths** —
+see §4.4. `tools/encoding_injectivity.py` checks the source layout (8-byte prefix, 24-byte
+nonce, two 8-byte little-endian lengths, then `A` and `M`) and proves the length-prefixed
+concatenation injective with Z3 over arbitrary byte sequences, with the 8-byte little-endian
+length encoding's injectivity proved separately over symbolic 64-bit values. `formal/Encoding.v`
+proves the same cancellation argument in Coq, for an arbitrary byte type and any injective
+fixed-width (8-byte) length code, so the list algebra rests on a kernel check as well. This is the one
+assumption that is not about a primitive, and it is the one that is fully discharged here. (It is
+also checked from the other side by Kani, see §7.)
 
 **A6 (collision resistance of the maps the theorem uses — the commitment games' assumption).**
 The commitment adversary outputs the keys and contexts it uses, so it knows every key; no
@@ -391,9 +419,12 @@ is *dominated* by the `2^-256` subkey route; in `v0.4` the two routes coincide a
 output, so the output collision is the binding bound. In `v0.3` the `subkey` preimage inside A2′
 bounds the target and this tag route is only an alternative; in `v0.4`/`v0.5`/`v0.6` the
 tag-state route **is** the binding one (`2^-512`/`2^-320`/`2^-520` per candidate), so those
-revisions carry A7-tag alongside A3′ — A3′ alone gives only the empty-message material pair
-(`2^-512`, `v0.4` only) or the full 768-bit material (`2^-768`; in `v0.5`/`v0.6` even the empty
-ciphertext needs the tag state, so `2^-768` is all A3′ gives).
+revisions carry A7-tag alongside the A3′ guard. A3′ alone gives the 512-bit pair (`2^-512`) and
+is a complete route only for `v0.4`'s **empty** ciphertext; it does not fix the tag once a
+message is present, and in `v0.5`/`v0.6` the tag also binds `enc_seed`. A7-tag is therefore the
+binding target statement in all three revisions, and in `v0.6` the `2^-512` pair guard is **not**
+the target despite being numerically larger than the `2^-520` tag target: a pair match alone
+does not produce the tag.
 The *fresh*-tag forgery — the adversary chooses `T` instead of being given a real one — remains
 `2^-520`, because a random 520-bit `T` is unlikely to be in a smaller image at all.
 
@@ -451,7 +482,8 @@ L1  proven composition theorems (no assumption at this level)
      |         * PRF output splitting: the halves of one PRF output are jointly pseudorandom
      |         * cascade: a PRF keyed by a PRF output is a PRF
      |         * counter-mode encryption from a PRF (a stream cipher is IND-CPA if its block
-     |           function is a PRF at distinct counter values)
+     |           function is a PRF at distinct counter values) — machine-checked as an exact
+     |           reduction, no loss: `formal/easycrypt/Stream.ec`
      |         * one-time-pad with pseudorandom keys
      |
 L2  lemmas proved in §3 from L3 (this document's own contribution)
@@ -461,7 +493,7 @@ L2  lemmas proved in §3 from L3 (this document's own contribution)
      |            event, hence 128-bit collision security in the worst case; key-committing
      |            (target) under A2′
      |-- Thm 3  distinct tags => independent (enc_key, enc_nonce)
-     |-- A4      the encoding is injective                        (proved by inspection, §4.4)
+     |-- A4      the encoding is injective       (proved; machine-checked by encoding_injectivity.py and formal/Encoding.v)
      |-- the counter lemma: no counter value repeats in one message (§4.6)
      |-- the acyclicity lemma: the dependency graph is a DAG  (§3, after Thm 4)
      |-- the two structural separation lemmas                   (§4.10)
@@ -523,9 +555,10 @@ the document used to assume is public — which is why that half is now dropped 
 attacker-chosen key route is charged by A6's `D` instance instead. `tools/assumption_separation.py`
 runs both families. The v0.4 alternative in §4.11 removes A2′ — and A2 — by deriving the
 tag/keystream material from `K` directly, and is implemented behind the opt-in `v04` feature; but
-it replaces the key-direction assumption with **A3′**, the same hidden-key preimage statement on
-BLAKE3's derived map (the same `P(K ⊕ m)` separation applies), so the assumption class persists —
-narrowed in the same three ways — and the default `v0.3` keeps the HChaCha20 form.
+it replaces the key-direction assumption with **A3′**, the same hidden-key second-key guard
+restricted to the 512-bit pair on BLAKE3's derived map (the same `P(K ⊕ m)` separation applies),
+so the assumption class persists — narrowed in the same three ways, and narrowed again by
+dropping the dominated 768-bit inequality — and the default `v0.3` keeps the HChaCha20 form.
 
 **Why L3.4 is not inherited from Merkle–Damgård results.** There are real theorems that an
 iterated hash built from a PRF compression function is a PRF — Bellare–Canetti–Krawczyk for
@@ -544,8 +577,10 @@ structural and one primitive-level.
 * **Lemma T (node-input injectivity).** In one keyed BLAKE3 tree over an input `M`, every
   compression call sits at a *distinct point* of the compression function's domain — a distinct
   `(block, counter, block_len, flags)` — unless two chaining values in that tree collide.
-  *Proof, by cases; inspection-level, the same kind of statement as A4; the case table is
-  machine-checked by `tools/tree_injectivity.py` (§7).* (i) Within a chunk the
+  *Proof, by cases; inspection-level, the same kind of statement as A4. The case table and a
+  width-parametric Z3 encoding are machine-checked by `tools/tree_injectivity.py` (§7): the
+  finite bit-vector check and an uninterpreted-sort copy prove the same implication for every
+  width.* (i) Within a chunk the
   blocks chain sequentially, and only the first and last carry CHUNK_START/CHUNK_END, so two
   blocks of one chunk share a compression input only if a chaining value repeated — a CV
   collision. (ii) Different chunks carry a different `counter`. (iii) A parent carries `PARENT`,
@@ -766,8 +801,10 @@ are primitive-family assumptions and are listed
 rather than hidden. Unlike revision `v0.2`, which added a sixth (`L3.6`) from a choice of
 encoding, revision `v0.3` adds none of its own beyond making A2′ explicit and stating the
 commitment games' A6: L3.4 and L3.5 are reduced to L3.3 in §2.1 above (with the
-tree's encoding injectivity, Lemma T, as the only construction-specific input), A4 is proved by
-inspection, and the two-level tag's only further requirement is that the inner digest be a PRF
+tree's encoding injectivity, Lemma T, as the only construction-specific input), A4 is proved and
+machine-checked for arbitrary lengths (`tools/encoding_injectivity.py`, and in Coq by
+`formal/Encoding.v`), and the two-level tag's
+only further requirement is that the inner digest be a PRF
 output, which is L3.3 itself. The distinction §4.10 draws (no *joint* assumption between ChaCha20
 and BLAKE3) still holds, and there is now no encoding-introduced assumption on top of it either.
 
@@ -839,8 +876,8 @@ separation needs to be when the two statements are about different objects:
 | L3.3 | L3.5 (the XOF keeps it past block 1) | keep the compression and the tree, define output block `i ≥ 1` as a constant: the first block is still a PRF and the tree is untouched, while the multi-block output carries no input-dependence at all. Again L3.3 alone does not give it, but with the output counter in the compression input (BLAKE3's own assembly) the blocks are distinct points and §2.1 reduces it |
 | L3.3 | L3.6 (the composed tag map is a PRF) — **the row that motivated `v0.3`** | the grep-the-key hash of §2.1: `B3'(k, x) = 0` if `k` occurs in `x`, else `B3(k, x)`. L3.3 holds up to `|x|·2^-256` per query, and for the **key-dependent-input shape** (`K ↦ B3'(K, P ‖ K ‖ S)`) the composed map is the constant zero function. It does *not* reach the `v0.2` map (`B3'(D(K,N), P ‖ K ‖ S)`), where the value keying the hash does not occur in the message; that gap rests on §2.1's reduction-impossibility argument. This is why the two-level tag exists: it removes the key-dependent-input shape rather than assuming the composed map is a PRF |
 | A2 (nonce-direction PRF) | A2′ (hidden-key subkey preimage) | let `P` be a public permutation on `n` bits and set `G(K, N) = P(K ⊕ N)`: for random `K` the nonce-direction map is a permutation (a PRF up to `q²/2^{n+1}`), yet `K* = P^{-1}(v) ⊕ N₁` recovers the hidden key from one derived value, so a bijective key direction is no one-wayness at all. The older alias family (`G(k0, ·) = G(k1, ·)`, nonce-direction marginal random up to `2^-256`) shows the *collision* half — no longer assumed — was public. §2.1's separation; `tools/assumption_separation.py` |
-| A3 (input-direction PRF) | A3′ (hidden-key material preimage, `v0.4`/`v0.5`/`v0.6`) | the same public-permutation family with `B3` in place of `HC`: `G(K, m) = P(K ⊕ m)` is a permutation in `m` for random `K`, and one inversion of `P` recovers the hidden key from a single derived value. This is why `v0.4`'s target commitment still needs an assumption and why A3 alone does not imply it. `tools/assumption_separation.py` models the shape; the argument is the §2.1 one |
-| A6's `D` instance (collisions in the derived map) | A2′/A3′ (hidden-key preimage of the same map) | the same public-permutation family: `K ↦ P(K ⊕ N₁)` is a *bijection*, so it has no collisions at all — the `D` instance holds vacuously — and yet one inversion of `P` recovers the hidden key, so the preimage statement fails. Collision resistance of the derived map therefore does not give its hidden-key one-wayness; the two halves that used to sit inside one assumption are separate statements, and only the second is the target game's. (The converse direction is not claimed: a *public* collision pair does hand the adversary a `2^-255` hidden-key shortcut, so a broken `D` instance costs a factor 2 on A2′, which is why the collision half was redundant with A6 rather than with A2′) |
+| A3 (input-direction PRF) | A3′ (hidden-key material second-key guard, `v0.4`/`v0.5`/`v0.6`) | the same public-permutation family with `B3` in place of `HC`: `G(K, m) = P(K ⊕ m)` is a permutation in `m` for random `K`, and one inversion of `P` recovers the hidden key from a single derived value. This is why the material derivation still needs a guard and why A3 alone does not imply it. `tools/assumption_separation.py` models the shape; the argument is the §2.1 one |
+| A6's `D` instance (collisions in the derived map) | A2′/A3′ (hidden-key preimage of the same map) | the same public-permutation family: `K ↦ P(K ⊕ N₁)` is a *bijection*, so it has no collisions at all — the `D` instance holds vacuously — and yet one inversion of `P` recovers the hidden key, so the preimage statement fails. Collision resistance of the derived map therefore does not give its hidden-key one-wayness; the two halves that used to sit inside one assumption are separate statements, and only the second is the material guard's. (The converse direction is not claimed: a *public* collision pair does hand the adversary a `2^-255` hidden-key shortcut, so a broken `D` instance costs a factor 2 on A2′, which is why the collision half was redundant with A6 rather than with A2′) |
 | A6 on the marginals (`I`) | A6 on the joint outer map `O` (A6⁺) | a family whose two marginals are collision-resistant but whose pair map is aligned: `O(c) = (H(c), H(c))` (or an `H` collision made an `O` collision), so the joint birthday is `2^(n/2)` while each marginal matches its ideal rate. The marginal instances hold, the `O`-instance does not. `tools/joint_collision_separation.py` is the finite witness; the two statements are instances of the *same* A6 property on maps of different width, which is why A6 lists `O` explicitly rather than implying it from `I` |
 | any of L3.1–L3.3 | any other | different objects: they are statements about three different primitives, so nothing follows in either direction, and the document cites each only for the layer that uses it |
 
@@ -1175,6 +1212,38 @@ hop: the tag's two hashes have no secret in their messages, so hop 2 is the ordi
 A4 is needed for the *statement* of the game (that the encoded input defines the
 query) and is discharged in §4.4.
 
+*Machine check (mode level).* The steps of this reduction that are not primitive assumptions
+are checked with EasyCrypt r2022.04 in `formal/easycrypt/`. `Stream.ec` proves the
+counter-mode-from-PRF joint as an **exact** reduction: the CPA advantage of the stream scheme
+(fresh counter per query, so the block function is queried at distinct points) equals the PRF
+advantage of the reduction it builds, which is the game itself — no birthday term at this
+step. `SIV.ec` proves correctness and the perfect CMT-1 core (two accepting decryptions of one
+`(k,n,c,t)` under different AADs return the same message, because the keystream is a function
+of `(k,n,t)`), and `Forge.ec` proves, for a uniformly random tag, the per-query acceptance
+probability `= mu1 dtag (guessed tag)` and `≤ max_mass`, together with the
+birthday atom (two independent uniform tags coincide with probability
+`≤ max_mass`). `Union.ec` composes the per-query fact over `q` adaptively
+chosen queries — each answered with an independent fresh uniform tag, the
+adversary seeing every previous comparison bit — and proves
+`Pr[some query accepted] ≤ q · max_mass`, with the `q` budget supplied as the
+standard hoare assumption on the adversary and the truncation removed exactly as
+in the stdlib `Birthday.ec` (no termination or losslessness of the adversary is
+assumed). The two generic L1.3 joints are also checked,
+separately from this construction: `Collision.ec` proves *PRF ⇒ collision
+resistance* with the birthday term explicit,
+`Pr[!uniq log(PRF)] ≤ q(q-1)/2 · max_mass + Adv_PRF` (the ideal world samples a
+fresh uniform answer per query, so the `!uniq` log event is the union over the
+`q(q-1)/2` pairs), and `Target.ec` proves *PRF ⇒ target unpredictability* for an
+adversary with no oracle access, `Pr[check accepts] ≤ max_mass + Adv_PRF`, with
+no termination assumption on the adversary. What *remains prose* here, and is
+not claimed to be checked: placing this construction's tag in the
+random-function ideal world (the PRF step is A3; the chosen-key target
+statement for the direct-derivation revisions is A7-tag), the numeric
+specialization of the bounds (`q · 2^-256`, `q · 2^-520`, `q²/2^257`;
+`tools/commitment_bound.py` recomputes the arithmetic), the sum of the two
+per-query acceptance routes, the key-guess route (A2′), and the BLAKE3 tree
+(A3). No primitive is formalized.
+
 ### Theorem 5 (the attacker-chosen commitment games: an explicit bound, and what it rests on)
 
 The two commitment games of the literature (§4.5) are *attacker-chosen*: the adversary
@@ -1296,24 +1365,32 @@ strictly larger break of the pair. The *target* game of §4.5 (a given `(C, T)`)
 game: it hits a fixed 256-bit `subkey`, uses A2′, and its `≈2^-256`-per-candidate bound is
 unchanged.
 
-*Machine check.* `tools/commitment_lemma.py` encodes the construction over finite bit-vectors
-with uninterpreted primitives and checks the case split: `CMT-3` with no outer-input
-(`O`) or tag (`R`) collision is UNSAT (the coarser `I`/`R` form is checked too, since
-`O₁ = O₂` implies `X₁ = X₂`); `CMT-1` with no `I`/`R`/derived collision is UNSAT; a CMT-3 win
-with equal `enc_seed` is UNSAT (the scope the `O`/`R` assumptions are stated over, because equal
-`enc_seed` and the common tag force equal keystreams); planting
-each collision makes the corresponding game SAT. The same file carries a concrete one-bit-
-message model that enumerates every tuple and classifies every win, and runs without Z3.
+*Machine check.* `tools/commitment_lemma.py` encodes the construction with uninterpreted
+primitives and checks the case split twice: once over finite bit-vectors and once over
+**uninterpreted sorts** (no fixed width, with the ciphertext XOR abstracted as `Xor(C, KS)`).
+`CMT-3` with no outer-input (`O`) or tag (`R`) collision is UNSAT (the coarser `I`/`R` form is
+checked too, since `O₁ = O₂` implies `X₁ = X₂`); `CMT-1` with no `I`/`R`/derived collision is
+UNSAT; a CMT-3 win with equal `enc_seed` is UNSAT (the scope the `O`/`R` assumptions are stated
+over, because equal `enc_seed` and the common tag force equal keystreams); planting each
+collision makes the corresponding game SAT. The uninterpreted-sort copy makes each UNSAT a
+statement for all widths; agreement with the finite run is a check on the model. The same file
+carries a concrete one-bit-message model that enumerates every tuple and classifies every win,
+and runs without Z3. `formal/Commitment.v` proves the same case split as a Coq theorem with the
+primitives as uninterpreted functions: equal `enc_seed` forces equal plaintexts, a CMT-3 pair
+with both tags equal to the common `T` cannot satisfy both collision-freedom hypotheses, and a
+CMT-1 pair with collision-freedom of `HC` and of the `(k_in, k_out)` map has equal contexts.
+That is a kernel check of the implication, not of BLAKE3.
 `tools/commitment_bound.py` recomputes every number above in exact integer arithmetic and
 fails on a mismatch. (These checks are wired into `verify.sh` stage 1 and CI's `differential`
-job, so a number that drifts from the prose fails a gate rather than only a manual run.)
+job, with `--require-z3` in CI, so a number or a skipped proof fails a gate rather than only a
+manual run.)
 `tools/commitment_search.py` moves the same routes into an `n`-bit
 random-oracle model and runs them over independent seeds. At `n = 20` (8 seeds) the AAD and
 key routes won 8/8 each at `2^(n/2)`, the salamander 5/8 at `q = 2^n`, and the
 `T`-fixed-point and `(T, C)` meet-in-the-middle variants 0/8 at `2^(n/2)`; at `n = 24`
 (12 seeds in two batches) the AAD and key routes won 8/8 each at `2^12`-class, the
 salamander 10/12 at `q = 2^24`, and the two variants 0/8 at `2^12`. Every CMT-3 win carried
-an `O` or `R` collision. The Z3 part is a finite-domain check of the *structural
+an `O` or `R` collision. The Z3 part is a width-parametric check of the *structural
 implication*, not a formalization of BLAKE3; the search is a cost check, not a lower-bound
 proof; the probability step is A6 for the marginals and A6⁺ for the joint CMT-3 object.
 
@@ -1548,6 +1625,11 @@ here rather than assumed:
   uniquely;
 * hence two different quadruples cannot produce the same byte string. ∎
 
+`tools/encoding_injectivity.py` machine-checks this argument for arbitrary field lengths: it
+re-derives the 8/24/8/8 layout from the source and proves the length-prefixed concatenation
+injective with Z3 over byte sequences, with the 8-byte little-endian length encoding's
+injectivity proved separately. The argument no longer rests on inspection alone.
+
 Trailing zeros are covered by the same argument (`"c"` and `"c\0"` have different `|M|`),
 and `test_aad_message_split_is_unambiguous` checks both. BLAKE3 is not length-extendable to
 begin with (its finalisation is flagged), but the explicit lengths mean the construction
@@ -1689,8 +1771,9 @@ subkey is a function of the 256-bit subkey, so `2^-256` dominates the 512-bit ta
 "pure tag-collision" route is `2^-512` per candidate (state-bound), not `2^-520`, and remains
 dominated. On the assumption side, the `v0.3` target is `A2′`'s subkey preimage; the
 `v0.4`/`v0.5`/`v0.6` binding route is the named **A7-tag** (the tag-state target; output-bound
-in `v0.6`), while `A3′` gives the empty-message material pair at `2^-512` and the full 768-bit
-material at `2^-768`.
+in `v0.6`), while `A3′` is the 512-bit pair guard — a complete route only for `v0.4`'s empty
+ciphertext at `2^-512`, and not the binding route elsewhere. The 768-bit material inequality is
+dominated by the pair and is not assumed.
 
 **Why the two cannot be swapped, in one sentence each.** In the attacker-chosen game the adversary
 is free to collect tags for `q` inputs *it chooses* and look for a **collision** among them. For
@@ -1806,6 +1889,11 @@ keystream from the start of that same message: silent, and catastrophic. The bin
 `const` assertion in `src/lib.rs` (raising the limit does not compile), a run-time check on
 every target including the 32-bit ones where `usize` cannot express the limit, a source
 scan of every keystream call site (`tests/counter_range.rs`), and a Kani harness.
+`formal/Counter.v` quantifies the arithmetic over *every* length: for all `L ≤ 2^38` the
+block count is `≤ 2^32` and the last index `≤ u32::MAX`, `2^38 + 64` bytes need `2^32 + 1`
+blocks, and the inner BLAKE3 input `2^39 + 48` bytes stays within `2^29 + 1` chunks
+(indices `≤ 2^29`). The fixed-size tests pin the implementation; the Coq file is the `∀L`
+statement the tests cannot express.
 
 ### 4.7 Tag truncation
 
@@ -2001,21 +2089,22 @@ C = M ⊕ ChaCha20(enc_key, enc_nonce)
 HChaCha20 disappears; so do A2 (L3.2) and A2′. The scheme is then keyed by BLAKE3 (A3) for all
 material and tag derivation and by ChaCha20 (A1) for the keystream; A6 covers the commitment
 games, with its `O`-instance A6⁺ for the tight CMT-3 bound, and **A3′** (BLAKE3's hidden-key
-material preimage, §2) covers the target's empty-message material pair. For a **non-empty**
-ciphertext the binding object is the tag's `(k_out, X)` state, and the statement that bounds it is
-the named **A7-tag** of §2 (the tag-map target instance) — A3′ alone would give only the 768-bit
-material route there. The target commitment is the *second-key* event; the ordinary forgery term
-is key guessing and uses neither. The figures below are
+material second-key guard on the 512-bit pair, §2) is the material guard. The **binding** target
+statement at every length is the named **A7-tag** of §2 (the tag-map target instance), whose
+state is `(k_out, X)`, 512 bits. A3′ is a complete route only for the **empty** ciphertext,
+where pair equality forces tag equality; it is a guard, not a target route, once a message is
+present (the pair does not fix `X`). The target commitment is the *second-key* event; the
+ordinary forgery term is key guessing and uses neither. The figures below are
 exact in `tools/commitment_bound.py` (`--v04`):
 
-- **Target commitment.** The binding object is the 512-bit `(k_in, k_out)` pair, because an
-  **empty** ciphertext never uses `enc_seed`: a candidate `K′` with `k_in′ = k_in` and
-  `k_out′ = k_out` decrypts the empty ciphertext to the empty message and reproduces the tag.
-  That route is `2^-512` under A3′. A *non-empty* ciphertext still needs the tag, whose
-  one-block state is `(k_out, X)` — itself 512 bits — so its route is also `2^-512`, but now
-  under **A7-tag**, not A3′ (the material pair alone does not fix `X` once the recovered message
-  can differ); the 768-bit material route (A3′) and the `2^-520` tag *output* are both rarer and
-  do not bind. Over the actual `2^256`-key space the expected number of *second* keys is
+- **Target commitment.** The binding object is the tag's 512-bit `(k_out, X)` state. For an
+  **empty** ciphertext it coincides with the 512-bit `(k_in, k_out)` pair, because `enc_seed` is
+  unused and `X` is the empty-message inner digest; there A3′'s pair route and A7-tag's tag-state
+  route give the same `2^-512`. For a **non-empty** ciphertext the binding route is A7-tag
+  alone: a candidate's own inner hash can hit the `X` target, so `k_in` need not match, and the
+  material pair gives only a guard (A3′), not a complete route. The `2^-520` tag *output* is
+  rarer than the 512-bit state and does not set the target either.
+  Over the actual `2^256`-key space the expected number of *second* keys is
   `2^256 · 2^-512 = 2^-256` (a full sweep contains the real key too, but an equal key is not a
   second opening and does not count); the per-candidate inverse `2^512` is an extrapolation
   **outside** the key space and is not an available attack. (Contrast v0.3: `2^-256` per candidate over `2^256` keys gives
@@ -2040,10 +2129,11 @@ exact in `tools/commitment_bound.py` (`--v04`):
   reachable within the `2^256`-key space. The AAD-context route remains `2^128`, so CMT-1 is
   `≈2^128`; CMT-3 is `≈2^256` (the joint outer-input collision under A6⁺), and the key route
   meets it.
-- **Assumption list.** A1 (ChaCha20 keystream), A3 (BLAKE3 input direction: tag and material
-  derivation), **A3′** (BLAKE3 hidden-key material preimage: the empty-message half of the target
-  commitment) and **A7-tag** (the tag-map target instance of §2: the binding half for a non-empty
-  ciphertext, and equivalent at `2^-512` for the empty one), plus
+- **Assumption list.** A1 (ChaCha20 **message keystream only** in this revision; the material is
+  BLAKE3), A3 (BLAKE3 input direction: tag and material derivation), **A3′** (the 512-bit
+  material second-key guard; a complete route for the empty target at `2^-512`, a guard
+  otherwise) and **A7-tag** (the tag-map target instance of §2: the binding target statement at
+  every length), plus
   A6 (chosen-key collision resistance for the attacker-chosen games, including the joint outer
   map). The target commitment is the *second-key* event; ordinary forgery is key guessing and
   needs no assumption. The HChaCha-specific
@@ -2126,8 +2216,10 @@ message keystream only; the key-material block that Thm 4 charges a second time 
 The forgery-key-guess term **does not improve**: a guessed `K′` equal to `K*` forges with
 probability `2^-256`, so no design can move the auth bound below key-search level. The `2^-512`
 figure belongs to the *second-key* (target commitment) event — a guessed key *different* from
-`K*` that still reproduces `(k_in, k_out)` — and is dominated here; that event, not auth, is
-what `A3′` governs. The pure fresh-tag guess is still `q·2^-520` and is dominated. Key recovery
+`K*` that still opens the ciphertext — not to auth. For the empty ciphertext it is A3′'s pair
+route (`(k_in, k_out)` equality forces the tag); for every length it is A7-tag's 512-bit
+tag-state route. A3′ is a guard outside the empty case; A7-tag is the binding target statement.
+The pure fresh-tag guess is still `q·2^-520` and is dominated. Key recovery
 stays `2^256`; the only improvement is the commitment count.
 
 *Proof.* The five hops are Thm 4's with hop 1 replaced: Lemma V gives three independent uniform
@@ -2182,11 +2274,11 @@ not an attack. Offline key-guess forgery is **not** improved: a guess equal to `
 
 | | `v0.3` (default) | `v0.4` (`v04` feature) |
 | --- | --- | --- |
-| Key material | A1 + A2 (+ A2′ hidden-key subkey preimage) | A3 (input direction) + A3′ (hidden-key material preimage; the empty-message target half; the non-empty tag state is A7-tag, below) |
+| Key material | A1 + A2 (+ A2′ hidden-key subkey preimage) | A3 (input direction) + A3′ (512-bit material second-key guard; not a target route outside the empty case) |
 | Tag | A3 | A3 |
-| Keystream | A1 | A1 |
+| Keystream | A1 | A1 (message keystream only) |
 | Commitment (attacker-chosen) | A6 | A6 |
-| Commitment (target) | A2′ (subkey preimage) | A3′ (empty-message material pair, `2^-512`) **and** A7-tag (the tag's 512-bit state, `2^-512`; binding for a non-empty ciphertext) |
+| Commitment (target) | A2′ (subkey preimage) | A7-tag (the tag's 512-bit state, `2^-512`, binding at every length); A3′ is an equal `2^-512` pair route for the **empty** ciphertext only |
 | Tag PRF loss | `Adv^{A2}+Adv^{A1}+(q_c+1)·Adv^{A3}` | `(q_c+4)·Adv^{A3}` |
 | DAE private loss | `2·Adv^{A1}+Adv^{A2}+(q_c+2)·Adv^{A3}` | `Adv^{A1}+(q_c+5)·Adv^{A3}` |
 | Forgery key guess | `q·2^-256` (key guessing; no assumption) | `q·2^-256` (key guessing; unchanged — `K′ = K*` forges) |
@@ -2198,9 +2290,10 @@ The trade is exact: `v0.4` removes A2 and A2′ (HChaCha20 entirely) and removes
 material, but it **adds A3′ and the named A7-tag** — two BLAKE3 key-direction statements — in
 A2′'s place. The named-assumption count does **not** fall: it stays at five
 (`A1, A3, A3′, A6, A7-tag` versus `A1, A2, A2′, A3, A6`), and all key-direction trust moves to
-the same primitive as the tag; the class of assumption does not disappear. (A7-tag alone would
-give the tag-state bound for every length; A3′ is kept because it is the cleaner statement of
-the empty-message material pair.) The expected number of
+the same primitive as the tag; the class of assumption does not disappear. (A7-tag alone gives the
+tag-state target bound for every length; A3′ is retained not as a second target bound but as the
+formal 512-bit material guard and the independent empty-message route, now with the dominated
+768-bit inequality dropped.) The expected number of
 second keys over the key space falls from `≈1` to `2^-256`; offline forgery stays `2^-256` per
 query (key guessing — `K′ = K*` forges — so no design can improve it), and key recovery is still
 `2^256`. It does not remove A6;
@@ -2223,8 +2316,8 @@ effective state. The target is therefore set by that state (§4.5), not by the 6
 **`2^-320` per candidate, not `2^-520`.** The proof is §4.12's with the corrected `R` instance.
 
 - **Target commitment:** `2^-320` per candidate (the tag's 320-bit root state, i.e. the named
-  **A7-tag** route; A3′'s 768-bit material route is `2^-768`, and the fresh-guess route is
-  `2^-520`), so over
+  **A7-tag** route; A3′'s 512-bit pair guard is not a target route here, because a pair match
+  does not fix the tag, which now binds `enc_seed`; the fresh-guess route is `2^-520`), so over
   the `2^256` key space the expected number of second keys is **`2^-64`**, not `2^-264`. That is
   **worse** than v0.4's `2^-512` per candidate / `2^-256` expected, not better: the two-block
   root loses 192 bits of state relative to v0.4's one-block `(k_out, X)`.
@@ -2326,8 +2419,8 @@ output**.
 * **Target commitment (second key, `K′ ≠ K*`):** output-bound at **`2^-520` per candidate**;
   over the `2^256` key space the expected number of second keys is **`2^-264`**. The binding
   assumption is the named **A7-tag** (the tag-map target instance of §2) at its output bound;
-  A3′'s 768-bit material route is `2^-768` and does not bind, and the fresh-tag route coincides
-  at `2^-520`.
+  A3′'s `2^-512` pair guard is **not** a target route here — a pair match alone does not produce
+  the tag, which also binds `enc_seed[0..24]` — and the fresh-tag route coincides at `2^-520`.
 * **Key recovery / forgery:** key recovery `2^256`; offline key-guess forgery `2^-256` per query
   (a guessed key equal to `K*` forges — no design improves this), plus the dominated fresh-tag
   `2^-520` and `q²/2^257` collision terms, exactly as in v0.4/v0.5 (§4.12).
@@ -2335,8 +2428,9 @@ output**.
   **520-bit output birthday**, `q²/2^521`, i.e. **`2^260`**. The 704-bit joint outer input
   `(k_out, enc_seed[0..24], X)` is charged by A6 but collides at `2^-704`, far rarer than the
   output birthday, so it does not set the bound. This is *better* than v0.4's `2^256`.
-* **Assumptions:** A1, A3, A3′, A6 and A7-tag — the same five as v0.5, with A3′ covering the
-  768-bit material route and A7-tag the tag state. No new primitive and no joint assumption.
+* **Assumptions:** A1 (message keystream only), A3, A3′ (the 512-bit material second-key guard,
+  not a target route), A6 and A7-tag (the binding tag-state target) — the same five as v0.5. No
+  new primitive and no joint assumption.
 * **Structural cleanliness:** no HChaCha20, so v0.3's counter-0 derivation/keystream
   coincidence (§4.1) is absent, not merely bounded. The master key is the BLAKE3 key in every
   material call and never a hash-message value.
@@ -2363,9 +2457,10 @@ the state/target numbers by `tools/tag_state.py` and `tools/commitment_bound.py 
 compiles it natively (default, `ultra`, single-gate), for bare-metal `thumbv7em-none-eabihf`, and
 executes its tests under qemu on aarch64/i686/powerpc64/riscv64.
 
-**Residuals, stated rather than implied.** The commitment statements remain target/preimage
-assumptions on BLAKE3 (A3′, A7-tag, A6), not theorems in the standard model; A7-tag is the
-chosen-key target statement §2 separates from A6 and from A3. The quantum rows of §5.1 are
+**Residuals, stated rather than implied.** The commitment statements remain a material
+second-key guard, a tag-state target assumption and collision assumptions on BLAKE3 (A3′,
+A7-tag, A6), not theorems in the standard model; A7-tag is the chosen-key target statement §2
+separates from A6 and from A3, and A3′ is a guard, not a key-recovery lower bound. The quantum rows of §5.1 are
 unchanged (Grover on the 256-bit key, BHT on the 256-bit chain value); the 520-bit output buys
 classical tag-guess margin, not a larger key. `v0.6` inherits every operational caveat of the
 default (deterministic encryption, nonce discipline, the counter-0 statement's absence, and the
@@ -2469,9 +2564,10 @@ weight of the claims is visible:
    composed map was unpredictable; `v0.3` removed the composed map, so the pair is now A3 against
    its inversion, which is the ordinary PRF-versus-preimage distinction — plus **A2′**, the
    hidden-key subkey preimage statement, which is the tighter of the two and the one the target
-   commitment row rests on; `v0.4` replaces that with **A3′** on the B3 derived material map
-   for the empty-message half, and with the named **A7-tag** on the tag map for the non-empty
-   half, so this item reaches v0.4 through A3′ + A7-tag rather than A2′.)
+   commitment row rests on; `v0.4` replaces that with the named **A7-tag** on the tag map as the
+   binding target at every length, plus **A3′** as the 512-bit material second-key guard (and the
+   complete empty-message route), so this item reaches v0.4 through A7-tag (binding) and A3′
+   (guard) rather than A2′.)
 
 ### 5.3 The reduced-round experiment: running the falsifiers on the primitives themselves
 
@@ -2627,9 +2723,9 @@ missing later (L3.6, §2.1).
 conclusion as one paragraph, because it is easy to read the rest as more than it is:
 
 > Given the three irreducible primitive conjectures of §2.1 — L3.1, L3.2 and L3.3, with L3.4/L3.5
-> reduced to L3.3 there and A4 proved by inspection — plus **A2′** for the hidden-key
-> key-direction commitment statements in `v0.3` (**A3′** plus the named **A7-tag** in
-> `v0.4`/`v0.5`/`v0.6`), the scheme is a secure MRAE/DAE
+> reduced to L3.3 there and A4 proved (and machine-checked) — plus **A2′** for the hidden-key
+> key-direction commitment statements in `v0.3` (the named **A7-tag** binding every length, with
+> **A3′** as the 512-bit material second-key guard, in `v0.4`/`v0.5`/`v0.6`), the scheme is a secure MRAE/DAE
 > authenticated encryption: its confidentiality and authenticity follow from those conjectures
 > by the reductions in §3, its collision-limited properties sit at `2^128`, its target key and
 > AAD commitments at `2^256` in `v0.3` (`2^-512`/`2^-256` expected in `v0.4`; `2^-320`/`2^-64`
@@ -2654,7 +2750,7 @@ a falsifier, and all three are about single primitives rather than about this sc
 | --- | --- |
 | The tag's exact input layout, and that every field reaches the hash | Kani (`tag_is_keyed_hash_of_the_whole_context`, `every_aad_and_message_byte_reaches_the_tag`, `tag_changes_when_the_key_changes`) for the domain, key and both lengths; the **nonce** is not varied by those symbolic harnesses, but the concrete comparison the `tag_matches_the_model_with_*` harnesses rebuilds the head with it and compares all 65 tag bytes, so it is pinned there too (and by `test_tag_matches_blake3_over_the_documented_input`). The contiguous one-part hash shape (2 KiB–64 KiB) is reached by no harness, so it rests on `test_tag_matches_blake3_over_the_documented_input` (the shape equivalence is pinned by `test_both_tag_call_shapes_hash_the_same_bytes`) |
 | Every one of the 65 tag bytes is consumed | Kani (`derive_enc_reads_every_tag_byte`), `test_every_tag_byte_reaches_the_ciphertext` |
-| The counter never wraps | the `const` assertion in `src/lib.rs` and the constant-arithmetic Kani harnesses `max_msg_size_fits_in_the_block_counter` / `max_msg_size_boundary_matches_counter_capacity`, plus the run-time arithmetic in `tests/counter_range.rs`. (`chacha20_counter_sequencing_is_exact` pins per-block *sequencing* at a concrete `start = 7`, not the wrap boundary.) |
+| The counter never wraps, for every message length | the `const` assertion in `src/lib.rs` and the constant-arithmetic Kani harnesses `max_msg_size_fits_in_the_block_counter` / `max_msg_size_boundary_matches_counter_capacity`, the run-time arithmetic in `tests/counter_range.rs`, and `formal/Counter.v`, which proves for all `L ≤ 2^38` that the block count is `≤ 2^32` (last index `≤ u32::MAX`), that one more block overflows, and that the BLAKE3 chunk index stays `≤ 2^29`. (`chacha20_counter_sequencing_is_exact` pins per-block *sequencing* at a concrete `start = 7`, not the wrap boundary.) |
 | Domains are distinct, fixed width, and correctly placed | `test_domain_separators_are_pinned`, `test_subkey_domain_occupies_nonce_not_counter` |
 | The AAD and the message are separately bound | `test_aad_message_split_is_unambiguous`, `test_tag_covers_every_aad_and_message_byte` |
 | Nonce reuse cannot reuse a keystream | `nonce_reuse_does_not_reuse_the_keystream` |
@@ -2664,7 +2760,9 @@ a falsifier, and all three are about single primitives rather than about this sc
 | The two-level tag's layout — no hash message contains `K`, and both derived tag keys reach the tag | `derive_tag`'s doc comment in `src/lib.rs`, `test_tag_binds_both_derived_keys`, `test_tag_matches_blake3_over_the_documented_input`, §2.1 (the removal of L3.6), §4.10's closing paragraph |
 | The design on the wire is the design in the paper | The differential fixtures, the published KATs, and `src/witness.rs` under `ultra` |
 | The properties here are not silently weakened by a code change | The source-shape tests in `tests/decision_scope.rs`, `tests/variable_latency.rs`, `tests/counter_range.rs` |
-| The structural lemma of Theorem 5 — a winning tuple is a joint outer-input, same-material inner, tag or derived-material collision, and CMT-3 is the first or third | `tools/commitment_lemma.py`: a Z3 encoding over finite bit-vectors with uninterpreted primitives proves `CMT-3 ∧ no O/R collision` UNSAT, `CMT-1 ∧ no I/R/derived collision` UNSAT, and the planted-collision variants SAT; a one-bit-message concrete model enumerates every tuple and classifies every win. This is a finite-domain check of the case split, not a formalization of BLAKE3 |
+| The tag input encoding is injective (A4) | `tools/encoding_injectivity.py`: checks the source layout (8-byte prefix, 24-byte nonce, two 8-byte little-endian lengths, then `A` and `M`) and proves the length-prefixed concatenation injective with Z3 over **arbitrary byte sequences**; the 8-byte little-endian encoding's injectivity is proved separately over symbolic 64-bit values. `formal/Encoding.v` proves the same cancellation argument in Coq for an **arbitrary byte type** and any injective fixed-width length code. Width- and length-independent, unlike an exhaustive test |
+| The structural lemma of Theorem 5 — a winning tuple is a joint outer-input, same-material inner, tag or derived-material collision, and CMT-3 is the first or third | `tools/commitment_lemma.py`: a Z3 encoding with uninterpreted primitives proves `CMT-3 ∧ no O/R collision` UNSAT, `CMT-1 ∧ no I/R/derived collision` UNSAT, and the planted-collision variants SAT — once over finite bit-vectors and once over **uninterpreted sorts**, so the second run is width-independent; a one-bit-message concrete model enumerates every tuple and classifies every win; and `formal/Commitment.v` proves the same case split in Coq (primitives uninterpreted, function congruence only). This is a structural check of the case split, not a formalization of BLAKE3 |
+| The mode-level steps of Theorem 4's reduction | `formal/easycrypt/` (EasyCrypt r2022.04, Why3 1.4.0, Z3; built from pinned sources by `ci_check.sh` and run in the Formal workflow) | `Stream.ec`: the counter-mode-from-PRF joint as an **exact** reduction — the stream scheme's CPA advantage equals the PRF advantage of the reduction, with no birthday term. `SIV.ec`: correctness, and the perfect CMT-1 core (one `(k,n,c,t)` cannot recover two different plaintexts, since the keystream is a function of `(k,n,t)`). `Forge.ec`: for a uniformly random tag, the per-query acceptance probability is exactly `mu1 dtag (guessed tag)` and at most `max_mass`, and two independent uniform tags coincide with probability at most `max_mass` (the birthday atom). `Union.ec`: the **q-query union bound** — an adversary with a `q`-query budget submits one tag per forgery and sees each comparison bit, and every query is answered with an independent fresh uniform tag; the fundamental lemma (as in the stdlib `Birthday.ec`) gives `Pr[some query accepted] ≤ q · max_mass`, with the truncation removed by the standard budget hoare. `Collision.ec`: the generic *PRF ⇒ collision resistance* reduction with the birthday term explicit, `Pr[!uniq log(PRF)] ≤ q(q-1)/2 · max_mass + Adv_PRF`. `Target.ec`: the generic *PRF ⇒ target unpredictability* reduction with no oracle access, `Pr[check accepts] ≤ max_mass + Adv_PRF`, driven by an adversary whose termination is not assumed. **Not covered, and said so in `formal/easycrypt/README.md`:** placing the construction's tag in the random-function model (the PRF step is A3; A7-tag is the chosen-key target statement for the direct-derivation revisions), the numeric specialization of the union bound (`q · 2^-256`, `q · 2^-520`, `q²/2^257`; arithmetic in `tools/commitment_bound.py`) and the sum of the two acceptance routes, the A2′ key-guess route, and any primitive — no PRF or BLAKE3 formalization |
 | The arithmetic of Theorem 5's bounds | `tools/commitment_bound.py`: exact integer/`Fraction` recomputation of every term and crossing point; exits nonzero on a mismatch; prints the `q = 2^64 … 2^256` table |
 | The route costs are the ones Theorem 5's terms name — AAD/key at the birthday, the salamander at the inner target, and no cheaper birthday completion | `tools/commitment_search.py`: a scaled random-oracle model with `n`-bit outputs, run over independent seeds and classified per win. It measures the cost structure, not the real primitives, and is a falsifier of the route accounting rather than a lower-bound proof |
 | The assumption separation — the commitment games need collisions, not a PRF | the structural lemma itself uses no PRF hybrid, and the Z3 encoding has no indistinguishability axiom; if A3 fails without collisions, the games survive. `tools/commitment_lemma.py` is the executable form of that statement |
@@ -2672,17 +2770,21 @@ a falsifier, and all three are about single primitives rather than about this sc
 | L3.3's domain is the full compression tweak, not only the message block | `tools/tweak_separation.py`: the toy family `F_c(k,b) = H(k,b) xor c` is a PRF at every fixed `c`, yet `F_1 = F_0 xor 1` for every block, so a two-query cross-counter distinguisher wins with advantage `1 − 2^-n`. The tree's chunk counters and the XOF's output counters vary the tweak, so the message-block-only statement is insufficient for L3.4/L3.5; the assumption is stated over `(block, counter, block_len, flags)`. A finite separation of the two statements, not of BLAKE3 |
 | A1 and A3/L3.3 are assumed only at the reachable call sites and tweaks | `tools/reachable_tweaks.py`: re-derives the scope from the source constants — `MAX_MSG_SIZE = 2^38` is exactly `2^32` ChaCha20 blocks (largest counter `u32::MAX`), material counters `{0,1}`, inner-hash input `2^39 + 48` bytes (chunk counters `≤ 2^29`, a tiny fraction of the 64-bit field), tag XOF counters `≤ 1` and KDF/digest/material counter 0, keyed-mode flags only (`DERIVE_KEY` absent), six distinct 8-byte domain prefixes. A change that widens any set fails the check instead of silently broadening the assumption |
 | The A2 / A2′ separation — A2 does not imply the key direction | `tools/assumption_separation.py`: the public-permutation family `G(K,N) = P(K ⊕ N)` is a permutation in `N` for random `K` (so A2 holds up to `q²/2^{n+1}`) yet one inversion of `P` recovers the hidden key from a single derived value; the older alias family shows the dropped *collision* half was public. A finite model of the counterexamples, not of HChaCha20 |
-| The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (the 512-bit `(k_in, k_out)` pair, which is all an empty ciphertext needs, under A3′; a non-empty one is also `2^-512` via the tag's `(k_out, X)` block state, under A7-tag, §4.5), expected `2^-256` second keys over the key space; offline key-guess forgery `2^-256` per query (a guess equal to `K*` forges; the `2^-512` distinct-key event is the commitment count, not a forgery route); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; independent model + KAT in `tests/v04.rs`); `v0.3` remains the default |
-| The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-320` (the tag's 320-bit root state, the named A7-tag route, §4.5; the material is `2^-768` and the tag output `2^-520`, neither binding), expected `2^-64` *second keys* over the key space, offline key-guess forgery `2^-256` per query (the `2^-320` distinct-key event is that commitment count, not a forgery route), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`, CMT-3 `≤2^160` (the 832-bit `O` instance is unreachable — a CMT-3 pair has different `enc_seed` — so `q²/2^321` sets it, not A6⁺'s `2^256`), dominated by `v0.4` on every axis. Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
+| The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (A7-tag's 512-bit `(k_out, X)` tag state, binding every length; A3′'s 512-bit pair is the guard and the complete empty-message route), expected `2^-256` second keys over the key space; offline key-guess forgery `2^-256` per query (a guess equal to `K*` forges; the `2^-512` distinct-key event is the commitment count, not a forgery route); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; independent model + KAT in `tests/v04.rs`); `v0.3` remains the default |
+| The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-320` (the tag's 320-bit root state, the named A7-tag route, §4.5; A3′'s 512-bit pair is a guard, not a route here because the tag binds `enc_seed`, and the 520-bit tag output is rarer than the 320-bit state), expected `2^-64` *second keys* over the key space, offline key-guess forgery `2^-256` per query (the `2^-320` distinct-key event is that commitment count, not a forgery route), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`, CMT-3 `≤2^160` (the 832-bit `O` instance is unreachable — a CMT-3 pair has different `enc_seed` — so `q²/2^321` sets it, not A6⁺'s `2^256`), dominated by `v0.4` on every axis. Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
 | The v0.6 one-block repair's numbers, API and independent anchor (RFC candidate) | `tools/commitment_bound.py --v06` + `tools/tag_state.py`: 64-byte outer input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`), 704-bit state, per-candidate target `2^-520` (A7-tag output-bound), expected `2^-264` second keys, offline key-guess forgery `2^-256` per query, CMT-1 `2^128`, CMT-3 the 520-bit output birthday `2^260` (the 704-bit joint map is far rarer), key route `2^384`, AAD/inner `2^128`. Implemented behind `v06` with the full entry-point set and the `ultra` witness (`src/v06.rs`; `tests/v06.rs` independent model + KAT + in-place/bounded + proptest; `tests/vectors_v06.txt` from `tools/gen_v06_vectors.py`, replayed byte for byte; no_std build and qemu matrix rows). This is the seed-binding form to standardize if that property is wanted; `v0.3` remains the default. §4.14, §4.15 |
 | The reduced-round falsifiers see the structure they are meant to see, and see none at the production round counts | `tools/reduced_rounds.py` + `tools/reduced_rounds.c`: the C kernel's full-round outputs are cross-checked against an independent Python implementation before any statistic is printed (8/8 agree), and the Python HChaCha20 is anchored to the XChaCha draft's §2.2.1 vector; the positive controls are the low-round columns of §5.3 — 2^23-trial avalanches, 2^23-sample birthday counts, 2^18 preimages, and a Z3 partial-key recovery that verifies its model. Run off-CI by design: a statistical experiment on a shared runner would be a flaky gate |
 | CMT-3's tight bound needs A6's 512-bit joint-map instance (A6⁺), not only its marginal instances | `tools/joint_collision_separation.py`: two collision-resistant marginals can be equal (`O = (H,H)`), so the marginal instances do not imply the `O`-instance; the aligned toy family has O collisions at the marginal birthday rate rather than the 512-bit rate. A6⁺ is an alias for that instance, not a separate assumption, and it is charged only over pairs with different `enc_seed` (`tools/commitment_lemma.py` checks that CMT-3 with equal `enc_seed` is impossible). Under it the CMT-3 bound is `q²/2^512` and tight at `2^256` for `v0.3`/`v0.4`; `v0.5`'s 832-bit instance cannot be hit (the pair's `enc_seed` differs), so its tag state is 320 bits and the bound is `q²/2^321`, `≤2^160` (§4.5); `v0.6`'s 832-bit instance likewise cannot be hit, and its 704-bit state exceeds the 520-bit output, so the bound is the output birthday `q²/2^521`, `≤2^260` (§4.15) |
-| Lemma T — the tree's node inputs are distinct unless a CV collides | `tools/tree_injectivity.py`: a Z3 encoding over finite bit-vectors with uninterpreted CVs; `same full input ∧ distinct nodes ∧ no CV collision` is UNSAT, planted CV collisions are SAT; finite-domain, not a formalization of BLAKE3 |
+| Lemma T — the tree's node inputs are distinct unless a CV collides | `tools/tree_injectivity.py`: the explicit case table, a Z3 encoding over finite bit-vectors, and a **width-parametric** Z3 copy over an uninterpreted message sort with integer counters/flags; `same full input ∧ distinct nodes ∧ no CV collision` is UNSAT in both encodings, planted CV collisions are SAT; structural, not a formalization of BLAKE3 |
 
 The rows from "The structural lemma of Theorem 5" onward are about the *proof*, not the
-implementation: the Z3 checks pin the case splits over finite, uninterpreted models, the
-exact-arithmetic script pins the numbers, and the scaled search checks the route costs; none is
-a proof of BLAKE3, and the probability step remains A6. They are listed here for the same reason
+implementation: the Z3 checks pin the case splits over finite, uninterpreted models, the Coq
+files in `formal/` check the list algebra, the case split and the counter arithmetic in a
+kernel (their README states what they do *not* cover), the EasyCrypt files in
+`formal/easycrypt/` check the mode-level reduction steps and their exact loss (their README
+states what remains prose), the exact-arithmetic script pins the
+numbers, and the scaled search checks the route costs; none is a proof of BLAKE3, and the
+probability step remains A6. They are listed here for the same reason
 as the other rows — so that a later edit cannot silently change what was checked.
 
 The pattern is deliberate: where a property cannot be proven, it is tested; where it cannot
