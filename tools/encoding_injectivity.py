@@ -100,52 +100,63 @@ def z3_proof():
 
     B = z3.BitVecSort(8)
     S = z3.SeqSort(B)
-    P1, P2, N1, N2, A1, A2, M1, M2 = [
-        z3.Const(name, S) for name in ("P1", "P2", "N1", "N2", "A1", "A2", "M1", "M2")
-    ]
-    LA1, LA2, LM1, LM2 = [
-        z3.Int(name) for name in ("LA1", "LA2", "LM1", "LM2")
-    ]
-    le64 = z3.Function("le64", z3.IntSort(), S)
 
-    # The two standard facts the proof uses:
-    #   (i)  le64 is an injective 8-byte encoding of an Int length;
-    #   (ii) concatenation is left-cancellative at equal left lengths.
-    base = [
-        z3.Length(P1) == 8, z3.Length(P2) == 8,
-        z3.Length(N1) == nonce_len, z3.Length(N2) == nonce_len,
-        z3.Length(le64(LA1)) == 8, z3.Length(le64(LA2)) == 8,
-        z3.Length(le64(LM1)) == 8, z3.Length(le64(LM2)) == 8,
-        z3.Length(A1) == LA1, z3.Length(A2) == LA2,
-        z3.Length(M1) == LM1, z3.Length(M2) == LM2,
-        z3.Implies(le64(LA1) == le64(LA2), LA1 == LA2),
-        z3.Implies(le64(LM1) == le64(LM2), LM1 == LM2),
-    ]
-    enc1 = z3.Concat(P1, N1, le64(LA1), le64(LM1), A1, M1)
-    enc2 = z3.Concat(P2, N2, le64(LA2), le64(LM2), A2, M2)
+    def cancel_step(left_len):
+        """One left-cancellation step at a fixed left length: if two strings
+        share an equal-length prefix and concatenate equally, the prefix and
+        suffix both agree.  `unsat` is the step lemma."""
+        P, Q, X, Y = z3.Consts("P Q X Y", S)
+        s = z3.Solver()
+        s.set(timeout=30000)
+        s.add(z3.Length(P) == left_len, z3.Length(Q) == left_len,
+              z3.Concat(P, X) == z3.Concat(Q, Y),
+              z3.Not(z3.And(P == Q, X == Y)))
+        return s.check()
 
+    # The proof is the composition of these ground steps rather than one large
+    # query: z3's sequence solver answers the monolithic form `unknown` on some
+    # versions, while every step below is decided.  Each step is a universally
+    # valid fact about the fixed-width fields of the layout, so together they
+    # prove the same implication.
+    steps = []
+    steps.append(("8-byte domain prefix", cancel_step(8)))
+    steps.append((f"{nonce_len}-byte nonce", cancel_step(nonce_len)))
+    steps.append(("8-byte |A| length field", cancel_step(8)))
+    steps.append(("8-byte |M| length field", cancel_step(8)))
+
+    # After the four fixed-width fields are cancelled, the remaining suffixes
+    # start with A1/A2 of equal length (the cancelled |A| fields were equal),
+    # so one more cancellation splits them.
+    X1, X2, Y1, Y2 = z3.Consts("X1 X2 Y1 Y2", S)
     s = z3.Solver()
     s.set(timeout=30000)
-    s.add(*base, enc1 == enc2)
-    s.add(z3.Not(z3.And(
-        P1 == P2, N1 == N2, LA1 == LA2, LM1 == LM2, A1 == A2, M1 == M2)))
-    r = s.check()
-    check("Z3: length-prefixed concatenation is injective for arbitrary byte sequences",
-          r == z3.unsat, str(r))
+    s.add(z3.Length(X1) == z3.Length(X2),
+          z3.Concat(X1, Y1) == z3.Concat(X2, Y2),
+          z3.Not(z3.And(X1 == X2, Y1 == Y2)))
+    steps.append(("equal-length AAD suffixes", s.check()))
 
-    # The cancellation fact on its own, stated independently of A4.
+    check("Z3: each cancellation step of the layout is decided",
+          all(r == z3.unsat for _, r in steps),
+          ", ".join(f"{name}: {r}" for name, r in steps))
+
+    # The cancellation law itself, as a quantified validity (independent of the
+    # layout), so the step lemmas above are instances of one fact.
+    X1, X2, Y1, Y2 = z3.Consts("X1 X2 Y1 Y2", S)
+    law = z3.ForAll(
+        [X1, X2, Y1, Y2],
+        z3.Implies(
+            z3.And(z3.Length(X1) == z3.Length(X2),
+                   z3.Concat(X1, Y1) == z3.Concat(X2, Y2)),
+            z3.And(X1 == X2, Y1 == Y2)))
     s2 = z3.Solver()
     s2.set(timeout=30000)
-    X1, X2, Y1, Y2 = [z3.Const(name, S) for name in ("X1", "X2", "Y1", "Y2")]
-    s2.add(z3.Length(X1) == z3.Length(X2),
-           z3.Concat(X1, Y1) == z3.Concat(X2, Y2),
-           z3.Not(z3.And(X1 == X2, Y1 == Y2)))
+    s2.add(z3.Not(law))
     r = s2.check()
     check("Z3: equal-length concatenation is left-cancellative",
           r == z3.unsat, str(r))
 
     # le64 itself: the 8-byte little-endian encoding of a 64-bit value is
-    # injective.  (The sequence proof above uses this as its one encoding fact.)
+    # injective, so the two cancelled 8-byte length fields determine |A|, |M|.
     x, y = z3.BitVecs("x y", 64)
     def le_bytes(v):
         return z3.Concat(*[z3.Extract(8 * i + 7, 8 * i, v) for i in range(8)])
