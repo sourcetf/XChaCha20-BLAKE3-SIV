@@ -48,7 +48,7 @@ to be checked.
 
 ```
 # with EasyCrypt already installed (binary on PATH or $EASYCRYPT):
-for f in SIV Stream Forge Union Collision Target; do easycrypt -I formal/easycrypt formal/easycrypt/$f.ec; done
+for f in SIV Stream Forge Union Collision Target; do easycrypt -no-eco -I formal/easycrypt formal/easycrypt/$f.ec; done
 ```
 
 `verify.sh` runs this when `easycrypt` (or `$EASYCRYPT`) is available and

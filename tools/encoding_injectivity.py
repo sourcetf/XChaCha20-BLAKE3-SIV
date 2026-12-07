@@ -24,7 +24,7 @@ This script does two things:
 
 The Z3 part needs the `z3` module.  Without it the source check still runs and
 the proof is reported as skipped; `--require-z3` makes a missing Z3 a failure
-(CI installs it, and `verify.sh` runs it on the NAT host).
+(CI installs it; `verify.sh` runs the tool without the flag).
 
 Usage:
     python3 tools/encoding_injectivity.py
@@ -97,6 +97,11 @@ def z3_proof():
         import z3
     except ImportError:
         return "missing"
+
+    # The source check above has already recorded a failure if the layout could
+    # not be read; skip the proof rather than crashing on a missing nonce length.
+    if nonce_len is None:
+        return "skipped"
 
     B = z3.BitVecSort(8)
     S = z3.SeqSort(B)

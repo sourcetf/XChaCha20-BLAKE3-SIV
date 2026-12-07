@@ -386,6 +386,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # They run whenever coqc is on PATH; the Formal workflow installs Coq, so the
   # skip below cannot hide there.
   if command -v coqc >/dev/null 2>&1; then
+    make -s -C formal clean
     make -s -C formal
   else
     skip "Coq kernel checks" "coqc is not installed; formal/Encoding.v, Commitment.v and Counter.v did not run. The Formal workflow installs Coq, so CI still checks them."
@@ -401,7 +402,8 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   EASYCRYPT_BIN="${EASYCRYPT:-easycrypt}"
   if command -v "$EASYCRYPT_BIN" >/dev/null 2>&1; then
     for f in SIV Stream Forge Union Collision Target; do
-      "$EASYCRYPT_BIN" -I formal/easycrypt "formal/easycrypt/$f.ec"
+      # -no-eco: recheck the proof instead of trusting a stale .eco cache.
+      "$EASYCRYPT_BIN" -no-eco -I formal/easycrypt "formal/easycrypt/$f.ec"
     done
   else
     skip "EasyCrypt game proofs" "easycrypt is not installed; formal/easycrypt/{SIV,Stream,Forge,Union,Collision,Target}.ec did not run. Set EASYCRYPT=<binary> (formal/easycrypt/ci_check.sh builds the pinned toolchain); the Formal workflow always runs them."

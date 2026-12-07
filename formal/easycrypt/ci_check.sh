@@ -112,6 +112,7 @@ make -j"$(nproc)" DUNE="$DUNE"
 why3 config detect
 
 for f in SIV Stream Forge Union Collision Target; do
-  ./ec.native -I "$ROOT/formal/easycrypt" "$ROOT/formal/easycrypt/$f.ec"
+  # -no-eco: never accept a stale .eco cache; recheck the proof itself.
+  ./ec.native -no-eco -I "$ROOT/formal/easycrypt" "$ROOT/formal/easycrypt/$f.ec"
   echo "ok   formal/easycrypt/$f.ec"
 done

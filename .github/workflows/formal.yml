@@ -248,6 +248,7 @@ jobs:
       - name: check formal/
         run: |
           set -euo pipefail
+          make -C formal clean
           make -C formal
           n="$(ls formal/*.vo | wc -l)"
           if [ "$n" -ne 3 ]; then

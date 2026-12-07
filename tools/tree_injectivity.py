@@ -14,9 +14,8 @@ This script checks the case split over a small uninterpreted model:
     their points is equality of child CVs -- a CV collision;
   * chunk vs parent vs root: distinguished by CHUNK_START/PARENT/ROOT flags.
 
-The Z3 part is opted into with --require-z3 (it is installed on the NAT host,
-not on the local Windows box).  Without Z3 the script still runs the explicit
-case table, which is the same enumeration.
+The Z3 part is opted into with --require-z3 (CI installs it).  Without Z3 the
+script still runs the explicit case table, which is the same enumeration.
 
 Usage:
     python tools/tree_injectivity.py
@@ -102,7 +101,7 @@ def case_table():
 
 
 # ---------------------------------------------------------------------------
-# The Z3 encoding (opt-in; the NAT host has Z3 4.8.12).
+# The Z3 encoding (opt-in; CI installs Z3 and passes --require-z3).
 # ---------------------------------------------------------------------------
 def z3_check():
     from z3 import BitVec, BitVecSort, Solver, Or, And, Not, Implies, sat, unsat  # noqa: F401
