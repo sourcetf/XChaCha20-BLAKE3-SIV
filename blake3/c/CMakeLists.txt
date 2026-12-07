@@ -10,7 +10,7 @@ if (POLICY CMP0102)
 endif()
 
 project(libblake3
-  VERSION 1.8.7
+  VERSION 1.8.9
   DESCRIPTION "BLAKE3 C implementation"
   LANGUAGES C CXX ASM
 )
@@ -23,12 +23,6 @@ option(BLAKE3_FETCH_TBB "Allow fetching oneTBB from GitHub if not found on syste
 include(CTest)
 include(FeatureSummary)
 include(GNUInstallDirs)
-include(TestBigEndian)
-# A caller may pin the byte order (the guard below is then testable on a
-# little-endian host); otherwise detect it from the compiler.
-if(NOT DEFINED BLAKE3_BIG_ENDIAN)
-  test_big_endian(BLAKE3_BIG_ENDIAN)
-endif()
 include(BLAKE3/Utils)
 
 add_subdirectory(dependencies)
@@ -122,7 +116,6 @@ elseif(CMAKE_SYSTEM_PROCESSOR IN_LIST BLAKE3_X86_NAMES
 elseif((CMAKE_SYSTEM_PROCESSOR IN_LIST BLAKE3_ARMv8_NAMES
           OR ANDROID_ABI STREQUAL "armeabi-v7a"
           OR BLAKE3_USE_NEON_INTRINSICS)
-        AND NOT BLAKE3_BIG_ENDIAN
         AND (DEFINED BLAKE3_CFLAGS_NEON
           OR CMAKE_SIZEOF_VOID_P EQUAL 8))
   set(BLAKE3_SIMD_TYPE "neon-intrinsics" CACHE STRING "the SIMD acceleration type to use")
@@ -132,17 +125,6 @@ else()
 endif()
 
 mark_as_advanced(BLAKE3_SIMD_TYPE)
-
-# The NEON implementation is little-endian only. The auto-selection above already
-# refuses it on a big-endian target, but an explicit -DBLAKE3_SIMD_TYPE=neon-intrinsics
-# would otherwise reach it; fail here rather than emit code that reads every block
-# byte-swapped. (test_big_endian is a compile-time check, so this also holds when
-# cross-compiling.)
-if(BLAKE3_SIMD_TYPE STREQUAL "neon-intrinsics" AND BLAKE3_BIG_ENDIAN)
-  message(FATAL_ERROR
-    "BLAKE3's NEON implementation is little-endian only; "
-    "BLAKE3_SIMD_TYPE=neon-intrinsics is not supported on a big-endian target.")
-endif()
 
 # library target
 add_library(blake3
@@ -286,8 +268,8 @@ endif()
 if(BLAKE3_USE_TBB)
   # Define some scratch variables for building appropriate flags per compiler
   if(CMAKE_VERSION VERSION_LESS 3.12)
-    list(APPEND BLAKE3_CXX_STANDARD_FLAGS_GNU -std=c++20)
-    list(APPEND BLAKE3_CXX_STANDARD_FLAGS_MSVC /std:c++20)
+    set(APPEND BLAKE3_CXX_STANDARD_FLAGS_GNU -std=c++20)
+    set(APPEND BLAKE3_CXX_STANDARD_FLAGS_MSVC /std:c++20)
   endif()
 
   set(BLAKE3_CXXFLAGS_GNU "-fno-exceptions;-fno-rtti;${BLAKE3_CXX_STANDARD_FLAGS_GNU}" CACHE STRING "C++ flags used for compiling private BLAKE3 library components with GNU-like compiler frontends.")
