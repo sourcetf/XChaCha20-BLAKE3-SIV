@@ -59,7 +59,7 @@ acceptance routes, the A2′ key-guess route, and any primitive — no PRF or
 BLAKE3 formalization. The build patch (dropping two unused dune libraries) is
 documented there and touches no `.ec` file. No wire-format change.
 
-### Coq kernel checks for A4, Theorem 5 and the counter bound
+### Coq kernel checks for A4, Theorem 5, the counter bound and BLAKE3
 
 New `formal/` directory, checked by `coqc` (Coq 8.15 on the reference host; installed by the
 Formal workflow in CI) and run by `verify.sh` when `coqc` is on `PATH`:
@@ -76,6 +76,19 @@ Formal workflow in CI) and run by `verify.sh` when `coqc` is on `PATH`:
   the last counter `≤ u32::MAX`; `2^38 + 64` bytes need `2^32 + 1` blocks; the inner BLAKE3
   input `2^39 + 48` bytes stays within `2^29 + 1` chunks. The Rust `const` assertion and
   `tests/counter_range.rs` pin the implementation; this is the `∀L` statement they cannot make.
+* **`formal/Blake3.v`** — a computable model of BLAKE3 (the seven-round compression function,
+  the message permutation, the IV and flag words, chunking, the binary tree with its counter
+  offsets, and the extended root output) in `hash`, `keyed_hash` and `derive_key` modes. Words
+  are unbounded naturals with explicit 32-bit masking, so `vm_compute` executes it.
+* **`formal/Blake3Vectors.v`** — replays a subset of the **official BLAKE3 test vectors**
+  against that model in all three modes, checking all 131 output bytes per case; the subset
+  covers empty input, partial and full blocks, the two-block tail, a full chunk and the chunk
+  boundary. `vm_compute` evaluates the model, so a constant, schedule or tree-shape error fails
+  the kernel check. (The full 35-case set is replayed by `tools/ref_impl.py` and the Rust
+  tests.) The BLAKE3 PRF property itself remains assumption A3.
+* **`formal/Blake3Tree.v`** — the flag disjointness behind Lemma T: chunk-first, parent and
+  root compression points are pairwise distinct, and two parent calls share a point only in
+  their message block, i.e. through a chaining-value collision.
 
 `formal/README.md` states what these do **not** cover: the hybrid/DAE reduction's
 primitive conjectures and the Z3-owned finite/width-parametric case splits stay outside the

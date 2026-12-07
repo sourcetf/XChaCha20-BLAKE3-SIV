@@ -251,8 +251,8 @@ jobs:
           make -C formal clean
           make -C formal
           n="$(ls formal/*.vo | wc -l)"
-          if [ "$n" -ne 3 ]; then
-            echo "::error::expected 3 checked Coq files, found $n"
+          if [ "$n" -ne 6 ]; then
+            echo "::error::expected 6 checked Coq files, found $n"
             exit 1
           fi
 

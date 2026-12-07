@@ -1,5 +1,6 @@
 COQC ?= coqc
-VFILES := Encoding.v Commitment.v Counter.v
+# Order matters: Blake3Vectors and Blake3Tree Require Blake3.
+VFILES := Encoding.v Commitment.v Counter.v Blake3.v Blake3Vectors.v Blake3Tree.v
 VOS := $(VFILES:.v=.vo)
 
 all: $(VOS)

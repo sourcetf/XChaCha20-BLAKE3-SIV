@@ -381,15 +381,16 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   fi
 
   # The Coq kernel checks in formal/ are independent of Z3: A4's list algebra,
-  # the abstract structural lemma of Theorem 5, and the counter bounds for every
-  # length up to the limit (the fixed-size tests cannot quantify over lengths).
-  # They run whenever coqc is on PATH; the Formal workflow installs Coq, so the
-  # skip below cannot hide there.
+  # the abstract structural lemma of Theorem 5, the counter bounds for every
+  # length up to the limit (the fixed-size tests cannot quantify over lengths),
+  # a computable BLAKE3 model replayed against the official test vectors, and
+  # the flag disjointness of Lemma T.  They run whenever coqc is on PATH; the
+  # Formal workflow installs Coq, so the skip below cannot hide there.
   if command -v coqc >/dev/null 2>&1; then
     make -s -C formal clean
     make -s -C formal
   else
-    skip "Coq kernel checks" "coqc is not installed; formal/Encoding.v, Commitment.v and Counter.v did not run. The Formal workflow installs Coq, so CI still checks them."
+    skip "Coq kernel checks" "coqc is not installed; formal/{Encoding,Commitment,Counter,Blake3,Blake3Vectors,Blake3Tree}.v did not run. The Formal workflow installs Coq, so CI still checks them."
   fi
 
   # The EasyCrypt game proofs in formal/easycrypt/ cover the mode-level steps:
