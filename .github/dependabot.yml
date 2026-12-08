@@ -88,6 +88,15 @@ updates:
       # commit where the numbers are re-measured anyway.
       - dependency-name: chacha20poly1305
       - dependency-name: aead
+      # `chacha20` is the direct dev edge that makes the v0.4/v0.5/v0.6 reference
+      # models independent of this crate's keystream code. It must stay on the
+      # version `chacha20poly1305` resolves (0.9), for the same reason those two
+      # move together: 0.10 changes the API (`chacha20::cipher` and `ChaCha20`
+      # are gone), and a lone 0.10 edge would either fail to compile the tests or
+      # pull a second major version into the graph. Dependabot PR #30 measured
+      # this: 20 CI checks failed with `E0432: unresolved import chacha20::cipher`.
+      # The migration rides with the chacha20poly1305/aead pair, not before it.
+      - dependency-name: chacha20
       # `proptest 1.12.0` declares `rust-version = "1.88"` while this crate declares 1.85, so
       # the bump cannot be built on the MSRV the CI job pins — and that job is what rejected
       # the group PR carrying it. Measured: `cargo +1.85.0 check --all-targets --locked` on
