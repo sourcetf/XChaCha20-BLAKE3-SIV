@@ -312,7 +312,12 @@ quarter round with two message-word injections and a different permutation, so t
 relatives rather than independent bets, and a general break of the ARX round would reach
 both halves. That is a property of every XChaCha20 + BLAKE3 combination and not of this
 one, and it is why §2.1's assumption table names the three PRF conjectures explicitly
-instead of leaning on the primitives' standing. A second *implementation* — `ultra`'s
+instead of leaning on the primitives' standing. **A conjecture cannot be proved here, so the
+document says exactly what backs it**: a fully proved conditional theorem, an antecedent
+stated at the construction's actual call sites, the specification itself machine-checked
+against the official vectors, and an external standing that is cited rather than claimed —
+with the per-assumption blast radius of a break written out in advance (§2.4 and §6). A second
+*implementation* — `ultra`'s
 witness — is not a hedge against any of this: it defends against faults in this crate's
 code, not against cryptanalysis of the primitives (see "What the witness is").
 

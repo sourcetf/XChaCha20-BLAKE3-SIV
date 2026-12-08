@@ -895,6 +895,58 @@ of its own — with each row shown to be pulling its own weight rather than rest
 neighbour. (Through `v0.2` the sentence read "the composition adds L3.6 and *only* L3.6"; `v0.3`
 removed L3.6, and the rows above are kept, marked, because they are the argument for the change.)
 
+### 2.4 What "a conjecture we cannot prove" is backed by
+
+A PRF statement about ChaCha20 or BLAKE3 is not a theorem anyone can prove today — it is an
+open problem in cryptanalysis, and a document that claimed to prove it would be lying. So the
+argument is not "we proved A1–A3". It is a **conditional theorem plus four independent layers of
+evidence about the antecedent**, and the point of this subsection is to say exactly which layer
+supports which claim, so that a reader can judge the whole thing rather than take "assumed" on
+faith.
+
+1. **The conditional statement is proved, in full.** Everything downstream of the primitives is
+   a theorem with explicit constants: *if* A1–A3, A2′/A3′ and A6 hold as stated, *then* the
+   bounds of §3–§4 hold — and the mode-level steps, the union and birthday counting, and the
+   target reductions are not only derived but machine-checked (`formal/easycrypt/`,
+   `formal/*.v`). The logic has no gap the reader has to fill. What is conditional is only the
+   antecedent.
+
+2. **The antecedent is stated as a game, at the exact points the construction uses.** "BLAKE3 is
+   a PRF" would be both too strong and too vague to audit; §2 instead names the output length,
+   the call sites, the distinct-point condition and the tweak set, and `tools/reachable_tweaks.py`
+   re-derives those scopes from the source so the assumption cannot silently widen. A smaller
+   statement is a weaker thing to have to believe — that is the first line of defence, and it is
+   why the assumption list shrank over the revisions (L3.6 removed, A3′ narrowed to the 512-bit
+   pair, the `O`-instance scoped to different-`enc_seed` pairs) instead of growing.
+
+3. **The specification the assumption is *about* is machine-checked.** A3 is a claim about
+   BLAKE3-as-specified; if this repository's BLAKE3 were not the specified function, the
+   assumption would be about the wrong object. `formal/Blake3.v` is an executable model of the
+   compression function, chunking, tree and extended output, `formal/Blake3Vectors.v` replays the
+   official vectors against it in the kernel, `formal/Blake3Struct.v` proves the widths, and the
+   Rust implementation is tied to the same vectors by the differential suite and the `ultra`
+   witness. So the chain "assumption → specification → this crate's bytes" is closed at both
+   ends; only the cryptanalytic middle is a conjecture. (The same closure exists for ChaCha20
+   through the RFC 8439 and XChaCha vectors.)
+
+4. **The antecedent is the standard one, and its standing is external evidence.** A1/A2 are the
+   assumptions every XChaCha20 deployment already makes; A3 is the keyed mode of a NIST-adjacent,
+   widely deployed hash. The evidence for them is not this document's — it is the published
+   cryptanalysis, the absence of a full-round distinguisher, and the breadth of deployment — and
+   the honest move is to point at that body of work rather than to manufacture a local "proof".
+   §2.1's reduction and §5.3's reduced-round experiment are the two things this repository *can*
+   add: a check that the primitives' use composes (reduction), and a check that the falsifiers
+   would see structure if it were there at the round counts used (the positive controls fire, the
+   production counts read random). Neither is evidence that full-round BLAKE3 is a PRF; both are
+   evidence that the argument around it is not blind.
+
+What none of this buys: **a proof.** If BLAKE3's keyed mode falls, §6 says exactly which claims
+fall with it (forgery, MRAE, per-tag separation) and which survive (the commitment games, which
+need only collision resistance). That split — assumption-by-assumption blast radius, stated in
+advance — is the concrete meaning of "we cannot prove it, so here is precisely what we are
+betting on and what a loss would cost." A document that instead said "BLAKE3 is secure" and left
+it there would be making the same bet without publishing the odds.
+
 ---
 
 ## 3. What follows
