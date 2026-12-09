@@ -33,10 +33,11 @@ if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
 fi
 $SUDO apt-get update
-# `curl` and `ca-certificates` are present on the hosted runner image but not in
-# a bare `ubuntu:22.04` container, and the fetches below need them.
+# `curl`, `ca-certificates` and `python3` are present on the hosted runner image
+# but not in a bare `ubuntu:22.04` container, and the fetches and the source
+# patch below need them.
 $SUDO apt-get install -y --no-install-recommends \
-  curl ca-certificates \
+  curl ca-certificates python3 \
   ocaml ocaml-findlib dune menhir libmenhir-ocaml-dev \
   libzarith-ocaml-dev libbatteries-ocaml-dev libyojson-ocaml-dev \
   libinifiles-ocaml-dev libpcre-ocaml-dev libzip-ocaml-dev \
