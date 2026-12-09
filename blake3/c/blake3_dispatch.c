@@ -173,7 +173,9 @@ void blake3_compress_in_place(uint32_t cv[8],
   const enum cpu_feature features = get_cpu_features();
   MAYBE_UNUSED(features);
 #if !defined(BLAKE3_NO_AVX512)
-  if (features & AVX512VL) {
+  /* The AVX-512 kernels need both AVX512F and AVX512VL, as hash_many already
+     requires. */
+  if ((features & (AVX512F|AVX512VL)) == (AVX512F|AVX512VL)) {
     blake3_compress_in_place_avx512(cv, block, block_len, counter, flags);
     return;
   }
@@ -202,7 +204,8 @@ void blake3_compress_xof(const uint32_t cv[8],
   const enum cpu_feature features = get_cpu_features();
   MAYBE_UNUSED(features);
 #if !defined(BLAKE3_NO_AVX512)
-  if (features & AVX512VL) {
+  /* As above: both AVX512F and AVX512VL are required. */
+  if ((features & (AVX512F|AVX512VL)) == (AVX512F|AVX512VL)) {
     blake3_compress_xof_avx512(cv, block, block_len, counter, flags, out);
     return;
   }
@@ -236,7 +239,8 @@ void blake3_xof_many(const uint32_t cv[8],
   const enum cpu_feature features = get_cpu_features();
   MAYBE_UNUSED(features);
 #if !defined(_WIN32) && !defined(__CYGWIN__) && !defined(BLAKE3_NO_AVX512)
-  if (features & AVX512VL) {
+  /* As above: both AVX512F and AVX512VL are required. */
+  if ((features & (AVX512F|AVX512VL)) == (AVX512F|AVX512VL)) {
     blake3_xof_many_avx512(cv, block, block_len, counter, flags, out, outblocks);
     return;
   }

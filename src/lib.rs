@@ -489,12 +489,13 @@ pub const NONCE_LEN: usize = 24;
 /// Domain-separation constant placed in the first 4 bytes of the 12-byte
 /// ChaCha20 **nonce** of the subkey-derivation block; the counter stays 0.
 ///
-/// Those are exactly the bytes XChaCha20 and XChaCha20-Poly1305 leave as NUL
-/// padding when they extend a nonce.  If this crate did the same, then for the
-/// same `(key, nonce)` it would derive **identical per-message key material** to
-/// XChaCha20-Poly1305, so a protocol that mixed the two schemes would be reusing
-/// keys across them.  A non-zero constant makes that collide only with
-/// negligible probability.
+/// XChaCha20 and XChaCha20-Poly1305 build that 12-byte nonce as `N₂ ‖ 0x00000000`,
+/// i.e. they leave the **last** 4 bytes as NUL padding. If this crate did the same,
+/// then for the same `(key, nonce)` it would derive **identical per-message key
+/// material** to XChaCha20-Poly1305, so a protocol that mixed the two schemes
+/// would be reusing keys across them. Putting a non-zero constant in the *first*
+/// 4 bytes makes all 12 bytes differ from XChaCha20's, so such a collision needs
+/// the subkey itself to collide.
 ///
 /// (Note the placement is in the *nonce*, not the counter.  The counter slot has
 /// its own job here — 0 for the key-material block, 1 for the encryption seed — so

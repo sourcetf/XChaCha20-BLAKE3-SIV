@@ -412,9 +412,11 @@ if [ "$KANI_ONLY" -eq 0 ]; then
 
   step "2. formatting and lints"
   cargo fmt --all --check
-  # The vendored fork is excluded from the workspace (Cargo.toml), so `--all` does
-  # not reach it; CI formats it separately and `--deep` must check the same set.
+  # The vendored fork and the fuzz crate are excluded from the workspace
+  # (Cargo.toml), so `--all` does not reach them; CI formats them separately and
+  # `--deep` must check the same set.
   cargo fmt --manifest-path blake3/Cargo.toml -- --check
+  cargo fmt --manifest-path fuzz/Cargo.toml -- --check
   cargo clippy --locked --all-targets -- -D warnings
   # The `rng` feature adds a public module and a dependency; lint it too, or a
   # warning there would only surface once someone enabled the feature.

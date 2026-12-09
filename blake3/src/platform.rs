@@ -144,9 +144,21 @@ impl Platform {
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
+            PlatformKind::SSE41 => unsafe {
                 crate::sse41::compress_in_place(cv, block, block_len, counter, flags)
             },
+            // `Platform::avx2()` checks only AVX2, and this single-block path uses
+            // the SSE4.1 kernel, so an explicit `Platform::avx2()` on a CPU without
+            // SSE4.1 would execute an unsupported instruction. The fallback keeps the
+            // safe API's invariant; on every real AVX2 CPU the SSE4.1 path is taken.
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            PlatformKind::AVX2 => {
+                if sse41_detected() {
+                    unsafe { crate::sse41::compress_in_place(cv, block, block_len, counter, flags) }
+                } else {
+                    portable::compress_in_place(cv, block, block_len, counter, flags)
+                }
+            }
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -180,9 +192,18 @@ impl Platform {
             },
             // Safe because detect() checked for platform support.
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            PlatformKind::SSE41 | PlatformKind::AVX2 => unsafe {
+            PlatformKind::SSE41 => unsafe {
                 crate::sse41::compress_xof(cv, block, block_len, counter, flags)
             },
+            // See `compress_in_place`: `Platform::avx2()` does not imply SSE4.1.
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            PlatformKind::AVX2 => {
+                if sse41_detected() {
+                    unsafe { crate::sse41::compress_xof(cv, block, block_len, counter, flags) }
+                } else {
+                    portable::compress_xof(cv, block, block_len, counter, flags)
+                }
+            }
             // Safe because detect() checked for platform support.
             #[cfg(blake3_avx512_ffi)]
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -604,7 +625,9 @@ impl Platform {
             }
             return;
         }
-        debug_assert_eq!(0, out.len() % BLOCK_LEN, "whole blocks only");
+        // Reaching here means `out.len() % BLOCK_LEN == 0` (the prefix branch above
+        // returns for every other length), so the whole-block invariant holds by
+        // construction; an assert here could never fire.
         if out.is_empty() {
             // The current assembly implementation always outputs at least 1 block.
             return;

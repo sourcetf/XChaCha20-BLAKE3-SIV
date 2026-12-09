@@ -25,8 +25,15 @@ WORK="${EASYCRYPT_BUILD_DIR:-$HOME/easycrypt-build}"
 mkdir -p "$WORK"
 
 export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
+# `sudo` is absent when this runs inside a container as root (the Formal workflow
+# does that to keep the Ubuntu 22.04 toolchain on a newer runner image), so make
+# the privilege wrapper optional.
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+  SUDO="sudo"
+fi
+$SUDO apt-get update
+$SUDO apt-get install -y --no-install-recommends \
   ocaml ocaml-findlib dune menhir libmenhir-ocaml-dev \
   libzarith-ocaml-dev libbatteries-ocaml-dev libyojson-ocaml-dev \
   libinifiles-ocaml-dev libpcre-ocaml-dev libzip-ocaml-dev \
@@ -56,8 +63,8 @@ if ! command -v why3 >/dev/null 2>&1; then
   autoconf
   ./configure --prefix=/usr/local
   make -j"$(nproc)"
-  sudo make install
-  sudo make install-lib
+  $SUDO make install
+  $SUDO make install-lib
   cd "$WORK"
 fi
 

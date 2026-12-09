@@ -72,7 +72,9 @@ if(BLAKE3_SIMD_TYPE STREQUAL "amd64-asm")
       endif()
     endif()
   endif()
-  target_sources(blake3-testing PRIVATE ${BLAKE3_AMD64_ASM_SOURCES})
+  # The BLAKE3_NO_* switches must reach the test library, so use the list built
+  # above rather than the unfiltered one from CMakeLists.txt.
+  target_sources(blake3-testing PRIVATE ${BLAKE3_TESTING_AMD64_ASM_SOURCES})
 elseif(BLAKE3_SIMD_TYPE STREQUAL "x86-intrinsics")
   # Conditionally add amd64 C files to `blake3-testing` sources
   if (NOT DEFINED BLAKE3_CFLAGS_SSE2
@@ -146,20 +148,26 @@ if(BLAKE3_COMPILE_DEFINITIONS)
 endif()
 
 get_target_property(BLAKE3_COMPILE_OPTIONS blake3 COMPILE_OPTIONS)
-if(BLAKE3_COMPILE_OPTIONS)
-  target_compile_options(blake3-testing PRIVATE
-    ${BLAKE3_COMPILE_OPTIONS}
-    -O3
-    -Wall
-    -Wextra
-    -pedantic
-    -fstack-protector-strong
-    -D_FORTIFY_SOURCE=2
-    -fPIE
-    -fvisibility=hidden
-    -fsanitize=address,undefined
-  )
+# An unset property comes back as `<name>-NOTFOUND`, and `if(<name>)` is false for
+# it -- so the guard this block used to have silently skipped the sanitizers and
+# hardening flags whenever the blake3 target had no COMPILE_OPTIONS of its own,
+# which is the default. Apply the flags unconditionally and only propagate the
+# inherited options when there are any.
+if(NOT BLAKE3_COMPILE_OPTIONS)
+  set(BLAKE3_COMPILE_OPTIONS "")
 endif()
+target_compile_options(blake3-testing PRIVATE
+  ${BLAKE3_COMPILE_OPTIONS}
+  -O3
+  -Wall
+  -Wextra
+  -pedantic
+  -fstack-protector-strong
+  -D_FORTIFY_SOURCE=2
+  -fPIE
+  -fvisibility=hidden
+  -fsanitize=address,undefined
+)
 
 get_target_property(BLAKE3_INCLUDE_DIRECTORIES blake3 INCLUDE_DIRECTORIES)
 if(BLAKE3_INCLUDE_DIRECTORIES)
@@ -175,14 +183,15 @@ if(BLAKE3_LINK_LIBRARIES)
 endif()
 
 get_target_property(BLAKE3_LINK_OPTIONS blake3 LINK_OPTIONS)
-if(BLAKE3_LINK_OPTIONS)
-  target_link_options(blake3-testing PRIVATE
-    ${BLAKE3_LINK_OPTIONS}
-    -fsanitize=address,undefined
-    -pie
-    -Wl,-z,relro,-z,now
-  )
+if(NOT BLAKE3_LINK_OPTIONS)
+  set(BLAKE3_LINK_OPTIONS "")
 endif()
+target_link_options(blake3-testing PRIVATE
+  ${BLAKE3_LINK_OPTIONS}
+  -fsanitize=address,undefined
+  -pie
+  -Wl,-z,relro,-z,now
+)
 
 # test asm target
 add_executable(blake3-asm-test

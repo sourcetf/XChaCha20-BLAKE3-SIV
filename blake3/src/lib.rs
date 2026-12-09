@@ -720,7 +720,7 @@ fn compress_chunks_parallel(
     // chunk (meaning the empty message) is a different codepath.
     let chunks_so_far = chunks_array.len();
     if !chunks_exact.remainder().is_empty() {
-        let counter = chunk_counter + chunks_so_far as u64;
+        let counter = chunk_counter.wrapping_add(chunks_so_far as u64);
         let mut chunk_state = ChunkState::new(key, counter, flags, platform);
         chunk_state.update(chunks_exact.remainder());
         *<&mut [u8; OUT_LEN]>::try_from(&mut out[chunks_so_far * OUT_LEN..][..OUT_LEN]).unwrap() =
@@ -814,7 +814,7 @@ fn compress_subtree_wide<J: join::Join>(
     // of 3 or something, we'll need a more complicated strategy.)
     debug_assert_eq!(platform.simd_degree().count_ones(), 1, "power of 2");
     let (left, right) = input.split_at(hazmat::left_subtree_len(input.len() as u64) as usize);
-    let right_chunk_counter = chunk_counter + (left.len() / CHUNK_LEN) as u64;
+    let right_chunk_counter = chunk_counter.wrapping_add((left.len() / CHUNK_LEN) as u64);
 
     // Make space for the child outputs. Here we use MAX_SIMD_DEGREE_OR_2 to
     // account for the special case of returning 2 outputs when the SIMD degree
@@ -1274,7 +1274,7 @@ impl Hasher {
                 self.push_cv(&chunk_cv, self.chunk_state.chunk_counter);
                 self.chunk_state = ChunkState::new(
                     &self.key,
-                    self.chunk_state.chunk_counter + 1,
+                    self.chunk_state.chunk_counter.wrapping_add(1),
                     self.chunk_state.flags,
                     self.chunk_state.platform,
                 );

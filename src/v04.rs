@@ -49,8 +49,10 @@
 //! `ultra` witness is deliberately not wired here: the witness's independent
 //! implementation is written against the v0.3 derivation, and adding a second
 //! v0.4 witness is a separate piece of work rather than a silent partial claim.
-//! The in-place and bounded entry points are likewise not duplicated in this
-//! module; the v0.3 ones remain the defaults.
+//! The in-place entry point is not duplicated here; the v0.3 one remains the
+//! default. The bounded entry points (`decrypt_bounded`, `decrypt_bounded_with_aad`)
+//! are provided, so a v0.4 caller can cap the plaintext allocation before it is
+//! made rather than relying on the 2^38 message bound alone.
 //!
 //! The tags and ciphertexts are **not** interchangeable with v0.3 for the same
 //! `(K, N, A, M)`: the derived material differs. The lengths are unchanged.
@@ -177,6 +179,13 @@ pub fn decrypt(
 
     let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);
 
+    // `dual-mac`: an independent recomputation that must agree with both the
+    // computed tag and the received one, so a fault that pins the first
+    // derivation to a constant cannot satisfy both gates at once. Same measure
+    // as the default API's `decrypt`.
+    #[cfg(feature = "dual-mac")]
+    let mut recomputed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);
+
     #[cfg(feature = "hardened")]
     let gates = {
         let first = computed_tag.ct_eq(tag) & tag.ct_eq(&computed_tag);
@@ -188,7 +197,11 @@ pub fn decrypt(
         // SAFETY: as above, for the caller's reference: `tag` is a live `&[u8;
         // TAG_LEN]` and this only reads through it, so aliasing rules hold.
         let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
-        let second = crate::second_gate_comparison(&computed_tag_copy, &tag_copy);
+        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy);
+        #[cfg(feature = "dual-mac")]
+        let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
+        #[cfg(not(feature = "dual-mac"))]
+        let second = gate_pair;
         zeroize_array(&mut computed_tag_copy);
         zeroize_array(&mut tag_copy);
         (first, second)
@@ -202,6 +215,8 @@ pub fn decrypt(
     zeroize_array(&mut enc_key);
     zeroize_array(&mut enc_nonce);
     zeroize_array(&mut computed_tag);
+    #[cfg(feature = "dual-mac")]
+    crate::zeroize_array(&mut recomputed_tag);
 
     crate::scrub_stack();
 
@@ -225,6 +240,39 @@ pub fn decrypt(
     Ok(Plaintext(plaintext))
 }
 
+/// [`decrypt`] with an allocation bound checked before the buffer is allocated.
+#[must_use = "the returned plaintext must be handled"]
+pub fn decrypt_bounded(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+    max_len: usize,
+) -> Result<Plaintext, Error> {
+    if ciphertext.len() > max_len {
+        return Err(Error::MessageTooLong);
+    }
+    decrypt(key, nonce, aad, ciphertext, tag)
+}
+
+/// [`decrypt_bounded`] with a separate AAD limit, both checked before allocation.
+#[must_use = "the returned plaintext must be handled"]
+pub fn decrypt_bounded_with_aad(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+    max_len: usize,
+    max_aad: usize,
+) -> Result<Plaintext, Error> {
+    if aad.len() > max_aad {
+        return Err(Error::AadTooLong);
+    }
+    decrypt_bounded(key, nonce, aad, ciphertext, tag, max_len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,10 +291,9 @@ mod tests {
         let manual = crate::derive_tag(&k_in, &k_out, &nonce, aad, &[]);
         let (ct, tag) = encrypt(&key, &nonce, aad, &[]).unwrap();
         assert!(ct.is_empty());
+        // The tag is the pair-only derivation: if v0.4 ever bound `enc_seed` into
+        // the tag, this would no longer equal `derive_tag(k_in, k_out, ...)`.
         assert_eq!(tag, manual);
-        let mut other_seed = seed;
-        other_seed[0] ^= 1;
-        assert_ne!(seed, other_seed);
     }
 
     #[test]

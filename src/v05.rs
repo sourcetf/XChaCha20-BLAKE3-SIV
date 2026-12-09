@@ -273,6 +273,13 @@ pub fn decrypt(
 
     let mut computed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, &plaintext);
 
+    // `dual-mac`: an independent recomputation that must agree with both the
+    // computed tag and the received one, so a fault that pins the first
+    // derivation to a constant cannot satisfy both gates at once. Same measure
+    // as the default API's `decrypt`.
+    #[cfg(feature = "dual-mac")]
+    let mut recomputed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, &plaintext);
+
     #[cfg(feature = "ultra")]
     let witness_ok: subtle::Choice = {
         let mut witness_tag =
@@ -297,7 +304,11 @@ pub fn decrypt(
         // SAFETY: as above, for the caller's reference: `tag` is a live `&[u8;
         // TAG_LEN]` and this only reads through it, so aliasing rules hold.
         let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
-        let second = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+        #[cfg(feature = "dual-mac")]
+        let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
+        #[cfg(not(feature = "dual-mac"))]
+        let second = gate_pair;
         zeroize_array(&mut computed_tag_copy);
         zeroize_array(&mut tag_copy);
         (first, second)
@@ -311,6 +322,8 @@ pub fn decrypt(
     zeroize_array(&mut enc_key);
     zeroize_array(&mut enc_nonce);
     zeroize_array(&mut computed_tag);
+    #[cfg(feature = "dual-mac")]
+    crate::zeroize_array(&mut recomputed_tag);
 
     crate::scrub_stack();
 
@@ -383,6 +396,11 @@ pub fn decrypt_in_place_detached(
 
     let mut computed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, buffer);
 
+    // `dual-mac`: as in `decrypt`, an independent recomputation that must agree
+    // with both the computed tag and the received one.
+    #[cfg(feature = "dual-mac")]
+    let mut recomputed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, buffer);
+
     #[cfg(feature = "ultra")]
     let witness_ok: subtle::Choice = {
         let mut witness_tag = crate::witness::decrypt_v05(
@@ -396,6 +414,9 @@ pub fn decrypt_in_place_detached(
         let agree = witness_tag.ct_eq(&computed_tag) & witness_plaintext.ct_eq(buffer);
         crate::zeroize_array(&mut witness_tag);
         crate::zeroize_slice(&mut witness_plaintext);
+        // `witness_ciphertext` is a copy of the caller's *public* ciphertext; it
+        // is wiped with the rest for uniformity, as the default API does.
+        crate::zeroize_slice(&mut witness_ciphertext);
         agree
     };
     #[cfg(all(not(feature = "ultra"), feature = "hardened"))]
@@ -408,7 +429,11 @@ pub fn decrypt_in_place_detached(
         let mut computed_tag_copy = unsafe { core::ptr::read_volatile(&computed_tag) };
         // SAFETY: as in `decrypt`.
         let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
-        let second = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+        #[cfg(feature = "dual-mac")]
+        let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
+        #[cfg(not(feature = "dual-mac"))]
+        let second = gate_pair;
         zeroize_array(&mut computed_tag_copy);
         zeroize_array(&mut tag_copy);
         (first, second)
@@ -422,6 +447,8 @@ pub fn decrypt_in_place_detached(
     zeroize_array(&mut enc_key);
     zeroize_array(&mut enc_nonce);
     zeroize_array(&mut computed_tag);
+    #[cfg(feature = "dual-mac")]
+    crate::zeroize_array(&mut recomputed_tag);
     crate::scrub_stack();
 
     let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);

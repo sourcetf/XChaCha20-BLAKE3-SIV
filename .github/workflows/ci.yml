@@ -90,7 +90,10 @@ jobs:
       - name: cargo fmt
         run: |
           cargo fmt --all --check
+          # The vendored fork and the fuzz crate are excluded from the root
+          # workspace, so `--all` does not reach them.
           cargo fmt --manifest-path blake3/Cargo.toml -- --check
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
 
       # Both feature sets: `rng` gates a public module, so a warning there
       # would otherwise only surface once someone enabled the feature.
@@ -975,7 +978,7 @@ jobs:
           python-version: "3.x"
 
       - name: install the blake3 module and Z3
-        run: python3 -m pip install --quiet "blake3==1.0.11" "z3-solver"
+        run: python3 -m pip install --quiet "blake3==1.0.11" "z3-solver==5.5.0.0"
 
       # The reference implementation self-checks against the published RFC 8439,
       # HChaCha20 and c2sp.org vectors before it emits anything, so a failure

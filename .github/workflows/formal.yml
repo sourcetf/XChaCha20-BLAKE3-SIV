@@ -258,11 +258,15 @@ jobs:
 
   # The mode-level game proofs. The script pins EasyCrypt r2022.04 and Why3
   # 1.4.0 (the release's dependency range), builds them from checksummed
-  # archives, and checks the .ec files. ubuntu-22.04 matches the OCaml
-  # 4.13 / dune 2.9 pairing the proofs were developed against.
+  # archives, and checks the .ec files. The pairing the proofs were developed
+  # against is Ubuntu 22.04's OCaml 4.13 / dune 2.9, so that is the *container*;
+  # the runner is ubuntu-latest because the hosted `ubuntu-22.04` label is
+  # deprecated, and once it is removed this job cannot be scheduled at all --
+  # which blocks every release, since ci.yml polls this workflow for success.
   easycrypt:
     name: EasyCrypt game proofs
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -92,6 +92,20 @@ def main():
                 "derive_key_xof({}): {} != {}".format(
                     input_len, expected_derive_key_xof, line)
 
+        # Exercise the XOF at several output lengths. Every vector's extended
+        # output is 131 bytes, so the runs above only ever ask
+        # `blake3_xof_many` for outblocks == 2; these lengths also reach
+        # outblocks 0 (the zero-block early return), 1 (the single-block path)
+        # and the partial-block prefix copy. The XOF stream is prefix-consistent,
+        # so a shorter length must be a prefix of the vector's output.
+        for length in (0, 1, 63, 64, 65, 128, 131):
+            expected_prefix = expected_hash_xof[:2 * length]
+            test_prefix = run_blake3(["--length", str(length)], input)
+            for line in test_prefix.splitlines():
+                assert expected_prefix == line, \
+                    "hash_xof_prefix({}, {}): {} != {}".format(
+                        input_len, length, expected_prefix, line)
+
 
 if __name__ == "__main__":
     main()

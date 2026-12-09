@@ -864,6 +864,9 @@ jobs:
         if: always()
         with:
           name: sweep-shard-${{ matrix.shard }}
+          # A retry of the same run re-uploads the same name; v4 rejects a
+          # second upload with 409 unless it is allowed to overwrite.
+          overwrite: true
           path: ${{ runner.temp }}/sweep-shard-${{ matrix.shard }}.json
 
   # The bit-flip model over the same region, split the same twenty ways. It is eight times
@@ -916,6 +919,9 @@ jobs:
         if: always()
         with:
           name: sweep-bits-shard-${{ matrix.shard }}
+          # A retry of the same run re-uploads the same name; v4 rejects a
+          # second upload with 409 unless it is allowed to overwrite.
+          overwrite: true
           path: ${{ runner.temp }}/sweep-bits-shard-${{ matrix.shard }}.json
 
   wide-verdict:
