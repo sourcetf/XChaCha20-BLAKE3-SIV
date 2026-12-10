@@ -926,6 +926,99 @@ pub fn encrypt_tag(
     t
 }
 
+// ── v0.4: direct material, pair-only tag ─────────────────────────────────
+//
+// v0.4 derives the three material values exactly as v0.5 does (three
+// domain-separated keyed-BLAKE3 calls) but its tag is the v0.3 two-level tag:
+// `B3(k_out, DOM_TAG ‖ X)`, with no `enc_seed` in the outer input. The domain
+// literals are duplicated here for the same reason the v0.5/v0.6 ones are --
+// the witness shares the specification, not the crate's code -- and the unit
+// test below asserts they equal v0.4's public constants.
+
+#[cfg(feature = "v04")]
+const V04_DOM_KIN: [u8; 8] = *b"XSIV-KIN";
+#[cfg(feature = "v04")]
+const V04_DOM_KOUT: [u8; 8] = *b"XSIV-KOU";
+#[cfg(feature = "v04")]
+const V04_DOM_SEED: [u8; 8] = *b"XSIV-SED";
+
+/// v0.4 material: `k_in`, `k_out`, `enc_seed` from three keyed-BLAKE3 calls.
+#[cfg(feature = "v04")]
+fn material_v04(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    k_in: &mut [u8; 32],
+    k_out: &mut [u8; 32],
+    enc_seed: &mut [u8; 32],
+) {
+    let mut input = [0u8; 8 + NONCE_LEN];
+    input[8..].copy_from_slice(nonce);
+
+    input[0..8].copy_from_slice(&V04_DOM_KIN);
+    keyed_xof(key, &[&input], k_in);
+    input[0..8].copy_from_slice(&V04_DOM_KOUT);
+    keyed_xof(key, &[&input], k_out);
+    input[0..8].copy_from_slice(&V04_DOM_SEED);
+    keyed_xof(key, &[&input], enc_seed);
+
+    wipe(&mut input);
+}
+
+/// The whole v0.4 decryption, independently: writes the plaintext into
+/// `plaintext` and returns the recomputed tag.
+#[cfg(feature = "v04")]
+pub fn decrypt_v04(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    received_tag: &[u8; TAG_LEN],
+    plaintext: &mut [u8],
+) -> [u8; TAG_LEN] {
+    assert_eq!(
+        plaintext.len(),
+        ciphertext.len(),
+        "witness: the output buffer must be the length of the ciphertext"
+    );
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v04(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, received_tag, &mut enc_key, &mut enc_nonce);
+
+    keystream_xor(&enc_key, 0, &enc_nonce, ciphertext, plaintext);
+
+    // v0.4's tag is the v0.3 two-level tag: no `enc_seed` in the outer input.
+    let recomputed = tag(&k_in, &k_out, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
+    recomputed
+}
+
+/// The v0.4 tag the *encryption* side would produce, independently.
+#[cfg(feature = "v04")]
+pub fn encrypt_tag_v04(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> [u8; TAG_LEN] {
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    material_v04(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let t = tag(&k_in, &k_out, nonce, aad, plaintext);
+    wipe(&mut k_in);
+    wipe(&mut k_out);
+    wipe(&mut enc_seed);
+    t
+}
+
 // ── v0.5: direct material + seed-bound tag ───────────────────────────────
 //
 // The witness's v0.3 `material` runs HChaCha20 and two ChaCha20 blocks. v0.5
@@ -1182,6 +1275,14 @@ mod tests {
     /// the specification, and the one permitted `use crate::…` is the v0.3 set), so
     /// pin them to the public v0.5 constants. This test is inside the module body
     /// `tests/ultra.rs` strips when it checks that the witness reaches no crate code.
+    #[cfg(feature = "v04")]
+    #[test]
+    fn v04_domains_match_the_public_constants() {
+        assert_eq!(V04_DOM_KIN, crate::v04::DOM_KIN);
+        assert_eq!(V04_DOM_KOUT, crate::v04::DOM_KOUT);
+        assert_eq!(V04_DOM_SEED, crate::v04::DOM_SEED);
+    }
+
     #[cfg(feature = "v05")]
     #[test]
     fn v05_domains_match_the_public_constants() {

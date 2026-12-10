@@ -4729,7 +4729,10 @@ fn witness_wipe_sites_are_pinned() {
     let lines = wipe_call_lines(include_str!("../src/witness.rs"));
     assert_eq!(
         lines.len(),
-        64,
+        // 64 until the v0.4 witness (`material_v04`, `decrypt_v04`, `encrypt_tag_v04`)
+        // was added: one wipe in the material call, five in `decrypt_v04` and three in
+        // `encrypt_tag_v04`.
+        73,
         "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 64 this count \
          pins: a deleted witness wipe would leave derived material in the frames it runs \
          in, and no other guard counts these (the table in \
@@ -5785,6 +5788,7 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         // The same in `src/witness.rs`, which has its own spellings.
         "witness::decrypt",
         "material",
+        "material_v04",
         "material_v05",
         "material_v06",
         "enc_material",

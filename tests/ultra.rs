@@ -864,6 +864,45 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
         );
     }
 
+    // The same guard for the opt-in revisions: their witness call sites are pinned per
+    // file, so a deleted cross-check in `v04`/`v05`/`v06` cannot hide behind the
+    // `src/lib.rs` scan. (`v0.4` has no in-place entry points; `v0.5`/`v0.6` do, and
+    // their in-place *encrypt* deliberately carries no witness, exactly as the default
+    // one does.)
+    for (path, src, entries) in [
+        (
+            "../src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+            &["pub fn decrypt(", "pub fn encrypt("][..],
+        ),
+        (
+            "../src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+            &[
+                "pub fn decrypt(",
+                "pub fn decrypt_in_place_detached(",
+                "pub fn encrypt(",
+            ][..],
+        ),
+        (
+            "../src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+            &[
+                "pub fn decrypt(",
+                "pub fn decrypt_in_place_detached(",
+                "pub fn encrypt(",
+            ][..],
+        ),
+    ] {
+        for entry in entries {
+            let b = body_of(&src, entry);
+            assert!(
+                b.contains("witness::"),
+                "{path}: {entry} must cross-check with the witness under ultra"
+            );
+        }
+    }
+
     let in_place_encrypt = body_of(&body, "pub fn encrypt_in_place_detached(");
     assert!(
         !in_place_encrypt.contains("witness::"),

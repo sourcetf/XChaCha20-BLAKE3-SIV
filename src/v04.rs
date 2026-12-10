@@ -46,13 +46,14 @@
 //!
 //! The allocating [`encrypt`] and [`decrypt`] entry points are provided, with the
 //! same fail-closed two-gate decision as the default API under `hardened`. The
-//! `ultra` witness is deliberately not wired here: the witness's independent
-//! implementation is written against the v0.3 derivation, and adding a second
-//! v0.4 witness is a separate piece of work rather than a silent partial claim.
-//! The in-place entry point is not duplicated here; the v0.3 one remains the
-//! default. The bounded entry points (`decrypt_bounded`, `decrypt_bounded_with_aad`)
-//! are provided, so a v0.4 caller can cap the plaintext allocation before it is
-//! made rather than relying on the 2^38 message bound alone.
+//! `ultra` witness *is* wired here: `witness::decrypt_v04` and
+//! `witness::encrypt_tag_v04` recompute this revision independently (three
+//! domain-separated keyed-BLAKE3 material calls plus the v0.3 two-level tag) and
+//! their agreement is required before a plaintext is returned or a ciphertext is
+//! emitted. The in-place entry points are still not duplicated here; the v0.3 ones
+//! remain the default. The bounded entry points (`decrypt_bounded`,
+//! `decrypt_bounded_with_aad`) are provided, so a v0.4 caller can cap the plaintext
+//! allocation before it is made rather than relying on the 2^38 message bound alone.
 //!
 //! The tags and ciphertexts are **not** interchangeable with v0.3 for the same
 //! `(K, N, A, M)`: the derived material differs. The lengths are unchanged.
@@ -125,7 +126,35 @@ pub fn encrypt(
     let mut enc_seed = [0u8; 32];
     derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
 
-    let tag = derive_tag(&k_in, &k_out, nonce, aad, plaintext);
+    // `mut` is needed only under `ultra`, whose rejection paths wipe the tag.
+    #[allow(unused_mut)]
+    let mut tag = derive_tag(&k_in, &k_out, nonce, aad, plaintext);
+
+    // The `ultra` witness: an independent recomputation of the tag that must agree with
+    // this one before anything is emitted. Same shape as `v0.5`/`v0.6`: two comparisons
+    // with different fold shapes, two slots pre-set to rejection, accept as the
+    // fall-through of both.
+    #[cfg(feature = "ultra")]
+    {
+        let mut witness_tag = crate::witness::encrypt_tag_v04(key, nonce, aad, plaintext);
+        let agree: subtle::Choice = witness_tag.ct_eq(&tag);
+        let agree2: subtle::Choice = crate::ct_eq_independent(&witness_tag, &tag);
+        crate::zeroize_array(&mut witness_tag);
+
+        let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+        let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+        core::hint::black_box(&mut decision0);
+        core::hint::black_box(&mut decision1);
+        crate::accept_or_reject(agree, agree2, &mut decision0, &mut decision1);
+        if decision0.is_err() || decision1.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut tag);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+    }
 
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
@@ -165,6 +194,10 @@ pub fn decrypt(
 ) -> Result<Plaintext, Error> {
     check_lengths(ciphertext.len(), aad.len())?;
     let mut plaintext = alloc_zeroed(ciphertext.len())?;
+    // Allocated before any key material exists, so an allocation refusal returns
+    // without a derived key in reach -- the same ordering as the v0.3/v0.5 paths.
+    #[cfg(feature = "ultra")]
+    let mut witness_plaintext = alloc_zeroed(ciphertext.len())?;
 
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
@@ -178,6 +211,21 @@ pub fn decrypt(
     chacha20_keystream(&enc_key, 0, &enc_nonce, ciphertext, &mut plaintext);
 
     let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);
+
+    // The `ultra` witness recomputes the whole decryption independently and must agree
+    // on both the recovered plaintext and the tag.
+    #[cfg(feature = "ultra")]
+    let witness_ok: subtle::Choice = {
+        let mut witness_tag =
+            crate::witness::decrypt_v04(key, nonce, aad, ciphertext, tag, &mut witness_plaintext);
+        let agree = witness_tag.ct_eq(&computed_tag)
+            & witness_plaintext.as_slice().ct_eq(plaintext.as_slice());
+        crate::zeroize_array(&mut witness_tag);
+        crate::zeroize_slice(&mut witness_plaintext);
+        agree
+    };
+    #[cfg(all(not(feature = "ultra"), feature = "hardened"))]
+    let witness_ok: subtle::Choice = subtle::Choice::from(1);
 
     // `dual-mac`: an independent recomputation that must agree with both the
     // computed tag and the received one, so a fault that pins the first
@@ -197,7 +245,7 @@ pub fn decrypt(
         // SAFETY: as above, for the caller's reference: `tag` is a live `&[u8;
         // TAG_LEN]` and this only reads through it, so aliasing rules hold.
         let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
-        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy);
+        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
         #[cfg(feature = "dual-mac")]
         let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
         #[cfg(not(feature = "dual-mac"))]
