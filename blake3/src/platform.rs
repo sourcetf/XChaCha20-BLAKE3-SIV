@@ -725,6 +725,45 @@ impl Platform {
         // Assumed to be safe if the "wasm32_simd" feature is on.
         Some(Self(PlatformKind::WASM32_SIMD))
     }
+
+    /// Every backend this host can actually execute, for the guard-page tests.
+    #[cfg(test)]
+    #[allow(unreachable_code)]
+    pub fn all_supported() -> impl Iterator<Item = Self> {
+        let mut all = arrayvec::ArrayVec::<_, 5>::new();
+        all.push(Platform::portable());
+        #[cfg(miri)]
+        {
+            return all.into_iter();
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        {
+            if sse2_detected() {
+                all.push(Platform::sse2().unwrap());
+            }
+            if sse41_detected() {
+                all.push(Platform::sse41().unwrap());
+            }
+            if avx2_detected() {
+                all.push(Platform::avx2().unwrap());
+            }
+            #[cfg(blake3_avx512_ffi)]
+            {
+                if avx512_detected() {
+                    all.push(Platform::avx512().unwrap());
+                }
+            }
+        }
+        #[cfg(blake3_neon)]
+        {
+            all.push(Platform::neon().unwrap());
+        }
+        #[cfg(blake3_wasm32_simd)]
+        {
+            all.push(Platform::wasm32_simd().unwrap());
+        }
+        all.into_iter()
+    }
 }
 
 // Note that AVX-512 is divided into multiple featuresets, and we use two of

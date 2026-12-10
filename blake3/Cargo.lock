@@ -31,6 +31,7 @@ dependencies = [
  "digest",
  "hex",
  "hmac",
+ "libc",
  "memmap2",
  "page_size",
  "rand",
@@ -39,6 +40,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys",
  "zeroize",
 ]
 

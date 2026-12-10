@@ -107,5 +107,18 @@ def main():
                         input_len, length, expected_prefix, line)
 
 
+
+        # The vector's XOF output stops at 131 bytes, so the runs above never reach
+        # `blake3_xof_many` with more than two output blocks. The XOF stream is
+        # prefix-consistent, so a shorter request must be a prefix of a longer one:
+        # comparing against a 1024-byte request covers the 1-, 2-, 3-, 4-, 8- and
+        # 16-block paths of the assembly without needing a longer reference.
+        long_output = run_blake3(["--length", "1024"], input)
+        for length in (1, 63, 64, 65, 128, 129, 192, 193, 256, 512, 513, 1024):
+            prefix = run_blake3(["--length", str(length)], input)
+            for line in prefix.splitlines():
+                assert long_output[:2 * length] == line,                     "hash_xof_stream({}, {}): {} != {}".format(
+                        input_len, length, long_output[:2 * length], line)
+
 if __name__ == "__main__":
     main()

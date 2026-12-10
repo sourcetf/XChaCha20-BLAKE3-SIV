@@ -82,7 +82,7 @@ default-features = false
 version = "1.0.0"
 
 [dependencies.constant_time_eq]
-version = "0.6.1"
+version = "0.6.2"
 default-features = false
 
 [dependencies.digest]
@@ -121,6 +121,9 @@ version = "0.4.2"
 [dev-dependencies.hmac]
 version = "0.13.0"
 
+[dev-dependencies.libc]
+version = "0.2"
+
 [dev-dependencies.page_size]
 version = "0.6.0"
 
@@ -139,6 +142,10 @@ version = "3.8.0"
 
 [build-dependencies.cc]
 version = "1.1.12"
+
+[target.'cfg(windows)'.dev-dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_System_Memory"]
 
 [target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))'.dependencies.cpufeatures]
 version = "0.3.0"
