@@ -1207,7 +1207,6 @@ mod guts_tests {
             assert_eq!(cv, &[0u8; 32], "cv_stack entry {i} survived the wipe");
         }
     }
-
 }
 
 // The fork deliberately does *not* round a partial `xof_many` output down to whole
@@ -1226,7 +1225,11 @@ fn test_xof_many_fills_a_partial_output() {
     for len in [1usize, 63, 64, 65, 127, 128, 129, 191] {
         let mut out = [0u8; 192];
         platform.xof_many(&cv, &block, 64, 0, 0, &mut out[..len]);
-        assert_eq!(out[..len], full[..len], "length {len} is not a prefix of the stream");
+        assert_eq!(
+            out[..len],
+            full[..len],
+            "length {len} is not a prefix of the stream"
+        );
         assert!(
             out[..len].iter().any(|b| *b != 0),
             "length {len} produced no output at all",
