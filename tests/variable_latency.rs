@@ -233,8 +233,13 @@ const DIVISION_METHODS: &[&str] = &[
 /// the new branch compares the AAD length against the caller's `max_aad`, a public
 /// length, the same class as `decrypt_bounded`'s ciphertext check. Its remaining work
 /// is delegated to `decrypt_bounded`, so no other count moves.
+/// `if` 52 -> 53 when `blake3_keyed_multi` gained the short-output fast path: the
+/// branch tests `out.len() <= 32`, the *caller's* requested output length -- a public
+/// length fixed by the construction (32 for the inner digest and the direct-derivation
+/// material, 44 for the KDF, 65 for the tag), never anything derived from a key, nonce,
+/// AAD or message. ctgrind checks that mechanically.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    ("if", 52),
+    ("if", 53),
     ("while", 14),
     ("for", 25),
     ("loop", 3),

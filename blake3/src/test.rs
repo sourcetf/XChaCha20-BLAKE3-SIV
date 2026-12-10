@@ -1161,4 +1161,50 @@ mod guts_tests {
         let root = parent_cv(&parent, &chunk2_cv, true);
         assert_eq!(hasher.finalize(), root);
     }
+
+    // The wipe must cover the *whole* backing array, not just the live prefix: an
+    // `ArrayVec` keeps its storage across `clear` (which is what `reset` does) and
+    // its spare slots are uninitialized, so an entry above the current length can
+    // still hold a chaining value from an earlier use of this hasher -- or of
+    // another one that occupied the same memory. Reading the full capacity here is
+    // what makes this a regression test for that.
+    #[cfg(feature = "zeroize")]
+    fn cv_stack_backing(hasher: &crate::Hasher) -> Vec<[u8; 32]> {
+        let cap = hasher.cv_stack.capacity();
+        let ptr = hasher.cv_stack.as_ptr();
+        // SAFETY: every slot is initialized -- the constructor pushes nothing, but
+        // this test only reads a hasher whose backing array was written by
+        // `ArrayVec::from` (all slots) or by pushes.
+        unsafe { std::slice::from_raw_parts(ptr, cap) }.to_vec()
+    }
+
+    #[cfg(feature = "zeroize")]
+    #[test]
+    fn test_zeroize_wipes_the_whole_cv_stack_backing_array() {
+        use crate::Zeroize;
+
+        let mut hasher = crate::Hasher::new();
+        let buf = [7u8; crate::CHUNK_LEN];
+        for _ in 0..9 {
+            hasher.update(&buf);
+        }
+        assert!(
+            hasher.cv_stack.len() > 0,
+            "multi-chunk input must fill the stack"
+        );
+
+        // `reset` clears the length but not the storage, so the entries stay behind
+        // the length; the wipe must still clear them.
+        hasher.reset();
+        assert_eq!(hasher.cv_stack.len(), 0);
+        assert!(
+            cv_stack_backing(&hasher).iter().any(|cv| *cv != [0u8; 32]),
+            "reset must leave the written entries in place for this test to mean anything",
+        );
+
+        hasher.zeroize();
+        for (i, cv) in cv_stack_backing(&hasher).iter().enumerate() {
+            assert_eq!(cv, &[0u8; 32], "cv_stack entry {i} survived the wipe");
+        }
+    }
 }

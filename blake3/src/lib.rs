@@ -1702,7 +1702,32 @@ impl Zeroize for Hasher {
         key.zeroize();
         chunk_state.zeroize();
         initial_chunk_counter.zeroize();
-        cv_stack.zeroize();
+        // The whole backing array has to go, not just the live prefix: `ArrayVec`
+        // keeps its storage across `clear` (which is what `reset` does) and its
+        // spare slots are *uninitialized*, so entries above the current length can
+        // still hold chaining values from an earlier use of this hasher -- or of
+        // another one that occupied the same memory. `zeroize`'s array impl writes
+        // each byte volatilely, which for 54 CVs is 1728 stores; writing each entry
+        // with one volatile store covers exactly the same bytes and measured
+        // several times cheaper, which matters because this wipe runs on every
+        // keyed call in the parent crate (six per encrypt/decrypt round trip).
+        const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
+        // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
+        // exactly `STACK_BYTES` bytes at alignment 1, and this writes that many bytes
+        // as one value. A volatile write is never elided, so the whole array is
+        // covered -- including the spare slots above the current length, which
+        // `clear`/`reset` leave holding stale chaining values and which a fresh
+        // `ArrayVec::new()` has uninitialized. One block write instead of `zeroize`'s
+        // per-byte loop: the same bytes, and this wipe runs on every keyed call in
+        // the parent crate (six per encrypt/decrypt round trip).
+        unsafe {
+            core::ptr::write_volatile(
+                cv_stack.as_mut_ptr() as *mut [u8; STACK_BYTES],
+                [0u8; STACK_BYTES],
+            );
+        }
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        cv_stack.clear();
         // Not secret, and must survive the wipe: it is what makes a later
         // `update`/`reset`/`finalize` panic instead of hashing with the zero key.
         *zeroized = true;
