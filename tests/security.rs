@@ -3902,8 +3902,8 @@ fn every_documented_wipe_has_a_witness() {
     // green until this count existed).
     let wipe_calls = full_wipe_calls();
     assert_eq!(
-        wipe_calls, 121,
-        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 121. \
+        wipe_calls, 123,
+        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 123. \
          This count is the backstop the per-site table cannot provide: a wipe added in a \
          function the table does not list would otherwise be unwitnessed. Count it, add the \
          site, or record why the new wipe is not listed."
@@ -8464,5 +8464,56 @@ fn the_revisions_wipe_every_secret_buffer_per_entry_point() {
                 );
             }
         }
+    }
+}
+
+/// `dual-mac`'s second derivation must carry an explicit CSE barrier.
+///
+/// The gate's two comparisons are protected against being merged into one by a volatile
+/// re-read, and the comment there says why `black_box` is not enough: whether it defeats
+/// CSE is a property of the optimizer, not of the program. The two *derivations* had no
+/// equivalent. They are identical calls with identical arguments, and they were not merged
+/// only because `derive_tag`/`compute_tag` wipe through `write_volatile`, which makes them
+/// impure — a property of a side effect rather than of this design. A refactor that moved
+/// those wipes out of the derivation would let the optimizer fold the second derivation into
+/// the first and reduce `dual-mac` to a no-op, with every test still green. This pins the
+/// barrier in every file that has a `dual-mac` derivation.
+#[test]
+fn the_second_derivation_has_an_explicit_cse_barrier() {
+    for (path, source) in [
+        ("src/lib.rs", non_test_source()),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        assert_eq!(
+            source
+                .matches("let mut k_in_copy = unsafe { core::ptr::read_volatile(&k_in) };")
+                .count(),
+            2,
+            "{path}: both decrypt entry points must re-read `k_in` through a volatile read \
+             before the second derivation — two identical calls with identical arguments \
+             are what an optimizer may merge, and the merge would make `dual-mac` a no-op \
+             with every test green"
+        );
+        assert_eq!(
+            source.matches("(&k_in_copy,").count(),
+            2,
+            "{path}: the second derivation must take the volatile-read copy, not `&k_in`"
+        );
+        assert_eq!(
+            source.matches("zeroize_array(&mut k_in_copy);").count(),
+            2,
+            "{path}: the volatile copy of `k_in` is key-derived and must be wiped"
+        );
     }
 }

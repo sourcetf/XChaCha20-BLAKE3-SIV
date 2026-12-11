@@ -57,16 +57,33 @@
 //! * `u32`/`u64` arithmetic written out rather than reusing the crate's helpers, so a fault
 //!   in one of those helpers (say the rotate amount in `qr`) cannot affect both sides.
 //!
-//! The one thing that *must* be shared is the specification: flags, constants, domain
-//! strings. The ChaCha20 constant, the BLAKE3 IV/flags/permutation are duplicated as literals
-//! here on purpose, so a typo in one copy shows up as a disagreement in the first test rather
-//! than as a silent mismatch of behaviour. The domain *strings* and the field widths
-//! (`DOM_PRE`, `DOM_TAG`, `DOM_ENC`, `SUBKEY_DOMAIN`, `NONCE_LEN`, `TAG_LEN`) are **imported**
-//! from the crate instead — that is what `tests/ultra.rs` requires — so a wrong domain is
-//! wrong on both sides and cannot show up here as a disagreement; the external anchor for the
-//! wire format is the differential fixture against `tools/ref_impl.py`, not this cross-check.
+//! The two implementations share the *specification* and nothing else, and sharing it means
+//! writing it down twice rather than importing it: the ChaCha20 constant, the BLAKE3
+//! IV/flags/permutation **and every domain string** are literals here, so a typo — or a
+//! fault that corrupts one copy's memory — shows up as a disagreement in the first test
+//! rather than as a silent shared mistake. The v0.3 domains used to be imported from the crate, which
+//! made the *default* format the one place where the two implementations could not
+//! disagree about a constant: `SUBKEY_DOMAIN` exists precisely to keep this construction's
+//! derivation from colliding with XChaCha20-Poly1305's, and sharing it meant the one
+//! countermeasure aimed at "a fault both sides see" could not see it. The v0.4/v0.5/v0.6
+//! material domains were already duplicated; the v0.3 ones now are too, and
+//! `v03_domains_match_the_public_constants` asserts they equal the crate's. Only the field
+//! widths (`NONCE_LEN`, `TAG_LEN`) are imported — they are shapes, not wire-format
+//! constants, and `tests/ultra.rs` pins that import as the single permitted one. The
+//! external anchor for the wire format is still the differential fixture against
+//! `tools/ref_impl.py`; this cross-check is the *second* one.
 
-use crate::{DOM_ENC, DOM_PRE, DOM_TAG, NONCE_LEN, SUBKEY_DOMAIN, TAG_LEN};
+use crate::{NONCE_LEN, TAG_LEN};
+
+/// The v0.3 domain strings, duplicated as literals for the same reason the ChaCha20
+/// constant, the BLAKE3 IV and the v0.4/v0.5/v0.6 material domains are: the two
+/// implementations must be able to *disagree* about a constant, which they cannot when
+/// both read the crate's. `v03_domains_match_the_public_constants` asserts these equal the
+/// crate's, so a divergence is a test failure rather than a silent wire-format change.
+const DOM_PRE_W: [u8; 8] = *b"XSIV-PRE";
+const DOM_TAG_W: [u8; 8] = *b"XSIV-TAG";
+const DOM_ENC_W: [u8; 8] = *b"XSIV-ENC";
+const SUBKEY_DOMAIN_W: [u8; 4] = *b"XSIV";
 
 /// Volatile-zero a slice.
 ///
@@ -782,7 +799,7 @@ fn material(
     let mut subkey = hchacha20(key, &hch_nonce);
 
     let mut sub_nonce = [0u8; 12];
-    sub_nonce[0..4].copy_from_slice(&SUBKEY_DOMAIN);
+    sub_nonce[0..4].copy_from_slice(&SUBKEY_DOMAIN_W);
     sub_nonce[4..12].copy_from_slice(&nonce[16..24]);
 
     let mut block0 = [0u8; 64];
@@ -816,7 +833,7 @@ pub fn tag(
 ) -> [u8; TAG_LEN] {
     // Inner: DOM_PRE || N || le64(|A|) || le64(|M|) || A || M, under k_in.
     let mut head = [0u8; 8 + NONCE_LEN + 16];
-    head[0..8].copy_from_slice(&DOM_PRE);
+    head[0..8].copy_from_slice(&DOM_PRE_W);
     head[8..8 + NONCE_LEN].copy_from_slice(nonce);
     head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
     head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
@@ -826,7 +843,7 @@ pub fn tag(
 
     // Outer: DOM_TAG || X, under k_out.
     let mut outer = [0u8; 8 + 32];
-    outer[0..8].copy_from_slice(&DOM_TAG);
+    outer[0..8].copy_from_slice(&DOM_TAG_W);
     outer[8..].copy_from_slice(&inner);
 
     let mut out = [0u8; TAG_LEN];
@@ -851,7 +868,7 @@ fn enc_material(
     enc_nonce: &mut [u8; 12],
 ) {
     let mut input = [0u8; 8 + TAG_LEN];
-    input[0..8].copy_from_slice(&DOM_ENC);
+    input[0..8].copy_from_slice(&DOM_ENC_W);
     input[8..].copy_from_slice(tag);
 
     let mut material = [0u8; 44];
@@ -1107,7 +1124,7 @@ fn tag_v05(
     msg: &[u8],
 ) -> [u8; TAG_LEN] {
     let mut head = [0u8; 8 + NONCE_LEN + 16];
-    head[0..8].copy_from_slice(&DOM_PRE);
+    head[0..8].copy_from_slice(&DOM_PRE_W);
     head[8..8 + NONCE_LEN].copy_from_slice(nonce);
     head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
     head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
@@ -1116,7 +1133,7 @@ fn tag_v05(
     keyed_xof(k_in, &[&head, aad, msg], &mut inner);
 
     let mut outer = [0u8; 8 + 32 + 32];
-    outer[0..8].copy_from_slice(&DOM_TAG);
+    outer[0..8].copy_from_slice(&DOM_TAG_W);
     outer[8..8 + 32].copy_from_slice(enc_seed);
     outer[8 + 32..].copy_from_slice(&inner);
 
@@ -1245,7 +1262,7 @@ fn tag_v06(
     msg: &[u8],
 ) -> [u8; TAG_LEN] {
     let mut head = [0u8; 8 + NONCE_LEN + 16];
-    head[0..8].copy_from_slice(&DOM_PRE);
+    head[0..8].copy_from_slice(&DOM_PRE_W);
     head[8..8 + NONCE_LEN].copy_from_slice(nonce);
     head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
     head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
@@ -1254,7 +1271,7 @@ fn tag_v06(
     keyed_xof(k_in, &[&head, aad, msg], &mut inner);
 
     let mut outer = [0u8; 8 + 24 + 32];
-    outer[0..8].copy_from_slice(&DOM_TAG);
+    outer[0..8].copy_from_slice(&DOM_TAG_W);
     outer[8..8 + 24].copy_from_slice(&enc_seed[..24]);
     outer[8 + 24..].copy_from_slice(&inner);
 
@@ -1340,9 +1357,22 @@ pub fn encrypt_v06(
 mod tests {
     use super::*;
 
-    /// v0.5's domains are duplicated as literals above (the witness may share only
-    /// the specification, and the one permitted `use crate::…` is the v0.3 set), so
-    /// pin them to the public v0.5 constants. This test is inside the module body
+    /// The v0.3 domains are literals here and constants in the crate; a typo in either
+    /// copy must fail here rather than become a wire-format change both implementations
+    /// agree on. `SUBKEY_DOMAIN` is the one this matters most for: it exists to keep this
+    /// derivation from colliding with XChaCha20-Poly1305's, and while it was imported the
+    /// cross-check could not see a fault in it at all.
+    #[test]
+    fn v03_domains_match_the_public_constants() {
+        assert_eq!(DOM_PRE_W, crate::DOM_PRE);
+        assert_eq!(DOM_TAG_W, crate::DOM_TAG);
+        assert_eq!(DOM_ENC_W, crate::DOM_ENC);
+        assert_eq!(SUBKEY_DOMAIN_W, crate::SUBKEY_DOMAIN);
+    }
+
+    /// v0.4's domains are duplicated as literals above (the witness may share only the
+    /// specification, and the one permitted `use crate::…` is the field widths), so pin
+    /// them to the public v0.4 constants. This test is inside the module body
     /// `tests/ultra.rs` strips when it checks that the witness reaches no crate code.
     #[cfg(feature = "v04")]
     #[test]

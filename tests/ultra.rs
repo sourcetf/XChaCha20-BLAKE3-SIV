@@ -483,10 +483,23 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
     let body = non_test_source();
 
     // `let mut`, because the result is wiped below like every other secret-derived copy.
+    // The derivation now runs inside a block that first re-reads `k_in` through a volatile
+    // read (the CSE barrier `the_second_derivation_has_an_explicit_cse_barrier` pins), so
+    // the binding is that block's value: the derivation is pinned here, and the block's
+    // tail is pinned below, so neither can be replaced by something else.
     assert_eq!(
-        body.matches("recomputed_tag = derive_tag(").count(),
+        body.matches("let recomputed = derive_tag(&k_in_copy,")
+            .count(),
         2,
-        "both decrypt paths must recompute the tag independently"
+        "both decrypt paths must recompute the tag independently, from the volatile-read \
+         copy that forbids the optimizer merging the two calls"
+    );
+    assert_eq!(
+        body.matches("        recomputed\n    };").count(),
+        2,
+        "the block that binds `recomputed_tag` must return the derivation's value: a block \
+         that computed it and handed back `computed_tag` (or a constant) would leave every \
+         count in this test true"
     );
     // The binding is also the only write to `recomputed_tag` anywhere in the non-test
     // source.  The comparisons below name the variable, not the value that reaches them:
@@ -516,7 +529,8 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
         // `(|src, dst| { *dst = *src; })(&computed_tag, &mut recomputed_tag);` passed, and
         // it makes the second gate compare the stored tag with itself, which is exactly the
         // fault this guard exists for (measured: `ultra` 8/8 and `lib` 74/74 green).
-        let allowed = after.starts_with("= derive_tag(")
+        // The binding is the block (`= {`), whose derivation and tail are pinned above.
+        let allowed = after.starts_with("= {")
             || after.starts_with(".ct_eq(")
             || (after.starts_with(')') && body[..at].ends_with("crate::zeroize_array(&mut "));
         assert!(
@@ -1393,13 +1407,22 @@ fn the_witness_shares_only_the_specification_with_the_crate() {
     // would otherwise be invisible to the assertions below.
     let code = non_test_source_of(src);
 
-    // The one permitted import: the specification's constants.
-    let allowed = "use crate::{DOM_ENC, DOM_PRE, DOM_TAG, NONCE_LEN, SUBKEY_DOMAIN, TAG_LEN};";
+    // The one permitted import: the field widths. Every domain string is a literal in the
+    // witness and asserted equal to the crate's (`v03_domains_match_the_public_constants`
+    // and its revision counterparts), because an imported domain is one the two
+    // implementations cannot disagree about — and `SUBKEY_DOMAIN` exists precisely to keep
+    // this derivation from colliding with XChaCha20-Poly1305's, so it is the last constant
+    // that should be shared.
+    let allowed = "use crate::{NONCE_LEN, TAG_LEN};";
     assert!(
         code.contains(allowed),
-        "the witness must import the specification's constants explicitly, and nothing \
-         else; expected to find:\n  {allowed}"
+        "the witness must import the field widths explicitly, and nothing else; expected \
+         to find:\n  {allowed}"
     );
+    // The domains must really be literals here: the escape check below removes only
+    // `allowed`, so an added `use crate::DOM_PRE;` — or any other spelling of the crate's
+    // own path — is refused there. This comment records why that is the property being
+    // pinned rather than an accident of the import list.
     let without_imports = code.replace(allowed, "");
     // `crate::` is one spelling of "the crate's own code", and not the only one: `super::`
     // reaches it from inside this child module, the crate's own name resolves from inside

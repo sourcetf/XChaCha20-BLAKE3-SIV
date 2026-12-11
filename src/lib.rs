@@ -3847,7 +3847,27 @@ pub fn decrypt(
     // the received one satisfies both at once; this is the only software measure that
     // disagrees with such a fault. Measured cost: +21..40% on decryption.
     #[cfg(feature = "dual-mac")]
-    let mut recomputed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);
+    let mut recomputed_tag = {
+        // The second derivation must be a *second* derivation. Two identical calls with
+        // identical arguments are exactly what an optimizer is entitled to merge, and the gate
+        // below already argues — and pays — for that with a volatile re-read. Nothing
+        // equivalent protected this call: it was not merged only because `derive_tag` wipes
+        // through `write_volatile`, which makes it impure, and that is a property of a side
+        // effect rather than of this design. A refactor that moved those wipes out of the
+        // derivation would let the optimizer fold this call into the first one and reduce
+        // `dual-mac` to a no-op, with every test still green. Re-reading one key-derived input
+        // through volatile forbids the merge the same way the gate's re-read does: a volatile
+        // access is one the language requires to happen, so the two calls are no longer the
+        // same expression and the optimizer may not assume the second sees what the first saw.
+        //
+        // SAFETY: `k_in` is a live local, initialised and aligned for a `[u8; 32]` read for
+        // the whole statement; nothing writes through the pointer, and a volatile read of live
+        // memory has no effect beyond being the read itself.
+        let mut k_in_copy = unsafe { core::ptr::read_volatile(&k_in) };
+        let recomputed = derive_tag(&k_in_copy, &k_out, nonce, aad, &plaintext);
+        crate::zeroize_array(&mut k_in_copy);
+        recomputed
+    };
     #[cfg(feature = "hardened")]
     let gates = {
         // Two *recomputations*, not one result read twice.  The two gate
@@ -4177,7 +4197,27 @@ pub fn decrypt_in_place_detached(
     // `ultra`/`dual-mac`, as in `decrypt`: an independent recomputation that must agree
     // with both the stored value and the received tag.
     #[cfg(feature = "dual-mac")]
-    let mut recomputed_tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
+    let mut recomputed_tag = {
+        // The second derivation must be a *second* derivation. Two identical calls with
+        // identical arguments are exactly what an optimizer is entitled to merge, and the gate
+        // below already argues — and pays — for that with a volatile re-read. Nothing
+        // equivalent protected this call: it was not merged only because `derive_tag` wipes
+        // through `write_volatile`, which makes it impure, and that is a property of a side
+        // effect rather than of this design. A refactor that moved those wipes out of the
+        // derivation would let the optimizer fold this call into the first one and reduce
+        // `dual-mac` to a no-op, with every test still green. Re-reading one key-derived input
+        // through volatile forbids the merge the same way the gate's re-read does: a volatile
+        // access is one the language requires to happen, so the two calls are no longer the
+        // same expression and the optimizer may not assume the second sees what the first saw.
+        //
+        // SAFETY: `k_in` is a live local, initialised and aligned for a `[u8; 32]` read for
+        // the whole statement; nothing writes through the pointer, and a volatile read of live
+        // memory has no effect beyond being the read itself.
+        let mut k_in_copy = unsafe { core::ptr::read_volatile(&k_in) };
+        let recomputed = derive_tag(&k_in_copy, &k_out, nonce, aad, buffer);
+        crate::zeroize_array(&mut k_in_copy);
+        recomputed
+    };
     #[cfg(feature = "hardened")]
     let gates = {
         // See the matching block in `decrypt`: identical reasoning, and the same
