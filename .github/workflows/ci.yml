@@ -321,7 +321,8 @@ jobs:
           for target in \
             tests/blake3_fork_equivalence.rs tests/construction_inventory.rs \
             tests/counter_range.rs tests/ctgrind.rs tests/decision.rs \
-            tests/decision_scope.rs tests/differential_reference.rs tests/locked.rs \
+            tests/decision_scope.rs tests/differential_reference.rs \
+            tests/encrypt_fault.rs tests/locked.rs \
             tests/mac_commitment.rs tests/plaintext_drop.rs tests/plaintext_wipe.rs \
             tests/security.rs tests/threads.rs tests/timing.rs tests/ultra.rs \
             tests/variable_latency.rs tests/v04.rs tests/v05.rs tests/v06.rs; do
@@ -345,8 +346,9 @@ jobs:
           expected = {
               "blake3_fork_equivalence", "construction_inventory", "counter_range",
               "ctgrind", "decision", "decision_scope", "differential_reference",
-              "locked", "mac_commitment", "plaintext_drop", "plaintext_wipe",
-              "security", "threads", "timing", "ultra", "variable_latency", "v04", "v05", "v06",
+              "encrypt_fault", "locked", "mac_commitment", "plaintext_drop",
+              "plaintext_wipe", "security", "threads", "timing", "ultra",
+              "variable_latency", "v04", "v05", "v06",
           }
           meta = json.loads(
               subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
