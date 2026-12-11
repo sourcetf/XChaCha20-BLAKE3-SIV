@@ -338,7 +338,11 @@ extern crate std;
 /// behaviour. This module lets a test create the disagreement, in one of four shapes,
 /// thread-locally so parallel tests cannot see each other's mode. It is `#[cfg(test)]`
 /// only: nothing here is compiled into any build a consumer can produce.
+// `dead_code` is allowed because which of these a build uses depends on the feature
+// set: without `ultra` there is no witness to corrupt and no slice fold to break, and
+// the module still has to compile for the configurations that do not reach them.
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) mod test_fault {
     std::thread_local! {
         static MODE: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
