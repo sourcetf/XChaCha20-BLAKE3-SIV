@@ -19,6 +19,10 @@ Anything that breaks the properties claimed in `README.md`:
 - forging a tag, i.e. having a message accepted that the key holder did not produce;
 - breaking key or context commitment — two different `(key, nonce, aad, message)`
   tuples with the same tag;
+- a cheaper route to the **two-time-pad event**: two tags colliding under one nonce force
+  the same derived keystream, so the bound is the 256-bit inner digest's collision
+  resistance (`2^128`), not the 520-bit tag's width, and a report that finds a cheaper
+  route than that is in scope;
 - a **secret-dependent branch or memory access in this crate's own code**. In the
   **AEAD path** the README documents exactly one tolerated decision — the SIV
   accept/reject, which cannot be removed because SIV has to decrypt before it can

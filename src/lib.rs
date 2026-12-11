@@ -143,6 +143,7 @@
 //! | Context commitment (AAD, nonce fixed) | **`≈ 2^256`** target / **`2^128`** attacker-chosen | the 256-bit inner digest the AAD feeds, not the tag's width; a nonce change is a different game (it re-derives the keys and is hashed into `X`), so a given `(C,T)` is bounded by the `k_out`+`X` route at ≤`2^-320` over the 2^192 nonce space (the direct 520-bit tag match is `2^-328`), not this `X`-preimage route |
 //! | Attacker-chosen commitment (the literature's CMT-1/CMT-3) | **key route `2^128`, AAD-context route `2^128`** — both with identical plaintexts and both tight; the different-message salamander is **`≈ 2^256`**, tight under A6⁺ (`Pr[CMT-3] ≤ q²/2^512`) | the `subkey` collision and the inner-digest collision, each a birthday; a nonce-only `subkey` collision alone does not complete because `N₁` is in `X` |
 //! | Collision resistance of the tag | **2^128** | the 256-bit chaining value the tag is a function of, not the tag's width |
+//! | Keystream reuse (the two-time-pad event) | **2^128** | the per-message key pair is derived from the tag, so two tags that collide under one nonce force the same keystream; a tag collision is an inner-digest (`X`) collision, and `X` is BLAKE3's 256-bit chaining value — the 65-byte width does not raise it. The event costs an observer nothing once it happens (`SECURITY-ANALYSIS.md` §3's Corollary, §5.1) |
 //!
 //! **Forgery: 256 bits is the ceiling, not a choice.**  Forgery resistance is
 //! bounded by the key's entropy; with a 256-bit key it cannot exceed 256 bits,
