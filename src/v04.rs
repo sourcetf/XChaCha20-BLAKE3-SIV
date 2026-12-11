@@ -44,14 +44,14 @@
 //!
 //! # Scope of this module
 //!
-//! The allocating [`encrypt`] and [`decrypt`] entry points are provided, with the
-//! same fail-closed two-gate decision as the default API under `hardened`. The
-//! `ultra` witness *is* wired here: `witness::decrypt_v04` and
-//! `witness::encrypt_tag_v04` recompute this revision independently (three
-//! domain-separated keyed-BLAKE3 material calls plus the v0.3 two-level tag) and
-//! their agreement is required before a plaintext is returned or a ciphertext is
-//! emitted. The in-place entry points are still not duplicated here; the v0.3 ones
-//! remain the default. The bounded entry points (`decrypt_bounded`,
+//! The full entry-point set is provided — allocating [`encrypt`]/[`decrypt`], in-place
+//! detached [`encrypt_in_place_detached`]/[`decrypt_in_place_detached`] and the bounded
+//! decrypt wrappers — with the same fail-closed two-gate decision as the default API under
+//! `hardened`. The `ultra` witness *is* wired into all four: `witness::decrypt_v04` and
+//! `witness::encrypt_v04` recompute this revision independently (three domain-separated
+//! keyed-BLAKE3 material calls plus the v0.3 two-level tag, and on the encryption side
+//! the ciphertext as well as the tag) and their agreement is required before a plaintext
+//! is returned or a ciphertext is emitted. The bounded entry points (`decrypt_bounded`,
 //! `decrypt_bounded_with_aad`) are provided, so a v0.4 caller can cap the plaintext
 //! allocation before it is made rather than relying on the 2^38 message bound alone.
 //!
@@ -63,8 +63,9 @@ use subtle::ConstantTimeEq;
 use alloc::vec::Vec;
 
 use crate::{
-    alloc_zeroed, blake3_keyed_multi, chacha20_keystream, check_lengths, derive_enc, derive_tag,
-    zeroize_array, zeroize_slice, Error, Plaintext, NONCE_LEN, TAG_LEN,
+    alloc_zeroed, blake3_keyed_multi, chacha20_apply, chacha20_keystream, check_lengths,
+    derive_enc, derive_tag, zeroize_array, zeroize_slice, Error, Input, Plaintext, NONCE_LEN,
+    TAG_LEN,
 };
 
 /// Domain for `k_in = B3(K, DOM_KIN ‖ N)`.
@@ -120,6 +121,10 @@ pub fn encrypt(
 ) -> Result<(Vec<u8>, [u8; TAG_LEN]), Error> {
     check_lengths(plaintext.len(), aad.len())?;
     let mut ciphertext = alloc_zeroed(plaintext.len())?;
+    // The witness's own ciphertext buffer, allocated before any key material exists:
+    // an allocation refusal must not return through live secrets.
+    #[cfg(feature = "ultra")]
+    let mut witness_ciphertext = alloc_zeroed(plaintext.len())?;
 
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
@@ -134,9 +139,11 @@ pub fn encrypt(
     // this one before anything is emitted. Same shape as `v0.5`/`v0.6`: two comparisons
     // with different fold shapes, two slots pre-set to rejection, accept as the
     // fall-through of both.
+
     #[cfg(feature = "ultra")]
     {
-        let mut witness_tag = crate::witness::encrypt_tag_v04(key, nonce, aad, plaintext);
+        let mut witness_tag =
+            crate::witness::encrypt_v04(key, nonce, aad, plaintext, &mut witness_ciphertext);
         let agree: subtle::Choice = witness_tag.ct_eq(&tag);
         let agree2: subtle::Choice = crate::ct_eq_independent(&witness_tag, &tag);
         crate::zeroize_array(&mut witness_tag);
@@ -146,11 +153,21 @@ pub fn encrypt(
         core::hint::black_box(&mut decision0);
         core::hint::black_box(&mut decision1);
         crate::accept_or_reject(agree, agree2, &mut decision0, &mut decision1);
-        if decision0.is_err() || decision1.is_err() {
+        if decision0.is_err() {
             crate::zeroize_array(&mut k_in);
             crate::zeroize_array(&mut k_out);
             crate::zeroize_array(&mut enc_seed);
             crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        if decision1.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
@@ -161,6 +178,45 @@ pub fn encrypt(
     derive_enc(&enc_seed, &tag, &mut enc_key, &mut enc_nonce);
 
     chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);
+
+    // The witness's ciphertext must equal the one just produced; a fault in
+    // `derive_enc` or in the keystream leaves the tag right and the ciphertext wrong.
+    #[cfg(feature = "ultra")]
+    {
+        let ct_agree: subtle::Choice = witness_ciphertext.as_slice().ct_eq(ciphertext.as_slice());
+        let ct_agree2: subtle::Choice =
+            crate::ct_eq_independent_slice(&witness_ciphertext, &ciphertext);
+        let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+        let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+        core::hint::black_box(&mut decision0);
+        core::hint::black_box(&mut decision1);
+        crate::accept_or_reject(ct_agree, ct_agree2, &mut decision0, &mut decision1);
+        if decision0.is_err() {
+            zeroize_array(&mut k_in);
+            zeroize_array(&mut k_out);
+            zeroize_array(&mut enc_seed);
+            zeroize_array(&mut enc_key);
+            zeroize_array(&mut enc_nonce);
+            zeroize_array(&mut tag);
+            zeroize_slice(&mut ciphertext);
+            zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        if decision1.is_err() {
+            zeroize_array(&mut k_in);
+            zeroize_array(&mut k_out);
+            zeroize_array(&mut enc_seed);
+            zeroize_array(&mut enc_key);
+            zeroize_array(&mut enc_nonce);
+            zeroize_array(&mut tag);
+            zeroize_slice(&mut ciphertext);
+            zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        zeroize_slice(&mut witness_ciphertext);
+    }
 
     zeroize_array(&mut k_in);
     zeroize_array(&mut k_out);
@@ -286,6 +342,238 @@ pub fn decrypt(
         return Err(Error::AuthenticationFailed);
     }
     Ok(Plaintext(plaintext))
+}
+
+/// Encrypt `buffer` in place, returning the detached tag.
+///
+/// Under `ultra` the witness recomputes the whole encryption from a copy of the
+/// plaintext taken before any key material exists, and must agree on both the tag
+/// and the ciphertext this call wrote; on disagreement the caller's buffer is wiped
+/// and `AuthenticationFailed` is returned.
+///
+/// # Errors
+///
+/// [`Error::MessageTooLong`] / [`Error::AadTooLong`] before any key material exists,
+/// [`Error::AllocationFailed`] for the witness buffers under `ultra`, or
+/// [`Error::AuthenticationFailed`] if the witness disagrees.
+#[must_use = "the returned tag must be handled"]
+pub fn encrypt_in_place_detached(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    buffer: &mut [u8],
+) -> Result<[u8; TAG_LEN], Error> {
+    check_lengths(buffer.len(), aad.len())?;
+
+    #[cfg(feature = "ultra")]
+    let mut witness_plaintext = alloc_zeroed(buffer.len())?;
+    #[cfg(feature = "ultra")]
+    let mut witness_ciphertext = alloc_zeroed(buffer.len())?;
+    // Both buffers exist before the copy is filled: while the second allocation is
+    // outstanding `witness_plaintext` holds nothing but zeros, so a refusal drops no
+    // plaintext on the floor.
+    #[cfg(feature = "ultra")]
+    witness_plaintext.copy_from_slice(buffer);
+
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    #[allow(unused_mut)]
+    let mut tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    derive_enc(&enc_seed, &tag, &mut enc_key, &mut enc_nonce);
+
+    chacha20_apply(&enc_key, 0, &enc_nonce, &Input::InPlace, buffer);
+
+    #[cfg(feature = "ultra")]
+    {
+        let mut witness_tag = crate::witness::encrypt_v04(
+            key,
+            nonce,
+            aad,
+            &witness_plaintext,
+            &mut witness_ciphertext,
+        );
+        let tag_agree: subtle::Choice = witness_tag.ct_eq(&tag);
+        let tag_agree2: subtle::Choice = crate::ct_eq_independent(&witness_tag, &tag);
+        let ct_agree: subtle::Choice = witness_ciphertext.as_slice().ct_eq(buffer);
+        let ct_agree2: subtle::Choice = crate::ct_eq_independent_slice(&witness_ciphertext, buffer);
+        crate::zeroize_array(&mut witness_tag);
+
+        let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+        let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+        core::hint::black_box(&mut decision0);
+        core::hint::black_box(&mut decision1);
+        crate::accept_or_reject(
+            tag_agree & ct_agree,
+            tag_agree2 & ct_agree2,
+            &mut decision0,
+            &mut decision1,
+        );
+        if decision0.is_err() {
+            zeroize_array(&mut k_in);
+            zeroize_array(&mut k_out);
+            zeroize_array(&mut enc_seed);
+            zeroize_array(&mut enc_key);
+            zeroize_array(&mut enc_nonce);
+            zeroize_array(&mut tag);
+            zeroize_slice(buffer);
+            zeroize_slice(&mut witness_plaintext);
+            zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        if decision1.is_err() {
+            zeroize_array(&mut k_in);
+            zeroize_array(&mut k_out);
+            zeroize_array(&mut enc_seed);
+            zeroize_array(&mut enc_key);
+            zeroize_array(&mut enc_nonce);
+            zeroize_array(&mut tag);
+            zeroize_slice(buffer);
+            zeroize_slice(&mut witness_plaintext);
+            zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        zeroize_slice(&mut witness_plaintext);
+        zeroize_slice(&mut witness_ciphertext);
+    }
+
+    zeroize_array(&mut k_in);
+    zeroize_array(&mut k_out);
+    zeroize_array(&mut enc_seed);
+    zeroize_array(&mut enc_key);
+    zeroize_array(&mut enc_nonce);
+    crate::scrub_stack();
+
+    Ok(tag)
+}
+
+/// Decrypt `buffer` in place, verifying the detached tag.
+///
+/// On failure the buffer is zeroized, including on the length and allocation
+/// failures that return before anything is written.
+#[must_use = "the decrypted buffer must be handled"]
+pub fn decrypt_in_place_detached(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    buffer: &mut [u8],
+    tag: &[u8; TAG_LEN],
+) -> Result<(), Error> {
+    if let Err(e) = check_lengths(buffer.len(), aad.len()) {
+        zeroize_slice(buffer);
+        return Err(e);
+    }
+
+    #[cfg(feature = "ultra")]
+    let mut witness_ciphertext = match alloc_zeroed(buffer.len()) {
+        Ok(v) => v,
+        Err(e) => {
+            zeroize_slice(buffer);
+            return Err(e);
+        }
+    };
+    #[cfg(feature = "ultra")]
+    let mut witness_plaintext = match alloc_zeroed(buffer.len()) {
+        Ok(v) => v,
+        Err(e) => {
+            zeroize_slice(buffer);
+            return Err(e);
+        }
+    };
+
+    let mut k_in = [0u8; 32];
+    let mut k_out = [0u8; 32];
+    let mut enc_seed = [0u8; 32];
+    derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    derive_enc(&enc_seed, tag, &mut enc_key, &mut enc_nonce);
+
+    #[cfg(feature = "ultra")]
+    witness_ciphertext.copy_from_slice(buffer);
+
+    chacha20_apply(&enc_key, 0, &enc_nonce, &Input::InPlace, buffer);
+
+    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
+
+    #[cfg(feature = "dual-mac")]
+    let mut recomputed_tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
+
+    #[cfg(feature = "ultra")]
+    let witness_ok: subtle::Choice = {
+        let mut witness_tag = crate::witness::decrypt_v04(
+            key,
+            nonce,
+            aad,
+            &witness_ciphertext,
+            tag,
+            &mut witness_plaintext,
+        );
+        let agree = witness_tag.ct_eq(&computed_tag) & witness_plaintext.ct_eq(buffer);
+        crate::zeroize_array(&mut witness_tag);
+        crate::zeroize_slice(&mut witness_plaintext);
+        crate::zeroize_slice(&mut witness_ciphertext);
+        agree
+    };
+    #[cfg(all(not(feature = "ultra"), feature = "hardened"))]
+    let witness_ok: subtle::Choice = subtle::Choice::from(1);
+
+    #[cfg(feature = "hardened")]
+    let gates = {
+        let first = computed_tag.ct_eq(tag) & tag.ct_eq(&computed_tag);
+
+        // SAFETY: `computed_tag` is a live local, initialised and aligned for a
+        // `[u8; TAG_LEN]` read for the whole statement; nothing writes through the
+        // pointer, and a volatile read of live memory has no effect beyond the read.
+        let mut computed_tag_copy = unsafe { core::ptr::read_volatile(&computed_tag) };
+        // SAFETY: as above, for the caller's reference: `tag` is a live `&[u8;
+        // TAG_LEN]` and this only reads through it, so aliasing rules hold.
+        let mut tag_copy = unsafe { core::ptr::read_volatile(tag) };
+        let gate_pair = crate::second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;
+        #[cfg(feature = "dual-mac")]
+        let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
+        #[cfg(not(feature = "dual-mac"))]
+        let second = gate_pair;
+        zeroize_array(&mut computed_tag_copy);
+        zeroize_array(&mut tag_copy);
+        (first, second)
+    };
+    #[cfg(not(feature = "hardened"))]
+    let auth_ok = computed_tag.ct_eq(tag);
+
+    zeroize_array(&mut k_in);
+    zeroize_array(&mut k_out);
+    zeroize_array(&mut enc_seed);
+    zeroize_array(&mut enc_key);
+    zeroize_array(&mut enc_nonce);
+    zeroize_array(&mut computed_tag);
+    #[cfg(feature = "dual-mac")]
+    crate::zeroize_array(&mut recomputed_tag);
+    crate::scrub_stack();
+
+    let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+    let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+    core::hint::black_box(&mut decision0);
+    core::hint::black_box(&mut decision1);
+    #[cfg(not(feature = "hardened"))]
+    crate::accept_or_reject(auth_ok, auth_ok, &mut decision0, &mut decision1);
+    #[cfg(feature = "hardened")]
+    crate::accept_or_reject(gates.0, gates.1, &mut decision0, &mut decision1);
+
+    if decision0.is_err() {
+        zeroize_slice(buffer);
+        return Err(Error::AuthenticationFailed);
+    }
+    if decision1.is_err() {
+        zeroize_slice(buffer);
+        return Err(Error::AuthenticationFailed);
+    }
+    Ok(())
 }
 
 /// [`decrypt`] with an allocation bound checked before the buffer is allocated.

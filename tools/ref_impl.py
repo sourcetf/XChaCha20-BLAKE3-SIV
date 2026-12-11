@@ -230,6 +230,40 @@ def decrypt_x(key, nonce24, aad, ct, tag):
     return pt
 
 
+# ── v0.4: direct material, the v0.3 two-level tag ───────────────────────
+#
+# v0.4 takes v0.5's material derivation (three domain-separated keyed-BLAKE3
+# calls, no HChaCha20) and keeps v0.3's two-level tag, which does not bind the
+# encryption seed.  Written out rather than composed from the two neighbours, for
+# the same reason the v0.5 functions are kept separate from v0.3's: the point of
+# the reference is that it transcribes each revision's formulas independently.
+
+
+def derive_material_v04(key32, nonce24):
+    """v0.4 material: three domain-separated keyed-BLAKE3 calls, no HChaCha20."""
+    return (
+        blake3_keyed_xof(key32, DOM_KIN + nonce24, 32),
+        blake3_keyed_xof(key32, DOM_KOUT + nonce24, 32),
+        blake3_keyed_xof(key32, DOM_SEED + nonce24, 32),
+    )
+
+
+def encrypt_v04(key, nonce24, aad, pt):
+    k_in, k_out, enc_seed = derive_material_v04(key, nonce24)
+    tag = compute_tag(k_in, k_out, nonce24, aad, pt)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    return chacha20_xor(enc_key, 0, enc_nonce, pt), tag
+
+
+def decrypt_v04(key, nonce24, aad, ct, tag):
+    k_in, k_out, enc_seed = derive_material_v04(key, nonce24)
+    enc_key, enc_nonce = derive_enc(enc_seed, tag)
+    pt = chacha20_xor(enc_key, 0, enc_nonce, ct)
+    if compute_tag(k_in, k_out, nonce24, aad, pt) != tag:
+        return None
+    return pt
+
+
 # ── v0.5: direct material and a seed-bound tag ──────────────────────────
 #
 # Kept separate from the v0.3 functions above rather than parameterised: the
@@ -480,10 +514,10 @@ VECTORS = [
 
 
 def main():
-    unknown = [a for a in sys.argv[1:] if a not in ("--kat", "--v05", "--v06")]
+    unknown = [a for a in sys.argv[1:] if a not in ("--kat", "--v04", "--v05", "--v06")]
     if unknown:
         print(f"error: unknown argument(s) {unknown}; usage: "
-              "python3 tools/ref_impl.py [--kat] [--v05] [--v06]", file=sys.stderr)
+              "python3 tools/ref_impl.py [--kat] [--v04] [--v05] [--v06]", file=sys.stderr)
         sys.exit(2)
     self_check()
 
@@ -510,6 +544,20 @@ def main():
             print(f"ct  = {hx(ct)}")
             print(f"tag = {hx(tag)}")
             print()
+
+    # ── v0.4 vectors (opt-in) ──
+    if "--v04" in sys.argv:
+        print("=== v0.4 (direct material, v0.3 two-level tag) ===")
+        for name, test_name, k, n, aad, pt in VECTORS:
+            ct, tag = encrypt_v04(k, n, aad, pt)
+            assert decrypt_v04(k, n, aad, ct, tag) == pt, name
+            bad = bytearray(tag)
+            bad[0] ^= 1
+            assert decrypt_v04(k, n, aad, ct, bytes(bad)) is None, name
+            print(f"--- {name} ---")
+            print(f"ct  = {hx(ct)}")
+            print(f"tag = {hx(tag)}")
+        print()
 
     # ── v0.5 vectors (opt-in) ──
     if "--v05" in sys.argv:

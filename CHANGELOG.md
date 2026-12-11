@@ -8,6 +8,53 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### `ultra` cross-checks the ciphertext as well as the tag, on every entry point
+
+The `ultra` witness used to cover only the tag on the sending side, and the in-place
+encrypt carried no witness at all: a fault in `derive_enc` or in the keystream produced a
+ciphertext the *peer* rejected while the local gate passed, and the asymmetry had to be
+documented as deliberate. `ultra` is the mode that pays for detection at any cost, so the
+asymmetry is closed rather than described:
+
+* `src/witness.rs` gained `encrypt`, `encrypt_v04`, `encrypt_v05` and `encrypt_v06`, which
+  write the ciphertext into a caller-supplied slice as well as returning the tag;
+  `encrypt_tag` and its revision forms are gone.
+* Every encryption entry point — allocating and in-place, in the default API and in each
+  revision — now runs the witness and requires agreement on **both** the tag and the bytes
+  it is about to emit, through a new slice-shaped independent fold
+  (`ct_eq_independent_slice`) alongside `subtle`'s comparison. A disagreement is a local
+  rejection; on the in-place paths the caller's buffer is zeroized first, so a caller must
+  not assume its plaintext survives a failed call (documented at each entry point).
+* `v0.4` gained the in-place detached pair it never had, so all three revisions carry the
+  full entry-point set and the same witness coverage.
+* Every rejection gate in `src/v04.rs`, `src/v05.rs` and `src/v06.rs` is now two slots
+  checked **in series**, like `src/lib.rs`'s — a single corrupted branch can no longer skip
+  both rejections, which one combined `decision0.is_err() || decision1.is_err()` allowed.
+* The witness buffers are allocated before any key material exists, and both in-place
+  buffers exist before the plaintext copy is filled, so an allocation refusal cannot return
+  through a live secret or drop a plaintext copy unwiped.
+
+Guards: `tests/decision_scope.rs` pins the new gate sequences, the slice fold's fixed shape
+*and* its accumulator; `tests/ultra.rs` pins the call sites in both directions and a new
+per-revision gate/witness-shape test; `tests/security.rs`'s wipe and `scrub_stack` tables
+cover the revision files, its syn-based guards now parse them too, and two new per-revision
+tables pin allocation ordering and every secret buffer's wipe count.
+`tools/fi_check.sh` gains two rows (`tests/encrypt_fault.rs`) that make the ciphertext
+cross-check a measured property: the same keystream fault fails the detector on `hardened`
+and passes it on `ultra`, because the refusal is local rather than a ciphertext the peer
+rejects. The slice fold is total: an unequal length is folded into the accumulator instead of
+asserted, so no path that decides whether a ciphertext is emitted can panic.
+
+### v0.4's domain literals get an independent anchor
+
+`src/v04.rs` and `src/witness.rs` duplicate `DOM_KIN`/`DOM_KOUT`/`DOM_SEED`, and
+`tests/v04.rs`'s Rust model imports the crate's own constants — so a typo made identically
+in both implementations passed every test. `tools/ref_impl.py` gained a v0.4 model and
+`tools/gen_v04_vectors.py` emits `tests/vectors_v04.txt` (25 rows), replayed byte for byte
+by `tests/v04.rs`. `src/lib.rs` also gained an in-crate RFC 8439 §2.3.2 block known-answer
+test, because `CHACHA_CONST` exists in three copies and a typo in both `src/lib.rs` copies
+was invisible to the witness.
+
 ### EasyCrypt game proofs for the mode-level reduction
 
 New `formal/easycrypt/`, checked by EasyCrypt r2022.04 on Why3 1.4.0 + Z3

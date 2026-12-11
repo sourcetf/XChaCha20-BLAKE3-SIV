@@ -31,6 +31,66 @@ tables. `v0.3`'s extra keyed-BLAKE3 call and extra ChaCha20 derivation block are
 per-message cost**, so the change shows at the small sizes and is inside the noise floor from
 16 KiB up.
 
+## Post-ciphertext-witness re-measurement (2026-12-11)
+
+**What changed.** Under `ultra` the witness now cross-checks the *ciphertext* as well as the
+tag on every encryption entry point, and the in-place encryptor carries the witness at all
+(it used to be the one path without it). The witness therefore computes a ChaCha20 keystream
+over the message on the sending side as well as the tag, so **every `ultra` encrypt cell in
+the older tables below predates this change**; the decrypt side is unchanged, and its cells
+below move only by host and campaign variance.
+
+The campaign was run with `tools/bench_3pass.sh` (the same protocol: three configurations,
+three passes each, order rotated between passes, `taskset -c 3`, `--warm-up-time 2
+--measurement-time 4`) and summarised by `tools/bench_summarise.py`. Its noise floor is much
+quieter than the 2026-10-04 `ultra` campaign's: **189 reference measurements, 63
+pass-to-pass cells, median spread 2.9%, p90 5.4%, worst 9.3%** (the older one measured
+12.7% / 105% / 148%).
+
+**What `ultra` costs against the default configuration** (decrypt and encrypt are the
+in-place APIs; median of three passes):
+
+| Message | decrypt | encrypt | round trip (in place) | round trip (allocating) |
+| --- | --- | --- | --- | --- |
+| 64 B | 2.24x | 2.23x | 2.19x | 2.20x |
+| 256 B | 2.58x | 2.70x | 2.60x | 2.67x |
+| 1 KiB | 4.00x | 4.16x | 4.19x | 4.11x |
+| 4 KiB | 6.38x | 6.55x | 6.33x | 6.51x |
+| 16 KiB | 11.72x | 11.62x | 11.94x | 10.90x |
+| 64 KiB | 13.64x | 13.99x | 13.68x | 13.27x |
+| 1 MiB | 19.13x | 18.41x | 18.21x | 16.00x |
+
+The encrypt column is no longer a tie: it tracks the decrypt column, because the sending
+side now recomputes the whole encryption — tag *and* keystream — with the scalar witness.
+That is the price of catching a keystream fault locally instead of shipping a ciphertext the
+peer rejects, and `ultra` is the configuration that pays it.
+
+**Throughput, ratio against `XChaCha20Poly1305`** (> 1 means this crate is faster):
+
+| Message | hardened enc | opt-out enc | ultra enc | hardened dec | opt-out dec | ultra dec |
+| --- | --- | --- | --- | --- | --- | --- |
+| 64 B | 0.61x | 0.60x | 0.28x | 0.44x | 0.57x | 0.20x |
+| 256 B | 0.60x | 0.58x | 0.22x | 0.45x | 0.56x | 0.17x |
+| 1 KiB | 0.63x | 0.61x | 0.15x | 0.49x | 0.59x | 0.13x |
+| 4 KiB | 0.72x | 0.73x | 0.11x | 0.65x | 0.71x | 0.10x |
+| 16 KiB | 1.06x | 1.11x | 0.09x | 1.04x | 1.11x | 0.09x |
+| 64 KiB | 1.23x | 1.13x | 0.09x | 1.16x | 1.23x | 0.09x |
+| 1 MiB | 1.43x | 1.39x | 0.08x | 1.48x | 1.43x | 0.07x |
+
+**Latency, microseconds** (`ref` is `XChaCha20Poly1305`):
+
+| Operation | Size | hardened | opt-out | ultra | ref |
+| --- | --- | --- | --- | --- | --- |
+| encrypt | 64 B | 5.18 | 5.36 | 11.56 | 3.18 |
+| decrypt | 64 B | 7.30 | 5.83 | 16.36 | 3.24 |
+| encrypt | 16 KiB | 33.31 | 32.21 | 387.15 | 35.17 |
+| decrypt | 16 KiB | 33.74 | 31.37 | 395.45 | 35.02 |
+| encrypt | 1 MiB | 1430.10 | 1444.10 | 26334.00 | 2050.00 |
+| decrypt | 1 MiB | 1407.70 | 1423.60 | 26927.00 | 2082.00 |
+
+The round trip against the reference, same campaign: hardened 0.52x at 64 B rising to 1.49x
+at 1 MiB, opt-out 0.59x to 1.43x, `ultra` 0.23x down to 0.08x.
+
 ## Post-vendored-BLAKE3 re-measurement (2026-10-24)
 
 **Measurement note (2026-10-27):** `scrub_stack` is now in every build, not only
@@ -68,8 +128,11 @@ tag and per-message KDF the construction performs, not the tail fallback. The
 old table below remains the record for the opt-out and `ultra` v0.3 measurements.
 
 `ultra` is a separate question. `examples/bench_aead.rs` uses the allocating
-`encrypt` (the only encrypt path that carries the witness) and `decrypt` (both
-decrypt paths carry it), against the hardened build:
+`encrypt` and `decrypt`; every entry point carries the witness now, in-place ones
+included, against the hardened build. **This table predates the ciphertext witness**
+(2026-12-11), so its `ultra` encrypt column is stale — the witness now also computes a
+keystream over the message on the sending side. The current figures are in the section
+above.
 
 | Message | ultra/hardened enc | ultra/hardened dec |
 | --- | --- | --- |
@@ -86,9 +149,10 @@ from-scratch **scalar** second implementation (its own ChaCha20 and BLAKE3), and
 cost is per byte. A bound of "no more than 50% slower than hardened" is not reachable
 by tuning the existing code; it would require a SIMD second implementation or
 narrowing what the witness recomputes — both are design changes to the `ultra`
-layer, not fixes to the construction. In-place encryption deliberately does not carry
-the witness, so its `ultra` cost is the hardened cost plus the other ultra layers;
-only the allocating encrypt and both decrypts pay the scalar witness.
+layer, not fixes to the construction. Every entry point pays the scalar witness: the
+in-place encryptor takes a plaintext copy before the buffer is overwritten and recomputes
+the whole encryption, so its `ultra` cost is the same per-byte second computation the
+allocating path pays, plus one copy.
 
 ## The three configurations, measured
 
@@ -178,14 +242,13 @@ comparison, and both are the price of a defence rather than an accident:
   3.058 → 3.405 at 4 KiB (+11%), the percentages the README's layer rows carry) and
   its share is inside the noise floor by 1 MiB (391 → 394 us, i.e. a tie inside the
   noise floor). Encryption pays nothing for it: 0.95 → 0.94 us.
-* **`ultra`'s witness is a per-byte cost on decrypt**, because it is a scalar
-  re-implementation: **2.7x the default at 64 B, 4.0x at 1 KiB, 11.0x at 64 KiB,
-  12.4x at 1 MiB** (re-measured after the residue-wipe pass, so read them against the
-  larger noise floor the note above describes) — which is why the
-  round trip above ends near 0.23x. Its in-place *encryption* carries no witness, so the
-  witness adds nothing there: the encrypt column is a tie from 16 KiB up (0.92-1.05x) and
-  its small-size excess (1.28-1.50x) is the other `ultra` layers; the allocating
-  `encrypt`, which does carry the witness, lands at 7.1x the default on the round trip at 1 MiB. If a deployment wants the fault model and not
+* **`ultra`'s witness is a per-byte cost on both sides**, because it is a scalar
+  re-implementation: on the 2026-12-11 campaign, **2.2x the default at 64 B, 4.0x at 1 KiB,
+  13.6x at 64 KiB, 19.1x at 1 MiB on decryption** and **2.2x / 4.2x / 14.0x / 18.4x on
+  in-place encryption**, which no longer has a witness-free column to hide in (the section
+  above has the full table). The figures this bullet carried before that campaign — 2.7x /
+  4.0x / 11.0x / 12.4x on decryption, with an in-place encrypt column that was a tie — came
+  from the noisier 2026-10-04 campaign and predate the ciphertext witness. If a deployment wants the fault model and not
   the cost, `hardened,dual-mac` — `ultra`'s two fault-model layers, without the witness
   and without the `locked`/`rng` layers — is the configuration to measure against; the
   table's `hardened` and `ultra` columns bracket it, since `dual-mac` costs one extra
@@ -218,10 +281,10 @@ This is the table the layer and fault rows cite, because a ratio against the
 | 64 KiB | 11.02x | 1.05x | 6.06x | 6.59x |
 | 1 MiB | 12.41x | 0.92x | 6.47x | 7.07x |
 
-The encrypt column is the point made above, in numbers: it is a tie at 64 KiB and
-beyond (the witness runs only on the allocating `encrypt`, which is why the
-allocating round trip is worse than the in-place one), while decrypt — which always
-cross-checks — grows with the message because the witness is byte-serial.
+That table predates the ciphertext witness: its encrypt column is a tie at 64 KiB and
+beyond because the witness then ran only on the allocating `encrypt`. Since the
+2026-12-11 change every encrypt path cross-checks, and the encrypt column tracks the
+decrypt one (see the section at the top of this file).
 
 **How far these ratios move between builds.** Every number in this file is one host's, one
 compiler's and one harness's. A third-party audit re-measured the layered configurations with

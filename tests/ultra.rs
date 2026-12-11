@@ -612,22 +612,25 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
     // failure even though several survive.
     assert_eq!(
         body.matches("zeroize_array(&mut witness_tag)").count(),
-        3,
-        "the witness's tag is secret-derived and wiped at each of its call sites: the \
-         `encrypt` rejection path and both decrypt entry points"
+        4,
+        "the witness's tag is secret-derived and wiped at each of its call sites: both \
+         encryption entry points and both decrypt entry points"
     );
     assert_eq!(
         body.matches("zeroize_slice(&mut witness_plaintext)")
             .count(),
-        2,
-        "the witness's recovered plaintext is secret-derived and must be wiped in both \
-         decrypt entry points"
+        5,
+        "the witness's plaintext copies are secret-derived and must be wiped in both \
+         decrypt entry points and on both paths out of the in-place encrypt (which holds \
+         the caller's plaintext)"
     );
     assert_eq!(
         body.matches("zeroize_slice(&mut witness_ciphertext)")
             .count(),
-        1,
-        "the in-place decrypt's witness ciphertext copy must be wiped with the rest"
+        9,
+        "every witness ciphertext copy must be wiped: both paths out of each rejection arm \
+         of `encrypt` and the in-place encrypt, and the in-place decrypt's copy of the \
+         caller's ciphertext"
     );
     // The counts above are whole-file. A dead helper carrying the same text can keep them
     // true after a real wipe is deleted, so bind each wipe to its entry point and order it
@@ -638,11 +641,19 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
     let dec = brace_blocks("pub fn decrypt(");
     assert_eq!(dec.len(), 1, "one `decrypt` expected");
     let dec = &dec[0];
+    let enc_inplace = brace_blocks("pub fn encrypt_in_place_detached(");
+    assert_eq!(
+        enc_inplace.len(),
+        1,
+        "one `encrypt_in_place_detached` expected"
+    );
+    let enc_inplace = &enc_inplace[0];
     let inplace = brace_blocks("pub fn decrypt_in_place_detached(");
     assert_eq!(inplace.len(), 1, "one `decrypt_in_place_detached` expected");
     let inplace = &inplace[0];
     for (name, function, expected_tag, expected_plain, expected_ct) in [
-        ("encrypt", enc, 1usize, 0usize, 0usize),
+        ("encrypt", enc, 1usize, 0usize, 5usize),
+        ("encrypt_in_place_detached", enc_inplace, 1, 3, 3),
         ("decrypt", dec, 1, 1, 0),
         ("decrypt_in_place_detached", inplace, 1, 1, 1),
     ] {
@@ -680,6 +691,18 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
                 .expect("decision call"),
         "`encrypt` must wipe `witness_tag` before the decision call"
     );
+    // Squashed: rustfmt wraps this gate's `accept_or_reject(` call across lines, so the
+    // order is only well defined once every space is removed.
+    let enc_inplace_squash = enc_inplace.split_whitespace().collect::<Vec<_>>().join("");
+    assert!(
+        enc_inplace_squash
+            .find("zeroize_array(&mutwitness_tag)")
+            .expect("asserted above")
+            < enc_inplace_squash
+                .find("accept_or_reject(tag_agree&ct_agree,")
+                .expect("decision call"),
+        "`encrypt_in_place_detached` must wipe `witness_tag` before the decision call"
+    );
     for (name, function) in [("decrypt", dec), ("decrypt_in_place_detached", inplace)] {
         let gate = function
             .find("let gate_pair =")
@@ -710,11 +733,12 @@ fn dual_mac_is_wired_into_both_decrypt_paths() {
 /// `scrub_stack` overwrites the derivation frames that the wipes cannot name. It is
 /// best-effort and has no behavioural signature, so nothing else notices if a call is
 /// dropped — and dropping one leaves key material in the region it exists to clear.
-/// Eight sites: three in `encrypt` (two witness-refusal returns and the success return),
-/// one in `encrypt_in_place_detached`, one in each decrypt entry point, and — the two
-/// this test used to omit, which is how an audit deleted both and kept the suite green —
-/// `LockedKey::new`'s success return and `LockedKey::check_integrity`, the latter on
-/// every `as_bytes()` and therefore on every use of a locked key.
+/// Twelve sites: five in `encrypt` (two witness-tag refusals, two witness-ciphertext
+/// refusals and the success return), three in `encrypt_in_place_detached` (its two
+/// refusal returns and the success return), one in each decrypt entry point, and — the
+/// two this test used to omit, which is how an audit deleted both and kept the suite
+/// green — `LockedKey::new`'s success return and `LockedKey::check_integrity`, the
+/// latter on every `as_bytes()` and therefore on every use of a locked key.
 #[test]
 fn scrub_stack_is_called_at_every_entry_point() {
     // Comments stripped, so the injection that kept this test green — replacing a real call
@@ -748,16 +772,16 @@ fn scrub_stack_is_called_at_every_entry_point() {
     }
 
     // Per function, not a whole-file count: a total is unbound to position, so a call
-    // moved into a helper nobody calls would keep it at eight. The expected sites are
-    // three in `encrypt` (the two witness-refusal returns and the success return), one
-    // in `encrypt_in_place_detached` (its only encrypt-side call -- the in-place path
-    // deliberately has no witness cross-check), one in each decrypt entry point, and one
-    // in each `LockedKey` entry point that derives key material (`new`, and
-    // `check_integrity`, which `as_bytes()` runs on every use).
+    // moved into a helper nobody calls would keep it at twelve. The expected sites are
+    // five in `encrypt` (two witness-tag refusals, two witness-ciphertext refusals and
+    // the success return), three in `encrypt_in_place_detached` (two refusals and the
+    // success return), one in each decrypt entry point, and one in each `LockedKey`
+    // entry point that derives key material (`new`, and `check_integrity`, which
+    // `as_bytes()` runs on every use).
     let mut total = 0;
     for (name, expected) in [
-        ("pub fn encrypt(", 3),
-        ("pub fn encrypt_in_place_detached(", 1),
+        ("pub fn encrypt(", 5),
+        ("pub fn encrypt_in_place_detached(", 3),
         ("pub fn decrypt(", 1),
         ("pub fn decrypt_in_place_detached(", 1),
         ("pub fn new(key: &[u8; crate::KEY_LEN])", 1),
@@ -783,24 +807,26 @@ fn scrub_stack_is_called_at_every_entry_point() {
         );
         total += found;
     }
-    assert_eq!(total, 8, "all eight scrub_stack call sites must remain");
+    assert_eq!(total, 12, "all twelve scrub_stack call sites must remain");
 }
 
-/// Which entry points the witness is actually called from — all of them except one.
+/// Which entry points the witness is actually called from — all of them.
 ///
-/// This exists because the documentation claimed more than the code did, and the claim was
-/// believed for as long as nobody measured. The README said the witness cross-checks "on every
-/// encrypt"; in fact `encrypt_in_place_detached` has no encrypt-side cross-check, only the
-/// allocating `encrypt` does. It surfaced from the *benchmark*, not from reading: `ultra`'s
+/// This exists because the documentation once claimed more than the code did, and the claim
+/// was believed for as long as nobody measured. The README said the witness cross-checks "on
+/// every encrypt"; in fact `encrypt_in_place_detached` had no encrypt-side cross-check, only
+/// the allocating `encrypt` did. It surfaced from the *benchmark*, not from reading: `ultra`'s
 /// in-place encryption measured the same as the default configuration at 1 MiB while its
-/// decryption measured 11.5x slower, which is only possible if the encrypt path is not
+/// decryption measured 11.5x slower, which is only possible if the encrypt path was not
 /// re-hashing the message with the scalar witness.
 ///
-/// The asymmetry is deliberate (a fault on the encrypt side costs availability, not
-/// authenticity, and the check is a full per-byte re-hash on the API a caller picks for speed),
-/// so the fix was to state it and to pin it here. Both directions fail: a new witness call in
-/// the in-place path means the cost warning in the README is stale, and a removed call in any of
-/// the three covered entry points means a defence disappeared from a path the README promises.
+/// That asymmetry was closed rather than documented: every entry point — allocating and
+/// in-place, sending and receiving, in the default API and in each opt-in revision — now
+/// cross-checks the tag *and* the bytes it produces (ciphertext on the sending side,
+/// plaintext on the receiving side), at the cost of a second full computation plus one copy.
+/// This test pins the set of call sites in both directions: a removed call is a defence gone
+/// from a path the README promises, and a call added to a delegating entry point would
+/// compute the tag twice.
 #[test]
 fn the_witness_is_called_from_exactly_these_entry_points() {
     // Comments stripped: the positive half of this test used to be satisfiable by *prose* —
@@ -841,6 +867,7 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
         "pub fn decrypt_bounded_with_aad(",
         "pub fn decrypt_in_place_detached(",
         "pub fn encrypt(",
+        "pub fn encrypt_in_place_detached(",
     ] {
         // `body_of` reads the already comment-free `non_test_source`, so the doc comment on
         // `decrypt` that names `witness::decrypt` cannot stand in for the call.
@@ -866,14 +893,18 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
 
     // The same guard for the opt-in revisions: their witness call sites are pinned per
     // file, so a deleted cross-check in `v04`/`v05`/`v06` cannot hide behind the
-    // `src/lib.rs` scan. (`v0.4` has no in-place entry points; `v0.5`/`v0.6` do, and
-    // their in-place *encrypt* deliberately carries no witness, exactly as the default
-    // one does.)
+    // `src/lib.rs` scan. Every revision now carries the full four-entry-point set, and
+    // all four cross-check.
     for (path, src, entries) in [
         (
             "../src/v04.rs",
             non_test_source_of(include_str!("../src/v04.rs")),
-            &["pub fn decrypt(", "pub fn encrypt("][..],
+            &[
+                "pub fn decrypt(",
+                "pub fn decrypt_in_place_detached(",
+                "pub fn encrypt(",
+                "pub fn encrypt_in_place_detached(",
+            ][..],
         ),
         (
             "../src/v05.rs",
@@ -882,6 +913,7 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
                 "pub fn decrypt(",
                 "pub fn decrypt_in_place_detached(",
                 "pub fn encrypt(",
+                "pub fn encrypt_in_place_detached(",
             ][..],
         ),
         (
@@ -891,6 +923,7 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
                 "pub fn decrypt(",
                 "pub fn decrypt_in_place_detached(",
                 "pub fn encrypt(",
+                "pub fn encrypt_in_place_detached(",
             ][..],
         ),
     ] {
@@ -905,11 +938,143 @@ fn the_witness_is_called_from_exactly_these_entry_points() {
 
     let in_place_encrypt = body_of(&body, "pub fn encrypt_in_place_detached(");
     assert!(
-        !in_place_encrypt.contains("witness::"),
-        "if the in-place encrypt gains a witness cross-check, then it costs a full scalar \
-         re-hash per byte (measured ~1.2 ms/MiB) -- update README's 'What the witness is' and \
-         the fault table's witness row, which currently say this path does not carry it"
+        in_place_encrypt.contains("witness::encrypt("),
+        "the in-place encrypt must cross-check the tag *and* the ciphertext it wrote: the \
+         sending side is no longer exempt, and deleting this call is a defence removed from \
+         a path the README promises"
     );
+}
+
+/// The opt-in revisions must carry the same decision shape and the same witness agreement
+/// as the default API, per entry point.
+///
+/// `tests/decision_scope.rs` and the wipe tables in `tests/security.rs` read `src/lib.rs`.
+/// Without this test, a defence deleted from `src/v04.rs`, `src/v05.rs` or `src/v06.rs` — a
+/// dropped `black_box`, a gate rewritten as one combined `||` check, a witness comparison
+/// that is computed and discarded, a wipe removed from a rejection arm — leaves the whole
+/// suite green. The counts are exact and per file, so one deletion is one failure.
+#[test]
+fn the_revisions_carry_the_same_gate_and_witness_shape() {
+    for (path, src) in [
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        let flat = src.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Five gates per file: the tag and the ciphertext in `encrypt`, one in the in-place
+        // encrypt, and one in each decrypt entry point.
+        assert_eq!(
+            src.matches("let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);")
+                .count(),
+            5,
+            "{path}: each of the five gates must pre-set slot 0 as a rejection"
+        );
+        assert_eq!(
+            src.matches("let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);")
+                .count(),
+            5,
+            "{path}: each of the five gates must pre-set slot 1 as a rejection"
+        );
+        assert_eq!(
+            flat.matches(
+                "core::hint::black_box(&mut decision0); core::hint::black_box(&mut decision1);"
+            )
+            .count(),
+            5,
+            "{path}: each gate must make both pre-sets observable, or the optimizer deletes \
+             the `decision0` store"
+        );
+        assert_eq!(
+            src.matches("if decision0.is_err() {").count(),
+            5,
+            "{path}: one first check per gate"
+        );
+        assert_eq!(
+            src.matches("if decision1.is_err() {").count(),
+            5,
+            "{path}: one second check per gate"
+        );
+        assert_eq!(
+            src.matches("is_err() ||").count(),
+            0,
+            "{path}: the two checks must be separate `if`s, never one combined condition: a \
+             single corrupted branch must not be able to skip both rejections"
+        );
+        assert_eq!(
+            src.matches("return Err(Error::AuthenticationFailed);")
+                .count(),
+            10,
+            "{path}: both arms of all five gates must return `AuthenticationFailed`"
+        );
+        // The witness's outputs reach the gate, on every entry point and in both comparison
+        // shapes.
+        assert_eq!(
+            src.matches("witness_tag.ct_eq(&tag)").count(),
+            2,
+            "{path}: both encryption entry points compare the witness tag"
+        );
+        assert_eq!(
+            src.matches("witness_tag.ct_eq(&computed_tag)").count(),
+            2,
+            "{path}: both decrypt entry points compare the witness tag"
+        );
+        assert_eq!(
+            src.matches("witness_plaintext.as_slice().ct_eq(plaintext.as_slice())")
+                .count(),
+            1,
+            "{path}: `decrypt` compares the witness plaintext"
+        );
+        assert_eq!(
+            src.matches("witness_plaintext.ct_eq(buffer)").count(),
+            1,
+            "{path}: the in-place decrypt compares the witness plaintext"
+        );
+        assert_eq!(
+            src.matches("witness_ciphertext.as_slice().ct_eq(ciphertext.as_slice())")
+                .count(),
+            1,
+            "{path}: `encrypt` compares the witness ciphertext"
+        );
+        assert_eq!(
+            src.matches("witness_ciphertext.as_slice().ct_eq(buffer)")
+                .count(),
+            1,
+            "{path}: the in-place encrypt compares the witness ciphertext"
+        );
+        assert_eq!(
+            src.matches("ct_eq_independent_slice(&witness_ciphertext")
+                .count(),
+            2,
+            "{path}: both encryption entry points pass the ciphertext comparison through the \
+             independently shaped fold"
+        );
+        // And the witness's buffers are wiped on every path out.
+        assert_eq!(
+            src.matches("zeroize_array(&mut witness_tag)").count(),
+            4,
+            "{path}: every witness tag copy is wiped"
+        );
+        assert_eq!(
+            src.matches("zeroize_slice(&mut witness_plaintext)").count(),
+            5,
+            "{path}: every witness plaintext copy is wiped"
+        );
+        assert_eq!(
+            src.matches("zeroize_slice(&mut witness_ciphertext)")
+                .count(),
+            9,
+            "{path}: every witness ciphertext copy is wiped"
+        );
+    }
 }
 
 /// Whether `XSIV_ALLOW_UNLOCKED` *affirmatively* says this host knowingly runs a
@@ -1290,7 +1455,7 @@ fn the_witness_shares_only_the_specification_with_the_crate() {
         "fn block(",
         "fn compress(",
         "pub fn decrypt(",
-        "pub fn encrypt_tag(",
+        "pub fn encrypt(",
     ] {
         assert!(
             code.contains(f),

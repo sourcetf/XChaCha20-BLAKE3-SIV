@@ -239,8 +239,15 @@ const DIVISION_METHODS: &[&str] = &[
 /// material, 44 for the KDF, 65 for the tag), never anything derived from a key, nonce,
 /// AAD or message. ctgrind checks that mechanically.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    ("if", 53),
-    ("while", 14),
+    // 57 `if`: the four added since the 53 are the two rejection checks of each of the two
+    // `ultra` gates `encrypt` and `encrypt_in_place_detached` gained when the witness began
+    // cross-checking the ciphertext as well as the tag. They branch on the decision slots,
+    // never on key/nonce/AAD/message content -- the same accepted shape as every other
+    // rejection check in the file.
+    ("if", 57),
+    // 16 `while`: the two added since the 14 are the word and tail loops of
+    // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
+    ("while", 16),
     ("for", 25),
     ("loop", 3),
     ("match", 9),

@@ -1363,28 +1363,30 @@ fn the_decision_outcome_is_fail_closed() {
     assert_eq!(
         code.matches("let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);")
             .count(),
-        3,
+        5,
         "each call site must start slot 0 as a rejection: the two decrypt entry points, \
-         and `encrypt`'s `ultra` cross-check, which compares the witness's tag with its \
-         own and must not branch on that comparison itself (ctgrind reports it when it \
-         does: measured, one report inside `encrypt`)"
+         `encrypt`'s two `ultra` cross-checks (the tag, and the ciphertext it is about to \
+         emit) and the in-place encrypt's -- none of which may branch on a comparison \
+         itself (ctgrind reports it when one does: measured, one report inside `encrypt`)"
     );
     assert_eq!(
         code.matches("let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);")
             .count(),
-        3,
+        5,
         "each call site must start slot 1 as a rejection"
     );
     // The checks sit in series, each jumping to the rejection, so accepting is the
     // fall-through of both: a single corrupted branch lands on a rejection.
     assert_eq!(
         code.matches("if decision0.is_err() {").count(),
-        3,
-        "one first check per call site"
+        5,
+        "one first check per call site -- and the checks are separate `if`s, not one \
+         `decision0.is_err() || decision1.is_err()`: a single corrupted branch must not \
+         be able to skip both rejections"
     );
     assert_eq!(
         code.matches("if decision1.is_err() {").count(),
-        3,
+        5,
         "one second check per call site"
     );
     // `black_box` between the declarations and the call is what keeps both pre-sets in
@@ -1398,7 +1400,7 @@ fn the_decision_outcome_is_fail_closed() {
             "core::hint::black_box(&mut decision0); core::hint::black_box(&mut decision1);"
         )
         .count(),
-        3,
+        5,
         "each call site must make both pre-sets observable with `black_box`, or the \
          optimizer deletes the `decision0` store"
     );
@@ -1436,6 +1438,38 @@ fn the_decision_outcome_is_fail_closed() {
             1,
             "`encrypt`'s ultra cross-check must pre-set both slots through `black_box` \
              before the call:\n{sequence}"
+        );
+    }
+
+    // The two `ultra` gates `encrypt` gained when it began cross-checking the ciphertext
+    // as well as the tag, and the in-place encrypt's gate, are pinned the same way: a gate
+    // whose call takes other operands, or whose pre-sets are written after it, is the same
+    // defeat in a newer spelling.
+    // Squashed rather than flattened: rustfmt wraps the in-place gate's call across
+    // lines, so "the sequence" is only well defined once every space is removed. The
+    // needles stop at the last operand, because the closing punctuation is rustfmt's
+    // (`);` on one line, `,\n);` when it wraps).
+    let squash = code.split_whitespace().collect::<Vec<_>>().join("");
+    let squashed_init = init.split_whitespace().collect::<Vec<_>>().join("");
+    for (operands, what) in [
+        (
+            "accept_or_reject(ct_agree,ct_agree2,&mutdecision0,&mutdecision1",
+            "`encrypt`'s witness-ciphertext cross-check",
+        ),
+        (
+            "accept_or_reject(tag_agree&ct_agree,tag_agree2&ct_agree2,&mutdecision0,\
+             &mutdecision1",
+            "`encrypt_in_place_detached`'s witness cross-check",
+        ),
+    ] {
+        let sequence = format!(
+            "{squashed_init}core::hint::black_box(&mutdecision0);\
+             core::hint::black_box(&mutdecision1);{operands}"
+        );
+        assert_eq!(
+            squash.matches(sequence.as_str()).count(),
+            1,
+            "{what} must pre-set both slots through `black_box` before the call:\n{sequence}"
         );
     }
 
@@ -1501,8 +1535,9 @@ fn the_decision_outcome_is_fail_closed() {
             + code
                 .matches("if decision1.is_err() {\n            zeroize_array(&mut k_in);")
                 .count(),
-        2,
-        "`encrypt`'s two reject checks must wipe the derived key material"
+        6,
+        "`encrypt`'s two tag-reject checks, its two witness-ciphertext reject checks and the \
+         in-place encrypt's two must each wipe the derived key material first"
     );
     // ...and must actually reject. The counts above witness the headers and their first
     // wipe, not the `return`; deleting both returns from `encrypt`'s `ultra` arms left the
@@ -1514,10 +1549,11 @@ fn the_decision_outcome_is_fail_closed() {
         encrypt_body[0]
             .matches("return Err(Error::AuthenticationFailed);")
             .count(),
-        2,
-        "both `encrypt` `ultra` reject arms must return `AuthenticationFailed`; without \
-         the returns the decision wipes the key material and then falls through to issue \
-         a tag for a witness disagreement:\n{}",
+        4,
+        "all four of `encrypt`'s `ultra` reject arms (two for the tag cross-check, two for \
+         the ciphertext cross-check) must return `AuthenticationFailed`; without the returns \
+         the decision wipes the key material and then falls through to issue a tag for a \
+         witness disagreement:\n{}",
         encrypt_body[0]
     );
     // There must be no conditional jump *to the accept path*: accepting is the
@@ -1609,9 +1645,9 @@ fn the_decision_outcome_is_fail_closed() {
     // change it. The comparison, not the binding's exact spelling, is what is required.
     assert_eq!(
         non_test.matches("witness_tag.ct_eq(&tag)").count(),
-        1,
-        "`encrypt` must build its witness agreement from the witness tag and its own tag, \
-         not a placeholder"
+        2,
+        "each encryption entry point must build its witness agreement from the witness tag \
+         and its own tag, not a placeholder"
     );
     // The two decrypt paths compare the witness plaintext against the recovered one in
     // different shapes: `decrypt` (slices) and `decrypt_in_place_detached` (a slice
@@ -1629,6 +1665,34 @@ fn the_decision_outcome_is_fail_closed() {
         1,
         "`decrypt_in_place_detached` must compare the witness plaintext against the caller's \
          buffer"
+    );
+    // The sending side compares the witness's ciphertext as well as its tag, in both
+    // encryption entry points and in both shapes (against the slice it is about to return
+    // and against the caller's in-place buffer), each through the independently shaped
+    // fold as well -- so one shortened comparison cannot disarm both gates.
+    assert_eq!(
+        non_test
+            .matches("witness_ciphertext.as_slice().ct_eq(ciphertext.as_slice())")
+            .count(),
+        1,
+        "`encrypt` must compare the witness's ciphertext against the one it is about to \
+         return"
+    );
+    assert_eq!(
+        non_test
+            .matches("witness_ciphertext.as_slice().ct_eq(buffer)")
+            .count(),
+        1,
+        "`encrypt_in_place_detached` must compare the witness's ciphertext against the \
+         caller's buffer"
+    );
+    assert_eq!(
+        non_test
+            .matches("ct_eq_independent_slice(&witness_ciphertext")
+            .count(),
+        2,
+        "each encryption entry point must also pass its ciphertext comparison through the \
+         independently shaped fold"
     );
     // And the agreement must be what the block *returns*: every count above is an
     // existence witness for the comparison, none of them requires the returned `Choice`
@@ -1698,9 +1762,10 @@ fn the_decision_outcome_is_fail_closed() {
         "each decrypt entry point must run the independent implementation"
     );
     assert_eq!(
-        non_test.matches("witness::encrypt_tag(").count(),
-        1,
-        "`encrypt` must cross-check the tag with the independent implementation"
+        non_test.matches("witness::encrypt(").count(),
+        2,
+        "both encryption entry points must cross-check the tag *and* the ciphertext with \
+         the independent implementation"
     );
     // The declaration is `#[cfg(any(feature = "ultra", kani))] mod witness;`. `kani` is
     // the proof build's cfg, never set by cargo, so the production boundary is still the
@@ -1933,34 +1998,222 @@ fn the_witness_outputs_reach_the_agreement_unwritten() {
     // defeat, same rule. It has no `let witness_ok` to find a block by, so it is pinned
     // here rather than in the loop above.
     let non_test = non_test_source();
-    let decl = "let mut witness_tag = witness::encrypt_tag(";
+    let decl = "let mut witness_tag =";
+    let agree_needle = "witness_tag.ct_eq(&tag)";
     assert_eq!(
-        non_test.matches(decl).count(),
-        1,
-        "`encrypt` must receive the witness tag into one `let mut witness_tag =` binding"
+        non_test.matches("witness::encrypt(").count(),
+        2,
+        "both encryption entry points must run the independent implementation"
     );
-    let decl_at = non_test.find(decl).expect("asserted present above");
-    let call_at = decl_at + "let mut witness_tag = ".len();
-    let stmt_end = statement_end(&non_test, call_at);
-    let agree_line = "let agree: subtle::Choice = witness_tag.ct_eq(&tag);";
-    assert_eq!(
-        non_test.matches(agree_line).count(),
-        1,
-        "`encrypt`'s witness agreement must be the `witness_tag.ct_eq(&tag)` comparison"
-    );
-    let agree_at = non_test.find(agree_line).expect("asserted present above");
-    assert!(
-        agree_at > stmt_end,
-        "`encrypt`'s agreement must follow the witness call"
-    );
-    let gap = &non_test[stmt_end..agree_at];
-    for name in ["witness_tag", "tag"] {
+    let mut cursor = 0usize;
+    let mut sites = 0usize;
+    while let Some(rel) = non_test[cursor..].find("witness::encrypt(") {
+        let at = cursor + rel;
+        let head = &non_test[..at];
+        let decl_at = head
+            .rfind(decl)
+            .unwrap_or_else(|| panic!("encryption site {sites} has no `{decl}` binding"));
         assert!(
-            !contains_word(gap, name),
-            "`{name}` must not be touched between `encrypt`'s `witness::encrypt_tag(...)` \
-             call and its `let agree = ...` comparison: the same one-line write that empties \
-             a decrypt-path agreement empties this one, and it was measured green at 128 \
-             passed / 0 failed / 7 ignored as well.\nGap was:\n{gap}"
+            !non_test[decl_at..at].contains(';'),
+            "encryption site {sites}: the `witness::encrypt(...)` call must be the \
+             initialiser of its own `let mut witness_tag =` statement, not a second \
+             statement in a function that happens to bind one:\n{}",
+            &non_test[decl_at..at]
+        );
+        let stmt_end = statement_end(&non_test, at);
+        let agree_at = non_test[stmt_end..]
+            .find(agree_needle)
+            .map(|i| stmt_end + i)
+            .unwrap_or_else(|| {
+                panic!("encryption site {sites} never compares the witness tag against its own")
+            });
+        let gap = &non_test[stmt_end..agree_at];
+        for name in ["witness_tag", "tag"] {
+            assert!(
+                !contains_word(gap, name),
+                "`{name}` must not be touched between encryption site {sites}'s \
+                 `witness::encrypt(...)` call and its `witness_tag.ct_eq(&tag)` comparison: \
+                 the same one-line write that empties a decrypt-path agreement empties this \
+                 one, and it was measured green at 128 passed / 0 failed / 7 ignored as \
+                 well.\nGap was:\n{gap}"
+            );
+        }
+        cursor = agree_at + agree_needle.len();
+        sites += 1;
+    }
+    assert_eq!(
+        sites, 2,
+        "both encryption entry points' witness agreements must be pinned by this loop"
+    );
+}
+
+/// The slice-shaped fold is the second comparison shape on the sending side, and it must
+/// be as fixed as `ct_eq_independent` is: two loops, no early exit, both operands XORed at
+/// the same position, the accumulator passed through `black_box`, and the constant-time
+/// comparison as the return expression. A body that keeps those lines but returns a
+/// constant, or that exits early on the first difference, silently removes the
+/// single-fault defence the two shapes exist for -- and the ciphertext cross-check has no
+/// other second shape behind it.
+#[test]
+fn the_slice_fold_is_the_same_fixed_shape() {
+    let code = non_test_source();
+    let fold = brace_blocks("fn ct_eq_independent_slice(");
+    assert_eq!(fold.len(), 1, "one `ct_eq_independent_slice` expected");
+    let fold_code = strip_comments(&fold[0]);
+    let flat = fold_code.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        code.contains("#[cfg(feature = \"ultra\")]\n#[inline(never)]\nfn ct_eq_independent_slice("),
+        "`ct_eq_independent_slice` must keep both attributes: the cfg keeps it out of every \
+         build but `ultra`, and `#[inline(never)]` is what stops the compiler from merging \
+         the fold back into `subtle`'s loop"
+    );
+    for construct in ["if", "match", "return", "break", "continue", "else"] {
+        assert_eq!(
+            keyword_occurrences(&fold_code, construct),
+            0,
+            "`{construct}` inside `ct_eq_independent_slice` is a secret-dependent branch or \
+             an early exit:\n{}",
+            fold[0]
         );
     }
+    assert!(
+        flat.contains(
+            "let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap()) ^ \
+             u64::from_le_bytes(b[i..i + 8].try_into().unwrap());"
+        ),
+        "the fold must XOR the same 8-byte word position of both slices:\n{}",
+        fold[0]
+    );
+    assert!(
+        flat.contains("acc = core::hint::black_box(acc | x);"),
+        "the word must be accumulated into the running value through the optimizer \
+         barrier:\n{}",
+        fold[0]
+    );
+    assert!(
+        flat.contains("acc = core::hint::black_box(acc | (a[i] ^ b[i]) as u64);"),
+        "the tail byte must XOR the same position of both slices into the accumulator, \
+         through the same barrier:\n{}",
+        fold[0]
+    );
+    for (line, what) in [
+        ("let mut i = 0usize;", "the index starts at zero"),
+        (
+            "while i + 8 <= n",
+            "the word loop covers whole 8-byte words",
+        ),
+        ("i += 8;", "the word loop advances one word"),
+        ("while i < n", "the tail loop covers the remaining bytes"),
+        ("i += 1;", "the tail loop advances one byte"),
+    ] {
+        assert_eq!(
+            flat.matches(line).count(),
+            1,
+            "`ct_eq_independent_slice` must contain `{line}` exactly once ({what}):\n{}",
+            fold[0]
+        );
+    }
+    let word_loop = flat.find("while i + 8 <= n").unwrap();
+    let word_step = flat.find("i += 8;").unwrap();
+    let tail_loop = flat.find("while i < n").unwrap();
+    let tail_step = flat.find("i += 1;").unwrap();
+    assert!(
+        word_loop < word_step && word_step < tail_loop && tail_loop < tail_step,
+        "the word loop must run (and advance) before the tail loop:\n{}",
+        fold[0]
+    );
+    let last = fold_code
+        .trim_end()
+        .strip_suffix('}')
+        .expect("ct_eq_independent_slice must end in a closing brace")
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or("");
+    assert_eq!(
+        last, "acc.ct_eq(&0u64)",
+        "the fold must return the constant-time comparison of the accumulator:\n{}",
+        fold[0]
+    );
+}
+
+/// The slice fold's accumulator must be the value its final comparison sees, exactly as
+/// `ct_eq_independent`'s must.
+///
+/// The same mutation that defeated the tag fold's line pins defeats this one: insert
+/// `let acc = 0u64;` between the tail loop and the return and every pinned line stays
+/// present while the comparison answers a constant. The slice fold starts the accumulator
+/// at the XOR of the two lengths rather than at zero -- that is what makes an unequal
+/// length compare unequal without a branch or a panic -- so the declaration is pinned in
+/// that exact shape.
+#[test]
+fn the_slice_fold_accumulator_is_the_compared_value() {
+    let fold = brace_blocks("fn ct_eq_independent_slice(");
+    assert_eq!(fold.len(), 1, "one `ct_eq_independent_slice` expected");
+    let code = strip_comments(&fold[0]);
+    let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert_eq!(
+        flat.matches("let mut acc = (a.len() ^ b.len()) as u64;").count(),
+        1,
+        "`ct_eq_independent_slice` must declare its accumulator exactly once, seeded with          the length XOR: a seed of `0u64` makes unequal lengths compare equal, and a second          binding shadows the folded bytes:
+{}",
+        fold[0]
+    );
+    let binders: usize = [
+        "let acc =",
+        "let mut acc =",
+        "let ref acc =",
+        "let ref mut acc =",
+    ]
+    .iter()
+    .map(|form| flat.matches(form).count())
+    .sum();
+    assert_eq!(
+        binders, 1,
+        "`acc` must be bound exactly once in `ct_eq_independent_slice`: a second `let`          binding of the same name shadows the accumulator, discarding the OR-ed bytes          before the comparison:
+{}",
+        fold[0]
+    );
+    assert_eq!(
+        code.match_indices("acc")
+            .filter(|(at, _)| {
+                let before = code[..*at].chars().next_back();
+                let after = code[*at + 3..].chars().next();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+            .count(),
+        6,
+        "`ct_eq_independent_slice` must mention the accumulator exactly six times -- the          declaration, the two barrier-wrapped accumulations (each names `acc` on both          sides), and the final comparison. Any other mention is a write that discards the          folded bits before they are compared:
+{}",
+        fold[0]
+    );
+    assert_eq!(
+        code.matches("acc.ct_eq(&0u64)").count(),
+        1,
+        "the accumulator must be compared against zero exactly once:
+{}",
+        fold[0]
+    );
+    let cmp_at = code
+        .rfind("acc.ct_eq(&0u64)")
+        .expect("asserted present above");
+    let last_accum = code
+        .rfind("acc = core::hint::black_box(acc |")
+        .expect("the fold must accumulate into `acc`");
+    let accum_end = statement_end(&code, last_accum);
+    assert!(
+        accum_end <= cmp_at,
+        "the comparison must follow the last accumulation:
+{}",
+        fold[0]
+    );
+    assert!(
+        !contains_word(&code[accum_end..cmp_at], "acc"),
+        "`acc` must not be mentioned between the last accumulation and the comparison: any          statement there discards the folded bytes, and the fold then certifies two          ciphertexts whose bytes the loops covered:
+{}",
+        fold[0]
+    );
 }

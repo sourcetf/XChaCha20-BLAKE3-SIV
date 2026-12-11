@@ -3570,22 +3570,26 @@ fn every_allocation_happens_before_any_derivation() {
         (
             "encrypt",
             &[
-                ("k_in", 3),
-                ("k_out", 3),
-                ("enc_seed", 3),
-                ("enc_key", 1),
-                ("enc_nonce", 1),
-                ("tag", 2),
+                // Two witness-tag arms, two witness-ciphertext arms, and the success path.
+                ("k_in", 5),
+                ("k_out", 5),
+                ("enc_seed", 5),
+                ("enc_key", 3),
+                ("enc_nonce", 3),
+                ("tag", 4),
             ][..],
         ),
         (
             "encrypt_in_place_detached",
             &[
-                ("k_in", 1),
-                ("k_out", 1),
-                ("enc_seed", 1),
-                ("enc_key", 1),
-                ("enc_nonce", 1),
+                // Two witness arms and the success path; `tag` is returned, so it is wiped
+                // only on the two rejection arms.
+                ("k_in", 3),
+                ("k_out", 3),
+                ("enc_seed", 3),
+                ("enc_key", 3),
+                ("enc_nonce", 3),
+                ("tag", 2),
             ][..],
         ),
         (
@@ -3621,7 +3625,7 @@ fn every_allocation_happens_before_any_derivation() {
     for (name, buffers) in buffer_table {
         let expected_buffers = match name {
             "encrypt" => 6,
-            "encrypt_in_place_detached" => 5,
+            "encrypt_in_place_detached" => 6,
             "decrypt" => 6,
             "decrypt_in_place_detached" => 6,
             other => panic!("unexpected entry-point table row `{other}`"),
@@ -3650,7 +3654,7 @@ fn every_allocation_happens_before_any_derivation() {
             // Pin the live shape at each site the count just found. `encrypt`'s rejection
             // arms live inside its `#[cfg(feature = "ultra")]` block, so that predicate is
             // the one legitimate enclosing gate; every other site must have none.
-            let allowed: &[&str] = if name == "encrypt" {
+            let allowed: &[&str] = if matches!(name, "encrypt" | "encrypt_in_place_detached") {
                 &["feature=\"ultra\""]
             } else {
                 &[]
@@ -3665,7 +3669,7 @@ fn every_allocation_happens_before_any_derivation() {
             // every entry point's success-path wipe is a direct statement of the function
             // body (depth 1). `encrypt`'s `tag` is the one exception -- the tag is
             // returned, not wiped on success -- so it has no depth-1 site by design.
-            if !(name == "encrypt" && *buffer == "tag") {
+            if !(matches!(name, "encrypt" | "encrypt_in_place_detached") && *buffer == "tag") {
                 let top = top_level_count(&body, &wipe);
                 assert!(
                     top >= 1,
@@ -3698,12 +3702,13 @@ fn every_allocation_happens_before_any_derivation() {
 /// comparison's operands, and the table should cover both), the rationale where the
 /// wipe lives is corrected, and the count here is what makes the wipe survive an edit.
 ///
-/// The one deliberate **absence** is the two `zeroize_slice(&mut ciphertext);`
-/// statements that used to sit in `encrypt`'s `ultra` witness-rejection arms. They
-/// cleared a buffer that `alloc_zeroed` had just filled with zeros and the keystream
-/// had not touched yet — `O(plaintext.len())` volatile stores on a should-never-happen
-/// path, protecting nothing — so they are deleted rather than counted, and the `0`
-/// assertion at the end of this test pins the deletion.
+/// The one deliberate **position** is `zeroize_slice(&mut ciphertext);`: it belongs to the
+/// two arms of `encrypt`'s witness-*ciphertext* cross-check, which run after the keystream
+/// and therefore hold plaintext-derived bytes. The witness-*tag* arms above them must not
+/// carry it — they would clear a buffer that `alloc_zeroed` had just filled with zeros and
+/// the keystream had not touched yet, `O(plaintext.len())` volatile stores on a
+/// should-never-happen path, protecting nothing — so the assertion at the end of this test
+/// pins both the count and that every occurrence sits after the keystream.
 ///
 /// Wipes this table deliberately does **not** duplicate, because another test already
 /// pins the same statement (with a stronger, call-site-specific check) and a second
@@ -3897,8 +3902,8 @@ fn every_documented_wipe_has_a_witness() {
     // green until this count existed).
     let wipe_calls = full_wipe_calls();
     assert_eq!(
-        wipe_calls, 81,
-        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 81. \
+        wipe_calls, 121,
+        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 121. \
          This count is the backstop the per-site table cannot provide: a wipe added in a \
          function the table does not list would otherwise be unwitnessed. Count it, add the \
          site, or record why the new wipe is not listed."
@@ -3970,22 +3975,34 @@ fn every_documented_wipe_has_a_witness() {
          can reach BLAKE3's internal key state"
     );
 
-    // The one deliberate absence: `encrypt` no longer wipes its all-zero ciphertext
-    // buffer on the `ultra` witness-rejection arms. `0` is the recorded decision, not a
-    // witness to a wipe: the buffer comes from `alloc_zeroed` and the keystream has not
-    // run yet, so the wipe was `O(plaintext.len())` volatile stores on a path that must
-    // never be taken. If a wipe is wanted there after all, delete this assertion
-    // deliberately and say what it protects.
+    // The one positioned wipe: `encrypt` wipes its ciphertext buffer exactly twice, on the
+    // two arms of the witness-*ciphertext* cross-check — the only rejection paths where the
+    // buffer holds plaintext-derived bytes. The witness-*tag* arms above them must not
+    // carry it: the buffer comes from `alloc_zeroed` and the keystream has not run yet, so
+    // a wipe there is `O(plaintext.len())` volatile stores on a path that must never be
+    // taken, protecting nothing. Both halves are pinned — the count, and the position
+    // after the keystream call.
+    let encrypt_body = body_of("pub fn encrypt(").0;
     assert_eq!(
-        body_of("pub fn encrypt(")
-            .0
+        encrypt_body
             .matches("zeroize_slice(&mut ciphertext)")
             .count(),
-        0,
-        "`encrypt`'s witness-rejection arms must not wipe `ciphertext`: it is still all \
-         zeros there (`alloc_zeroed`, keystream below), and the wipe of an all-zero \
-         buffer is `O(msg)` work on a should-never-happen path, protecting nothing. \
-         Re-adding one is a decision, not a hygiene fix -- make it here."
+        2,
+        "`encrypt` must wipe `ciphertext` on both arms of the witness-ciphertext \
+         cross-check and nowhere else: the tag-rejection arms run before the keystream, \
+         where the buffer is still all zeros and a wipe protects nothing. Adding or \
+         removing one is a decision, not a hygiene fix -- make it here."
+    );
+    let ct_wipe = encrypt_body
+        .find("zeroize_slice(&mut ciphertext)")
+        .expect("asserted above");
+    let keystream = encrypt_body
+        .find("chacha20_keystream(")
+        .expect("`encrypt` must apply the keystream");
+    assert!(
+        ct_wipe > keystream,
+        "the `ciphertext` wipe must sit after the keystream: before it the buffer is all \
+         zeros and the wipe protects nothing"
     );
 
     // The counts above are text, and text does not resolve names: a local
@@ -4731,9 +4748,11 @@ fn witness_wipe_sites_are_pinned() {
         lines.len(),
         // 64 until the v0.4 witness (`material_v04`, `decrypt_v04`, `encrypt_tag_v04`)
         // was added: one wipe in the material call, five in `decrypt_v04` and three in
-        // `encrypt_tag_v04`.
-        73,
-        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 64 this count \
+        // `encrypt_tag_v04`. Then the encryption side began writing a ciphertext as well
+        // as returning a tag, so `encrypt` and `encrypt_v04`/`v05`/`v06` each gained the
+        // wipes their new outputs owe.
+        81,
+        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 81 this count \
          pins: a deleted witness wipe would leave derived material in the frames it runs \
          in, and no other guard counts these (the table in \
          `every_documented_wipe_has_a_witness` names only `src/lib.rs`'s `crate::zeroize_*` \
@@ -4779,11 +4798,15 @@ fn no_counted_wipe_is_inside_a_closure() {
             syn::visit::visit_item_mod(self, m);
         }
     }
-    // Both production sources: `src/lib.rs` and the vendored witness (which the ultra
-    // configuration runs and whose `wipe`/`wipe_words`/`.zeroize()` calls are wipes too).
+    // Every production source: `src/lib.rs`, the vendored witness (which the ultra
+    // configuration runs and whose `wipe`/`wipe_words`/`.zeroize()` calls are wipes too)
+    // and the three opt-in revisions, whose entry points carry the same wipes.
     for (name, source) in [
         ("src/lib.rs", LIB),
         ("src/witness.rs", include_str!("../src/witness.rs")),
+        ("src/v04.rs", include_str!("../src/v04.rs")),
+        ("src/v05.rs", include_str!("../src/v05.rs")),
+        ("src/v06.rs", include_str!("../src/v06.rs")),
     ] {
         let file = syn::parse_file(source)
             .unwrap_or_else(|e| panic!("{name} must parse as a Rust file: {e}"));
@@ -5670,6 +5693,18 @@ fn each_wiped_binding_is_declared_once_in_the_block_that_wipes_it() {
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
         ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
     ] {
         let file = syn::parse_file(&source).expect("the scanned source must parse as a Rust file");
         struct Bodies<'a> {
@@ -5787,6 +5822,14 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "aarch64_simd::blocks4",
         // The same in `src/witness.rs`, which has its own spellings.
         "witness::decrypt",
+        "witness::encrypt",
+        // The revision modules qualify the witness calls with `crate::`.
+        "crate::witness::decrypt_v04",
+        "crate::witness::decrypt_v05",
+        "crate::witness::decrypt_v06",
+        "crate::witness::encrypt_v04",
+        "crate::witness::encrypt_v05",
+        "crate::witness::encrypt_v06",
         "material",
         "material_v04",
         "material_v05",
@@ -6242,6 +6285,18 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         (
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
         ),
     ] {
         let file = syn::parse_file(&source).expect("the scanned source must parse as a Rust file");
@@ -8147,11 +8202,11 @@ fn scrub_stack_survives_at_every_entry_point_in_every_build() {
     }
 
     // Per function, not a whole-file total: a total is unbound to position, so a call
-    // moved into a helper nobody calls would keep it at eight.
+    // moved into a helper nobody calls would keep it at twelve.
     let mut total = 0;
     for (name, expected) in [
-        ("pub fn encrypt(", 3),
-        ("pub fn encrypt_in_place_detached(", 1),
+        ("pub fn encrypt(", 5),
+        ("pub fn encrypt_in_place_detached(", 3),
         ("pub fn decrypt(", 1),
         ("pub fn decrypt_in_place_detached(", 1),
         ("pub fn new(key: &[u8; crate::KEY_LEN])", 1),
@@ -8178,5 +8233,236 @@ fn scrub_stack_survives_at_every_entry_point_in_every_build() {
         );
         total += found;
     }
-    assert_eq!(total, 8, "all eight scrub_stack call sites must remain");
+    assert_eq!(total, 12, "all twelve scrub_stack call sites must remain");
+
+    // The opt-in revisions carry their own copies of the same four entry points, and a
+    // dropped `scrub_stack` there leaves key material in the region it exists to clear with
+    // nothing in this file noticing (everything above reads `src/lib.rs`).
+    for (path, source) in [
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        for (name, expected) in [
+            ("pub fn encrypt(", 5),
+            ("pub fn encrypt_in_place_detached(", 3),
+            ("pub fn decrypt(", 1),
+            ("pub fn decrypt_in_place_detached(", 1),
+        ] {
+            let function = body_of(&source, name);
+            let found = function.matches("crate::scrub_stack();").count();
+            assert_eq!(
+                found, expected,
+                "{path}: {name} must contain {expected} `crate::scrub_stack();` call sites, \
+                 found {found}: a dropped one leaves key material in the region it exists to \
+                 clear, and the default build's suite reads only `src/lib.rs`"
+            );
+            assert_eq!(
+                function.matches("scrub_stack();").count(),
+                found,
+                "{path}: {name} must not contain an unqualified `scrub_stack();`"
+            );
+            assert!(
+                !function.contains("black_box(false)") && !function.contains("if false"),
+                "{path}: {name}'s scrub calls must not be nested in a constant-false block"
+            );
+        }
+    }
+}
+
+/// The same allocation-ordering rule for the opt-in revisions.
+///
+/// `every_allocation_happens_before_any_derivation` reads `src/lib.rs`; the three revision
+/// modules carry their own copies of all four entry points, and a buffer allocated at its
+/// use site there is the same defect -- the `?` returns through live key material without
+/// wiping it. It was not hypothetical: the witness-ciphertext buffers in `v04`/`v05`/`v06`
+/// were first added *after* `derive_material`, which is exactly what this rule exists to
+/// catch, and nothing in the suite noticed until an audit read the diff.
+#[test]
+fn the_revisions_allocate_before_they_derive() {
+    /// The body of `pub fn name(` in `source`, brace-matched.
+    fn body_of_in(source: &str, marker: &str) -> String {
+        let start = source
+            .find(marker)
+            .unwrap_or_else(|| panic!("`{marker}` not found"));
+        let after = &source[start..];
+        let open = after.find('{').expect("block without a body");
+        let mut depth = 0usize;
+        for (i, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return after[..=open + i].to_string();
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unbalanced braces in `{marker}`");
+    }
+
+    for (path, source) in [
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        for name in [
+            "encrypt",
+            "encrypt_in_place_detached",
+            "decrypt",
+            "decrypt_in_place_detached",
+        ] {
+            let body = body_of_in(&source, &format!("pub fn {name}("));
+            let derive = body
+                .find("derive_material(")
+                .unwrap_or_else(|| panic!("{path}: {name} derives no key material"));
+            for (alloc, _) in body.match_indices("alloc_zeroed(") {
+                assert!(
+                    alloc < derive,
+                    "{path}: {name} allocates at byte {alloc}, after deriving key material at                      byte {derive}: an `AllocationFailed` from that `?` returns through live                      key material without wiping it. Move the allocation above the first                      derivation."
+                );
+            }
+            // The same class under other spellings, as the `src/lib.rs` guard pins them.
+            for spelling in [
+                "vec![",
+                "Vec::",
+                "try_reserve",
+                ".to_vec(",
+                "Box::new",
+                ".collect(",
+            ] {
+                for (at, _) in body.match_indices(spelling) {
+                    assert!(
+                        at < derive,
+                        "{path}: {name} uses `{spelling}` at byte {at}, after deriving key                          material at byte {derive}: an allocation that can fail or abort after                          the derivation is the defect this rule exists for."
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The same per-entry-point secret-buffer wipe counts for the opt-in revisions.
+///
+/// `every_allocation_happens_before_any_derivation`'s buffer table reads `src/lib.rs`; the
+/// three revision modules carry their own copies of all four entry points and their own
+/// wipes, so deleting `zeroize_array(&mut k_in)` from `v05::encrypt` — or moving it inside
+/// a rejection arm so the success path stops wiping — leaves every test in this suite green.
+/// The counts are exact and per entry point, as they are for `src/lib.rs`.
+#[test]
+fn the_revisions_wipe_every_secret_buffer_per_entry_point() {
+    /// The body of `pub fn name(` in `source`, brace-matched.
+    fn body_of_in(source: &str, marker: &str) -> String {
+        let start = source
+            .find(marker)
+            .unwrap_or_else(|| panic!("`{marker}` not found"));
+        let after = &source[start..];
+        let open = after.find('{').expect("block without a body");
+        let mut depth = 0usize;
+        for (i, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return after[..=open + i].to_string();
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unbalanced braces in `{marker}`");
+    }
+
+    for (path, source) in [
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        for (name, buffers) in [
+            (
+                "encrypt",
+                &[
+                    ("k_in", 5usize),
+                    ("k_out", 5),
+                    ("enc_seed", 5),
+                    ("enc_key", 3),
+                    ("enc_nonce", 3),
+                    ("tag", 4),
+                ][..],
+            ),
+            (
+                "encrypt_in_place_detached",
+                &[
+                    ("k_in", 3),
+                    ("k_out", 3),
+                    ("enc_seed", 3),
+                    ("enc_key", 3),
+                    ("enc_nonce", 3),
+                    ("tag", 2),
+                ][..],
+            ),
+            (
+                "decrypt",
+                &[
+                    ("k_in", 1),
+                    ("k_out", 1),
+                    ("enc_seed", 1),
+                    ("enc_key", 1),
+                    ("enc_nonce", 1),
+                    ("computed_tag", 1),
+                ][..],
+            ),
+            (
+                "decrypt_in_place_detached",
+                &[
+                    ("k_in", 1),
+                    ("k_out", 1),
+                    ("enc_seed", 1),
+                    ("enc_key", 1),
+                    ("enc_nonce", 1),
+                    ("computed_tag", 1),
+                ][..],
+            ),
+        ] {
+            let body = body_of_in(&source, &format!("pub fn {name}("));
+            for (buffer, expected) in buffers {
+                let wipe = format!("zeroize_array(&mut {buffer});");
+                let found = body.matches(wipe.as_str()).count();
+                assert_eq!(
+                    found, *expected,
+                    "{path}: `{name}` wipes `{buffer}` {found} times, not {expected}: a                      deleted (or added) wipe changes what survives on the stack, and the                      `src/lib.rs` table cannot see this file"
+                );
+            }
+        }
+    }
 }

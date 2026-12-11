@@ -51,13 +51,14 @@ fn a_tag_must_commit_to_the_message_it_was_issued_for() {
         // message-independent-tag fault the `ultra` witness disagrees for *every* message,
         // so `encrypt` returns `AuthenticationFailed` for every input — indistinguishable,
         // by construction, from an `encrypt` that unconditionally refuses. The in-place
-        // control below separates the two only when the refusal is *global* (it too
-        // breaks); a `pub fn encrypt` that always errored while the in-place path kept
-        // working would still pass this arm. No single-build discriminator exists, because
-        // the countermeasure and the fault produce the same observable. The behavioural
-        // cover for that shape is elsewhere: `tests/decision.rs` and
-        // `tools/fi_check.sh`'s `msg-independent-mac-witness` row exercise the success path
-        // under `hardened`, where the `.unwrap()`s below run.
+        // control below no longer separates the two by *working*: it carries the witness
+        // too, so it refuses as well. What it separates now is the rejection path's own
+        // contract — a witness disagreement zeroizes the caller's buffer, which an
+        // unconditional refusal that returns before the keystream does not. No stronger
+        // single-build discriminator exists, because the countermeasure and the fault
+        // produce the same observable. The behavioural cover for that shape is elsewhere:
+        // `tests/decision.rs` and `tools/fi_check.sh`'s `msg-independent-mac-witness` row
+        // exercise the success path under `hardened`, where the `.unwrap()`s below run.
         Err(e) => {
             if !cfg!(feature = "ultra") {
                 panic!("encrypt refused a legitimate small message outside `ultra`: {e:?}");
@@ -69,14 +70,21 @@ fn a_tag_must_commit_to_the_message_it_was_issued_for() {
             );
             // Positive control: an `encrypt` that refuses *every* input encodes
             // `AuthenticationFailed` unconditionally and would satisfy the assertion above
-            // without running any commitment check. The in-place entry point deliberately
-            // carries no witness, so the planted message-independent-tag fault leaves it
-            // working; if it also fails, the refusal is a global break, not the witness
-            // countermeasure this test is paired with.
+            // without running any commitment check. The in-place entry point carries the
+            // witness too, so it refuses the same way; what separates the two is the
+            // rejection path's contract -- a witness disagreement zeroizes the caller's
+            // buffer, and an unconditional refusal that returned before the keystream
+            // would leave the plaintext sitting in it.
             let mut control = issued_for.to_vec();
-            encrypt_in_place_detached(&KEY, &NONCE, AAD, &mut control).expect(
-                "the in-place encryptor must still issue a tag: an `encrypt` that refuses \
-                 every input is not the `ultra` witness countermeasure",
+            let control_err = encrypt_in_place_detached(&KEY, &NONCE, AAD, &mut control)
+                .expect_err("the in-place encryptor must refuse under `ultra`, like `encrypt`");
+            assert!(
+                matches!(control_err, xchacha20_blake3_siv::Error::AuthenticationFailed),
+                "the in-place refusal must be the independent implementation disagreeing, not {control_err:?}"
+            );
+            assert!(
+                control.iter().all(|b| *b == 0),
+                "a witness rejection must zeroize the caller's buffer: a refusal that returned before touching it is a global break, not the `ultra` countermeasure this test is paired with"
             );
             eprintln!(
                 "encrypt refused to issue a tag ({e:?}): the independent implementation \

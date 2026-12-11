@@ -217,11 +217,12 @@
 //!    deliberate fail-stop (`LockedKey::as_bytes` documents why).  It carries no
 //!    data-dependent *comparison*: the `ct_eq` feeding it is constant-time.
 //! 3. **The `ultra` witness's agreement check** reduces to the same decision as (1),
-//!    through an independent implementation. The comparison itself is in this file, at the
-//!    three entry points that run the witness — `encrypt`, `decrypt` and
-//!    `decrypt_in_place_detached` — not in `src/witness.rs`, which contains no `Choice` and
-//!    no `Result` at all: it computes a tag and hands it back, and this module compares it.
-//!    (`encrypt_in_place_detached` has no witness code and no `ct_eq`.) The list does not
+//!    through an independent implementation. The comparison itself is in the crate, at the
+//!    entry points that run the witness — `encrypt`, `decrypt`, `encrypt_in_place_detached`
+//!    and `decrypt_in_place_detached` here, and the same four in each of `src/v04.rs`,
+//!    `src/v05.rs` and `src/v06.rs` — not in `src/witness.rs`, which contains no `Choice`
+//!    and no `Result` at all: it computes a tag (and, on the encryption side, a ciphertext)
+//!    and hands them back, and the crate compares them. The list does not
 //!    name "`witness`'s `Choice`/`Result` handling", because that code does not exist
 //!    (`tests/ultra.rs::the_witness_shares_only_the_specification_with_the_crate` forbids
 //!    `subtle::` in that file, which is what keeps the two implementations independent).
@@ -3182,6 +3183,11 @@ pub fn encrypt(
     // -- on a path the error type explicitly invites the caller to retry, and which the
     // `ultra` stack scrub would have had to cover as well.)
     let mut ciphertext = alloc_zeroed(plaintext.len())?;
+    // The witness's own ciphertext buffer, allocated before any key material exists for
+    // the same reason the main one is: an allocation refusal must not return through
+    // live secrets.
+    #[cfg(feature = "ultra")]
+    let mut witness_ciphertext = alloc_zeroed(plaintext.len())?;
 
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
@@ -3194,8 +3200,8 @@ pub fn encrypt(
     // `ultra`: the independent implementation must produce the same tag. A mismatch is a
     // rejection here rather than a ciphertext the peer will refuse -- and on *this* entry
     // point it is the only way to notice a fault in the tag computation on the sending side
-    // at all. `encrypt_in_place_detached` sends too and deliberately carries no witness
-    // (see its documentation), so the sentence is scoped to `encrypt`.
+    // at all. `encrypt_in_place_detached` sends too and now cross-checks the tag and the
+    // ciphertext it wrote, so the sentence applies to both encryption entry points.
     //
     // The comparison is secret-derived (both operands are), so the branch on it goes through
     // `accept_or_reject` with the decrypt side's rather than standing here as an `if`: a
@@ -3208,7 +3214,7 @@ pub fn encrypt(
     {
         // The witness tag is a secret-derived MAC, so it is named and wiped like every other
         // MAC copy in this file rather than left to `scrub_stack` alone.
-        let mut witness_tag = witness::encrypt_tag(key, nonce, aad, plaintext);
+        let mut witness_tag = witness::encrypt(key, nonce, aad, plaintext, &mut witness_ciphertext);
         let agree: subtle::Choice = witness_tag.ct_eq(&tag);
         // The second gate uses the independently shaped fold, not the same `subtle`
         // loop twice. Passing `agree` to both slots let a single skipped instruction
@@ -3216,6 +3222,8 @@ pub fn encrypt(
         // single-fault case the two gates exist to remove.
         let agree2: subtle::Choice = ct_eq_independent(&witness_tag, &tag);
         crate::zeroize_array(&mut witness_tag);
+        // `witness_ciphertext` is kept for the comparison after the keystream below;
+        // it is plaintext-derived, so it is wiped on every path out.
         // Two rejections written before the call and checked in series, the same fail-closed
         // shape as both decrypt entry points: a fault that skips the call, or corrupts one
         // outcome, leaves a rejection standing.
@@ -3238,15 +3246,17 @@ pub fn encrypt(
             // below -- so it is named and wiped with the derived keys on this path, not
             // left to `scrub_stack`.
             crate::zeroize_array(&mut tag);
-            // No `ciphertext` wipe on this path. The buffer comes from `alloc_zeroed` and
+            // The witness ciphertext is plaintext-derived, so it is wiped here; the
+            // main `ciphertext` is not. That buffer comes from `alloc_zeroed` and
             // the keystream that would fill it runs *below* this return, so it is still
             // all zeros: a wipe here is `O(plaintext.len())` volatile stores on a path
             // that must never be taken, protecting nothing. A wipe is deliberately absent
             // here (and in the `decision1` arm below) rather than counted;
             // `tests/security.rs` pins the absence so re-adding it is
             // a decision rather than a hygiene reflex.
+            crate::zeroize_slice(&mut witness_ciphertext);
             // `scrub_stack` is called on the *success* path below, after the last
-            // derivation; this early return skips it, so the `witness::encrypt_tag` frame
+            // derivation; this early return skips it, so the `witness::encrypt` frame
             // that just ran (it held the key and the tag it derived) is left in the region
             // the scrub exists to overwrite. Cheap (0.5-1 us) and only on a path that
             // should never be taken, so it is paid here too.
@@ -3258,9 +3268,9 @@ pub fn encrypt(
             crate::zeroize_array(&mut k_out);
             crate::zeroize_array(&mut enc_seed);
             crate::zeroize_array(&mut tag);
-            // No `ciphertext` wipe: see the `decision0` arm above -- the buffer is still
-            // all zeros here, so the wipe was `O(plaintext.len())` work that protected
-            // nothing.
+            // No main-`ciphertext` wipe: see the `decision0` arm above -- the buffer is
+            // still all zeros here. The witness's own ciphertext is plaintext-derived.
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
@@ -3270,6 +3280,53 @@ pub fn encrypt(
     derive_enc(&enc_seed, &tag, &mut enc_key, &mut enc_nonce);
 
     chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);
+
+    // The witness's own ciphertext must equal the one just produced. This is the half
+    // of the cross-check that a tag comparison cannot see: a fault in `derive_enc` or in
+    // the keystream leaves the tag correct and the ciphertext wrong, and the caller
+    // would otherwise emit a ciphertext the peer refuses. Two gates again, with the
+    // same pre-set-rejection shape, so a single fault cannot accept.
+    #[cfg(feature = "ultra")]
+    {
+        let ct_agree: subtle::Choice = witness_ciphertext.as_slice().ct_eq(ciphertext.as_slice());
+        let ct_agree2: subtle::Choice = ct_eq_independent_slice(&witness_ciphertext, &ciphertext);
+        let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+        let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+        core::hint::black_box(&mut decision0);
+        core::hint::black_box(&mut decision1);
+        accept_or_reject(ct_agree, ct_agree2, &mut decision0, &mut decision1);
+        if decision0.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            // Both ciphertext buffers hold plaintext-derived bytes at this point, so
+            // both are wiped: unlike the tag-rejection path above (where the main
+            // buffer is still all zeros) this one is reached after the keystream.
+            crate::zeroize_slice(&mut ciphertext);
+            crate::zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        if decision1.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            // Both ciphertext buffers hold plaintext-derived bytes at this point, so
+            // both are wiped: unlike the tag-rejection path above (where the main
+            // buffer is still all zeros) this one is reached after the keystream.
+            crate::zeroize_slice(&mut ciphertext);
+            crate::zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        crate::zeroize_slice(&mut witness_ciphertext);
+    }
 
     crate::zeroize_array(&mut k_in);
     crate::zeroize_array(&mut k_out);
@@ -3287,15 +3344,15 @@ pub fn encrypt(
 
 /// Encrypt `buffer` in place, returning the detached tag.
 ///
-/// **The `ultra` witness is deliberately not called here, and that asymmetry is part of
-/// the design rather than an omission.** The allocating [`encrypt`] cross-checks its tag
-/// against `witness::encrypt_tag` before returning; this entry point computes the tag once.
-/// A fault in the tag computation on this path therefore yields a tag the *receiver* will
-/// reject (the peer derives its encryption material from the received tag and recomputes
-/// the tag over the plaintext it recovers), rather than a local rejection — availability,
-/// not authenticity. The reason is cost: the scalar witness is a full re-hash, measured at
-/// roughly +1.2 ms/MiB, which is the wrong trade on the API a caller chooses for speed.
-/// README's "What the witness is" states the same thing, and `tests/ultra.rs`
+/// **Under `ultra` this entry point cross-checks both the tag and the ciphertext it
+/// wrote**, like the allocating [`encrypt`]: the witness recomputes the whole encryption
+/// from a plaintext copy taken before the buffer is overwritten, and a disagreement is a
+/// local rejection rather than a ciphertext the peer will refuse. The cost is the same
+/// second full computation the allocating path pays, plus one plaintext copy — `ultra`
+/// buys detection on the sending side at that price, and no entry point is exempt.
+///
+/// **On that rejection the buffer is zeroized**, so a caller must not assume its plaintext
+/// survives a failed call; `tests/ultra.rs`
 /// (`the_witness_is_called_from_exactly_these_entry_points`) pins the set of call sites.
 ///
 /// # Allocation
@@ -3309,8 +3366,8 @@ pub fn encrypt(
 /// # Errors
 ///
 /// [`Error::MessageTooLong`] / [`Error::AadTooLong`] if an input exceeds
-/// [`MAX_MSG_SIZE`]. This entry point has no witness cross-check, so it has no
-/// `AuthenticationFailed` path.
+/// [`MAX_MSG_SIZE`]. Under `ultra`, [`Error::AuthenticationFailed`] if the witness's tag or
+/// ciphertext disagrees with this call's, in which case the buffer has been zeroized.
 #[must_use = "the returned tag must be handled"]
 pub fn encrypt_in_place_detached(
     key: &[u8; 32],
@@ -3320,16 +3377,87 @@ pub fn encrypt_in_place_detached(
 ) -> Result<[u8; TAG_LEN], Error> {
     check_lengths(buffer.len(), aad.len())?;
 
+    // The witness needs the plaintext, which this entry point overwrites in place, so
+    // a copy is taken before any key material exists -- an allocation refusal here
+    // therefore cannot return through live secrets.
+    #[cfg(feature = "ultra")]
+    let mut witness_plaintext = alloc_zeroed(buffer.len())?;
+    #[cfg(feature = "ultra")]
+    let mut witness_ciphertext = alloc_zeroed(buffer.len())?;
+    // Both buffers exist before the copy is filled: while the second allocation is
+    // outstanding `witness_plaintext` holds nothing but zeros, so a refusal drops no
+    // plaintext on the floor.
+    #[cfg(feature = "ultra")]
+    witness_plaintext.copy_from_slice(buffer);
+
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     derive_material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
-    let tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
+    // `mut` is needed only under `ultra`, whose rejection paths wipe the tag.
+    #[allow(unused_mut)]
+    let mut tag = derive_tag(&k_in, &k_out, nonce, aad, buffer);
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
     derive_enc(&enc_seed, &tag, &mut enc_key, &mut enc_nonce);
 
     chacha20_apply(&enc_key, 0, &enc_nonce, &Input::InPlace, buffer);
+
+    // The witness recomputes the whole encryption from the plaintext copy and must
+    // agree on the tag *and* on the ciphertext this call just wrote into `buffer`.
+    #[cfg(feature = "ultra")]
+    {
+        let mut witness_tag =
+            witness::encrypt(key, nonce, aad, &witness_plaintext, &mut witness_ciphertext);
+        let tag_agree: subtle::Choice = witness_tag.ct_eq(&tag);
+        let tag_agree2: subtle::Choice = ct_eq_independent(&witness_tag, &tag);
+        let ct_agree: subtle::Choice = witness_ciphertext.as_slice().ct_eq(buffer);
+        let ct_agree2: subtle::Choice = ct_eq_independent_slice(&witness_ciphertext, buffer);
+        crate::zeroize_array(&mut witness_tag);
+
+        let mut decision0: Result<(), Error> = Err(Error::AuthenticationFailed);
+        let mut decision1: Result<(), Error> = Err(Error::AuthenticationFailed);
+        core::hint::black_box(&mut decision0);
+        core::hint::black_box(&mut decision1);
+        accept_or_reject(
+            tag_agree & ct_agree,
+            tag_agree2 & ct_agree2,
+            &mut decision0,
+            &mut decision1,
+        );
+        if decision0.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            // The caller's buffer holds the ciphertext this call produced, and the two
+            // witness buffers hold plaintext-derived bytes: all three are wiped.
+            crate::zeroize_slice(buffer);
+            crate::zeroize_slice(&mut witness_plaintext);
+            crate::zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        if decision1.is_err() {
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            // The caller's buffer holds the ciphertext this call produced, and the two
+            // witness buffers hold plaintext-derived bytes: all three are wiped.
+            crate::zeroize_slice(buffer);
+            crate::zeroize_slice(&mut witness_plaintext);
+            crate::zeroize_slice(&mut witness_ciphertext);
+            crate::scrub_stack();
+            return Err(Error::AuthenticationFailed);
+        }
+        crate::zeroize_slice(&mut witness_plaintext);
+        crate::zeroize_slice(&mut witness_ciphertext);
+    }
 
     crate::zeroize_array(&mut k_in);
     crate::zeroize_array(&mut k_out);
@@ -3426,6 +3554,36 @@ fn ct_eq_independent(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
     // TAG_LEN is 65, so one byte is left over; a general loop rather than a
     // hard-coded tail keeps this correct if TAG_LEN ever changes.
     while i < TAG_LEN {
+        acc = core::hint::black_box(acc | (a[i] ^ b[i]) as u64);
+        i += 1;
+    }
+    acc.ct_eq(&0u64)
+}
+
+/// The same independently shaped constant-time equality over two equal-length
+/// slices, for the ciphertext comparison the `ultra` witness makes on the encrypt
+/// side (the tag comparison has a fixed length and uses the `[u8; TAG_LEN]` form
+/// above). Different shape from `subtle`'s byte-at-a-time loop for the same
+/// reason: a single fault that shortened one comparison must not disarm both
+/// gates. Constant time: the loop bounds depend only on the public length.
+#[cfg(feature = "ultra")]
+#[inline(never)]
+fn ct_eq_independent_slice(a: &[u8], b: &[u8]) -> subtle::Choice {
+    // A length mismatch is folded into the accumulator rather than asserted or branched
+    // on: the function stays total (no panic on a path that decides whether a ciphertext
+    // is emitted) and branch-free, and unequal lengths answer "not equal" through the same
+    // constant-time comparison as unequal bytes. The loops then walk the shorter slice, so
+    // the indexing below is in bounds for both operands.
+    let n = core::cmp::min(a.len(), b.len());
+    let mut acc = (a.len() ^ b.len()) as u64;
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap())
+            ^ u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        acc = core::hint::black_box(acc | x);
+        i += 8;
+    }
+    while i < n {
         acc = core::hint::black_box(acc | (a[i] ^ b[i]) as u64);
         i += 1;
     }
@@ -7260,12 +7418,13 @@ mod tests {
 
             let (ct, tag) = encrypt(&key, &nonce, &aad, &pt).unwrap();
 
-            // The tag the *encryption* side computes, independently.
-            assert_eq!(
-                crate::witness::encrypt_tag(&key, &nonce, &aad, &pt),
-                tag,
-                "witness tag disagrees at length {len}"
-            );
+            // The whole encryption the *sending* side computes, independently: the tag
+            // and the ciphertext, so a keystream fault is caught here and not only by
+            // the peer.
+            let mut w_ct = vec![0u8; ct.len()];
+            let w_enc_tag = crate::witness::encrypt(&key, &nonce, &aad, &pt, &mut w_ct);
+            assert_eq!(w_enc_tag, tag, "witness tag disagrees at length {len}");
+            assert_eq!(w_ct, ct, "witness ciphertext disagrees at length {len}");
 
             // And the whole decryption: plaintext and recomputed tag both. The witness
             // writes into a caller slice (see its documentation: allocation belongs to the
@@ -7803,5 +7962,34 @@ mod tests {
         let key_ref: &[u8; KEY_LEN] = key.as_ref();
         assert_eq!(*key_ref, [0x11; KEY_LEN]);
         assert_eq!(&*key, &[0x11; KEY_LEN]);
+    }
+
+    /// RFC 8439 §2.3.2: the ChaCha20 block function's known answer, in-crate.
+    ///
+    /// `CHACHA_CONST` exists in three copies in this crate (here, in `hchacha20_into` and
+    /// in `src/witness.rs`). A typo in the witness's copy is caught by its own differential
+    /// tests, but one made identically in *both* `src/lib.rs` copies is invisible to the
+    /// witness, which never reads them; the out-of-crate anchor is `tools/ref_impl.py`'s
+    /// self-check, which only runs when someone regenerates vectors. This is the in-crate
+    /// one, over the whole 64-byte block rather than a prefix.
+    #[test]
+    fn chacha20_block_matches_rfc_8439() {
+        let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let nonce = [
+            0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let mut out = [0u8; 64];
+        chacha20_block_into(&key, 1, &nonce, &mut out);
+        let expected: [u8; 64] = [
+            0x10, 0xf1, 0xe7, 0xe4, 0xd1, 0x3b, 0x59, 0x15, 0x50, 0x0f, 0xdd, 0x1f, 0xa3, 0x20,
+            0x71, 0xc4, 0xc7, 0xd1, 0xf4, 0xc7, 0x33, 0xc0, 0x68, 0x03, 0x04, 0x22, 0xaa, 0x9a,
+            0xc3, 0xd4, 0x6c, 0x4e, 0xd2, 0x82, 0x64, 0x46, 0x07, 0x9f, 0xaa, 0x09, 0x14, 0xc2,
+            0xd7, 0x05, 0xd9, 0x8b, 0x02, 0xa2, 0xb5, 0x12, 0x9c, 0xd1, 0xde, 0x16, 0x4e, 0xb9,
+            0xcb, 0xd0, 0x83, 0xe8, 0xa2, 0x50, 0x3c, 0x4e,
+        ];
+        assert_eq!(
+            out, expected,
+            "the ChaCha20 block function disagrees with RFC 8439 §2.3.2"
+        );
     }
 }

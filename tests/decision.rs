@@ -1,8 +1,9 @@
 //! The accept/reject decision, as a test that a *fault* can break.
 //!
 //! `tools/fi_check.sh` runs this in eleven configurations — the eleven rows of its
-//! **fourteen-row** campaign that name `--test decision` (two further rows drive
-//! `tests/mac_commitment.rs` and one drives `tests/security.rs`) —
+//! **sixteen-row** campaign that name `--test decision` (two further rows drive
+//! `tests/mac_commitment.rs`, one drives `tests/security.rs` and two drive
+//! `tests/encrypt_fault.rs`) —
 //! each one a fault written down as a source change and applied to a fresh copy of the
 //! crate. On the clean `hardened` and opt-out (`--no-default-features`) builds it must
 //! pass, and the rows that must *fail* are the real faults: a neutralised gate on the

@@ -304,6 +304,17 @@ PY
 # The attack `dual-mac` exists for: make the stored tag equal the received one. Every
 # gate then compares two equal values and is satisfied -- unless a second, independent
 # computation disagrees, which is what this patch leaves in place.
+patch_keystream_corrupted() {  # a byte of the ciphertext encrypt just produced is flipped
+  python3 - "$1/src/lib.rs" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "    chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);"
+assert s.count(old) == 1, f"encrypt keystream call sites: {s.count(old)}"
+new = old + "\n    if !ciphertext.is_empty() {\n        ciphertext[0] ^= 1;\n    }"
+open(p, "w").write(s.replace(old, new, 1))
+PY
+}
+
 patch_recomputed_tag_ignored() {
   python3 - "$1/src/lib.rs" <<'PY'
 import sys
@@ -446,6 +457,14 @@ run_row dual-mac-isolated "--features hardened,dual-mac" decision pass patch_rec
 # it is a different program whose tag commits to the message.
 run_row msg-independent-mac-hardened "--features hardened,dual-mac" mac_commitment fail patch_message_independent_mac
 run_row msg-independent-mac-witness  "--features ultra"             mac_commitment pass patch_message_independent_mac
+
+# The sending side, under a fault in its own keystream. Without the witness the call
+# emits a ciphertext the peer rejects and `tests/encrypt_fault.rs`'s round trip fails;
+# with the witness the ciphertext cross-check refuses locally and that test accepts
+# exactly that refusal. Same fault, same detector, two builds, opposite expectations --
+# which is what makes the ciphertext cross-check a measured property rather than a claim.
+run_row encrypt-keystream-hardened "--features hardened" encrypt_fault fail patch_keystream_corrupted
+run_row encrypt-keystream-witness  "--features ultra"    encrypt_fault pass patch_keystream_corrupted
 
 # Defensive, not about forgery: a skipped wipe is a defect the security test catches.
 run_row wipe-skipped        "--no-default-features"    security fail patch_wipe_skipped

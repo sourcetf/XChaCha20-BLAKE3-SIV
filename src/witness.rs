@@ -19,16 +19,15 @@
 //! over-reading:
 //!
 //! * **It does buy:** any fault confined to one implementation, *on a path the caller
-//!   cross-checks in full*. The two decryption entry points compare both the recomputed
-//!   keystream (through the plaintext) and the tag, so a compressed keystream, a corrupted
-//!   comparison, a skipped round, a wrong constant, a pin on the tag or a fault in the
-//!   `blake3` dependency's own state has to land on both implementations, in the same way,
-//!   to survive. **Where the comparison is narrower, so is this bullet:** the allocating
-//!   `encrypt` cross-checks only the *tag* (`witness::encrypt_tag`; there is no witness
-//!   keystream), so a keystream fault there yields a correct tag over a corrupt ciphertext
-//!   and is caught by the receiver's `decrypt`, not locally — and
-//!   `encrypt_in_place_detached` carries no witness at all. Both asymmetries are
-//!   deliberate and stated in the README and `src/lib.rs`'s entry-point docs.
+//!   cross-checks in full* — and every path now is one. Each decryption entry point
+//!   compares both the recomputed keystream (through the plaintext) and the tag, and each
+//!   encryption entry point compares both the tag and the ciphertext it is about to emit
+//!   (`encrypt`, `encrypt_v04`/`v05`/`v06` and the in-place encrypts, which take a plaintext
+//!   copy for the purpose). So a compressed keystream, a corrupted comparison, a skipped
+//!   round, a wrong constant, a pin on the tag or a fault in the `blake3` dependency's own
+//!   state has to land on both implementations, in the same way, to survive — on the
+//!   sending side as well as the receiving one. There is no narrower comparison left to
+//!   caveat, and `tests/ultra.rs` pins that per entry point.
 //! * **It does not buy:** two faults, one in each implementation; a fault in the shared
 //!   *inputs* (a corrupted key byte corrupts both sides identically); a fault in the
 //!   comparison that ANDs the agreement itself; and anything physical — power, EM, a
@@ -84,8 +83,9 @@ use crate::{DOM_ENC, DOM_PRE, DOM_TAG, NONCE_LEN, SUBKEY_DOMAIN, TAG_LEN};
 /// wiped, not "every buffer it names".)
 ///
 ///   * **By-value return temporaries**, which no wipe in the callee can name: a `[u32; 8]`
-///     CV, the `[u8; 32]` from `hchacha20`, and the 65-byte tags `tag`/`decrypt`/
-///     `encrypt_tag` return, exactly as `src/lib.rs::derive_enc`'s doc describes for its own
+///     CV, the `[u8; 32]` from `hchacha20`, and the 65-byte tags `tag`/`decrypt`/`encrypt`
+///     (and their `_v04`/`_v05`/`_v06` forms) return, exactly as `src/lib.rs::derive_enc`'s
+///     doc describes for its own
 ///     44-byte aggregate. The construction buffers are written through caller slices for that
 ///     reason; the caller (`src/lib.rs`) wipes its own copies of the tags, and `scrub_stack`
 ///     remains the cover for the return slots themselves.
@@ -665,7 +665,10 @@ impl Hasher {
             "chunk count 0 means the chunk counter wrapped; the tree position is undefined"
         );
         let mut chunks = total_chunks;
-        while chunks & 1 == 0 {
+        // `chunks != 0` is not reachable today (the `debug_assert!` above says why), but
+        // the loop is written so the impossible case cannot underflow `len - 1` or spin in
+        // release, where the assert is compiled out.
+        while chunks != 0 && chunks & 1 == 0 {
             // The popped CV is key-derived; wipe the slot it leaves behind as well as the copy
             // this function folds, so nothing in the stack's storage outlives its use.
             //
@@ -908,21 +911,36 @@ pub fn decrypt(
     recomputed
 }
 
-/// The tag the *encryption* side would produce, independently.
-pub fn encrypt_tag(
+/// The whole encryption, independently: writes the ciphertext into `ciphertext`
+/// and returns the tag. A caller under `ultra` compares both, so a fault in the
+/// main path's key derivation or keystream cannot emit a ciphertext the peer will
+/// reject while the local tag check still passes.
+pub fn encrypt(
     key: &[u8; 32],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
+    ciphertext: &mut [u8],
 ) -> [u8; TAG_LEN] {
+    assert_eq!(
+        ciphertext.len(),
+        plaintext.len(),
+        "witness: the output buffer must be the length of the plaintext"
+    );
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
     let t = tag(&k_in, &k_out, nonce, aad, plaintext);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
+    keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
     t
 }
 
@@ -1000,22 +1018,35 @@ pub fn decrypt_v04(
     recomputed
 }
 
-/// The v0.4 tag the *encryption* side would produce, independently.
+/// The whole v04 encryption, independently: writes the ciphertext into
+/// `ciphertext` and returns the tag, so the caller can compare both.
 #[cfg(feature = "v04")]
-pub fn encrypt_tag_v04(
+pub fn encrypt_v04(
     key: &[u8; 32],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
+    ciphertext: &mut [u8],
 ) -> [u8; TAG_LEN] {
+    assert_eq!(
+        ciphertext.len(),
+        plaintext.len(),
+        "witness: the output buffer must be the length of the plaintext"
+    );
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v04(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
     let t = tag(&k_in, &k_out, nonce, aad, plaintext);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
+    keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
     t
 }
 
@@ -1126,22 +1157,35 @@ pub fn decrypt_v05(
     recomputed
 }
 
-/// The v0.5 tag the *encryption* side would produce, independently.
+/// The whole v05 encryption, independently: writes the ciphertext into
+/// `ciphertext` and returns the tag, so the caller can compare both.
 #[cfg(feature = "v05")]
-pub fn encrypt_tag_v05(
+pub fn encrypt_v05(
     key: &[u8; 32],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
+    ciphertext: &mut [u8],
 ) -> [u8; TAG_LEN] {
+    assert_eq!(
+        ciphertext.len(),
+        plaintext.len(),
+        "witness: the output buffer must be the length of the plaintext"
+    );
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v05(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
     let t = tag_v05(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
+    keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
     t
 }
 
@@ -1248,22 +1292,35 @@ pub fn decrypt_v06(
     recomputed
 }
 
-/// The v0.6 tag the *encryption* side would produce, independently.
+/// The whole v06 encryption, independently: writes the ciphertext into
+/// `ciphertext` and returns the tag, so the caller can compare both.
 #[cfg(feature = "v06")]
-pub fn encrypt_tag_v06(
+pub fn encrypt_v06(
     key: &[u8; 32],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
+    ciphertext: &mut [u8],
 ) -> [u8; TAG_LEN] {
+    assert_eq!(
+        ciphertext.len(),
+        plaintext.len(),
+        "witness: the output buffer must be the length of the plaintext"
+    );
     let mut k_in = [0u8; 32];
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v06(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
     let t = tag_v06(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    let mut enc_key = [0u8; 32];
+    let mut enc_nonce = [0u8; 12];
+    enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
+    keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
+    wipe(&mut enc_key);
+    wipe(&mut enc_nonce);
     t
 }
 
@@ -1446,10 +1503,15 @@ mod tests {
             let pt: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let aad: Vec<u8> = (0..17).map(|i| (i % 241) as u8).collect();
             let (ct, tag) = crate::encrypt(&key, &nonce, &aad, &pt).unwrap();
+            let mut w_ct = alloc::vec![0u8; ct.len()];
+            let w_enc_tag = encrypt(&key, &nonce, &aad, &pt, &mut w_ct);
             assert_eq!(
-                encrypt_tag(&key, &nonce, &aad, &pt),
-                tag,
+                w_enc_tag, tag,
                 "distinct-byte witness tag disagrees at length {len}"
+            );
+            assert_eq!(
+                w_ct, ct,
+                "distinct-byte witness ciphertext disagrees at length {len}"
             );
             let mut w_pt = alloc::vec![0u8; ct.len()];
             let w_tag = decrypt(&key, &nonce, &aad, &ct, &tag, &mut w_pt);
