@@ -328,6 +328,62 @@ use zeroize::Zeroize;
 #[cfg(test)]
 extern crate std;
 
+/// Fault injection for the tests that must reach a rejection.
+///
+/// The `ultra` rejection arms — the two per gate, in every entry point — are the paths
+/// that decide a forgery is refused, and no ordinary input reaches them: they need the
+/// independent implementation to disagree, which cannot happen without a fault. So they
+/// had no test and no coverage, and "the arms wipe what they must and return
+/// `AuthenticationFailed`" was a claim about source text rather than an observed
+/// behaviour. This module lets a test create the disagreement, in one of four shapes,
+/// thread-locally so parallel tests cannot see each other's mode. It is `#[cfg(test)]`
+/// only: nothing here is compiled into any build a consumer can produce.
+#[cfg(test)]
+pub(crate) mod test_fault {
+    std::thread_local! {
+        static MODE: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
+    }
+
+    pub(crate) const OFF: u8 = 0;
+    /// The witness's tag is corrupted after it is computed, so the tag gate disagrees.
+    pub(crate) const CORRUPT_TAG: u8 = 1;
+    /// The witness's ciphertext is corrupted, so the tag gate agrees and the ciphertext
+    /// gate disagrees.
+    pub(crate) const CORRUPT_CIPHERTEXT: u8 = 2;
+    /// The tag-shaped fold answers "different", so the first gate agrees and the second
+    /// does not — the `decision1` arm.
+    pub(crate) const BREAK_TAG_FOLD: u8 = 3;
+    /// The same for the slice-shaped fold, which the ciphertext gate uses.
+    pub(crate) const BREAK_SLICE_FOLD: u8 = 4;
+
+    pub(crate) fn set(mode: u8) {
+        MODE.with(|m| m.set(mode));
+    }
+
+    pub(crate) fn mode() -> u8 {
+        MODE.with(|m| m.get())
+    }
+
+    /// Corrupt a witness output under the current mode. Called from `src/witness.rs`'s
+    /// encryption entry points, which is the only place a witness answer exists before a
+    /// gate compares it.
+    pub(crate) fn corrupt_witness(tag: &mut [u8; crate::TAG_LEN], ciphertext: &mut [u8]) {
+        match mode() {
+            CORRUPT_TAG => tag[0] ^= 1,
+            CORRUPT_CIPHERTEXT if !ciphertext.is_empty() => ciphertext[0] ^= 1,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn break_tag_fold() -> bool {
+        mode() == BREAK_TAG_FOLD
+    }
+
+    pub(crate) fn break_slice_fold() -> bool {
+        mode() == BREAK_SLICE_FOLD
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_counters {
     std::thread_local! {
@@ -3536,6 +3592,10 @@ fn second_gate_comparison(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choic
 #[cfg(feature = "hardened")]
 #[inline(never)]
 fn ct_eq_independent(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
+    #[cfg(test)]
+    if crate::test_fault::break_tag_fold() {
+        return subtle::Choice::from(0);
+    }
     let mut acc = 0u64;
     let mut i = 0usize;
     while i + 8 <= TAG_LEN {
@@ -3569,6 +3629,10 @@ fn ct_eq_independent(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
 #[cfg(feature = "ultra")]
 #[inline(never)]
 fn ct_eq_independent_slice(a: &[u8], b: &[u8]) -> subtle::Choice {
+    #[cfg(test)]
+    if crate::test_fault::break_slice_fold() {
+        return subtle::Choice::from(0);
+    }
     // A length mismatch is folded into the accumulator rather than asserted or branched
     // on: the function stays total (no panic on a path that decides whether a ciphertext
     // is emitted) and branch-free, and unequal lengths answer "not equal" through the same
@@ -7962,6 +8026,184 @@ mod tests {
         let key_ref: &[u8; KEY_LEN] = key.as_ref();
         assert_eq!(*key_ref, [0x11; KEY_LEN]);
         assert_eq!(&*key, &[0x11; KEY_LEN]);
+    }
+
+    /// Every `ultra` rejection arm, driven by a real disagreement.
+    ///
+    /// Each gate has two arms, and the second is only reachable when the two comparison
+    /// shapes disagree — which is why `test_fault` has a mode for it. What each case
+    /// asserts is the arm's contract, not merely that an error came back: the error is
+    /// `AuthenticationFailed`, and the in-place entry points leave the caller's buffer
+    /// zeroized.
+    #[test]
+    #[cfg(feature = "ultra")]
+    fn every_rejection_arm_refuses_and_wipes() {
+        use crate::test_fault::{
+            BREAK_SLICE_FOLD, BREAK_TAG_FOLD, CORRUPT_CIPHERTEXT, CORRUPT_TAG, OFF,
+        };
+
+        let key = [0x21u8; 32];
+        let nonce = [0x43u8; NONCE_LEN];
+        let aad = b"fault-injection aad";
+        let msg: Vec<u8> = (0..96usize).map(|i| (i % 251) as u8).collect();
+
+        // The allocating entry point: the tag gate's first arm, the ciphertext gate's
+        // first arm, and each gate's second arm.
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            crate::test_fault::set(mode);
+            let err = encrypt(&key, &nonce, aad, &msg)
+                .err()
+                .unwrap_or_else(|| panic!("encrypt accepted a disagreement under mode {mode}"));
+            assert!(
+                matches!(err, Error::AuthenticationFailed),
+                "mode {mode} must refuse with AuthenticationFailed, not {err:?}"
+            );
+        }
+        crate::test_fault::set(OFF);
+
+        // The in-place entry point: the same four modes, and the buffer must not survive.
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            let mut buf = msg.clone();
+            crate::test_fault::set(mode);
+            let err = encrypt_in_place_detached(&key, &nonce, aad, &mut buf)
+                .err()
+                .unwrap_or_else(|| {
+                    panic!("encrypt_in_place_detached accepted a disagreement under mode {mode}")
+                });
+            assert!(
+                matches!(err, Error::AuthenticationFailed),
+                "mode {mode} must refuse with AuthenticationFailed, not {err:?}"
+            );
+            assert!(
+                buf.iter().all(|b| *b == 0),
+                "mode {mode}: a witness rejection must zeroize the caller's buffer"
+            );
+        }
+        crate::test_fault::set(OFF);
+
+        // And with the mode off, the same calls succeed — so the refusals above are the
+        // disagreement and not a broken build.
+        let (ct, tag) = encrypt(&key, &nonce, aad, &msg).unwrap();
+        assert_eq!(
+            decrypt(&key, &nonce, aad, &ct, &tag).unwrap().as_slice(),
+            msg
+        );
+    }
+
+    /// The same arms in the opt-in revisions, which carry their own gates.
+    #[test]
+    #[cfg(all(feature = "ultra", feature = "v04"))]
+    fn every_v04_rejection_arm_refuses_and_wipes() {
+        use crate::test_fault::{
+            BREAK_SLICE_FOLD, BREAK_TAG_FOLD, CORRUPT_CIPHERTEXT, CORRUPT_TAG, OFF,
+        };
+        let key = [0x21u8; 32];
+        let nonce = [0x43u8; NONCE_LEN];
+        let aad = b"fault-injection aad";
+        let msg: Vec<u8> = (0..96usize).map(|i| (i % 251) as u8).collect();
+
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            crate::test_fault::set(mode);
+            assert!(
+                crate::v04::encrypt(&key, &nonce, aad, &msg).is_err(),
+                "v04::encrypt accepted a disagreement under mode {mode}"
+            );
+            let mut buf = msg.clone();
+            assert!(
+                crate::v04::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).is_err(),
+                "v04::encrypt_in_place_detached accepted a disagreement under mode {mode}"
+            );
+            assert!(
+                buf.iter().all(|b| *b == 0),
+                "v04 mode {mode}: a witness rejection must zeroize the caller's buffer"
+            );
+        }
+        crate::test_fault::set(OFF);
+    }
+
+    #[test]
+    #[cfg(all(feature = "ultra", feature = "v05"))]
+    fn every_v05_rejection_arm_refuses_and_wipes() {
+        use crate::test_fault::{
+            BREAK_SLICE_FOLD, BREAK_TAG_FOLD, CORRUPT_CIPHERTEXT, CORRUPT_TAG, OFF,
+        };
+        let key = [0x21u8; 32];
+        let nonce = [0x43u8; NONCE_LEN];
+        let aad = b"fault-injection aad";
+        let msg: Vec<u8> = (0..96usize).map(|i| (i % 251) as u8).collect();
+
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            crate::test_fault::set(mode);
+            assert!(
+                crate::v05::encrypt(&key, &nonce, aad, &msg).is_err(),
+                "v05::encrypt accepted a disagreement under mode {mode}"
+            );
+            let mut buf = msg.clone();
+            assert!(
+                crate::v05::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).is_err(),
+                "v05::encrypt_in_place_detached accepted a disagreement under mode {mode}"
+            );
+            assert!(
+                buf.iter().all(|b| *b == 0),
+                "v05 mode {mode}: a witness rejection must zeroize the caller's buffer"
+            );
+        }
+        crate::test_fault::set(OFF);
+    }
+
+    #[test]
+    #[cfg(all(feature = "ultra", feature = "v06"))]
+    fn every_v06_rejection_arm_refuses_and_wipes() {
+        use crate::test_fault::{
+            BREAK_SLICE_FOLD, BREAK_TAG_FOLD, CORRUPT_CIPHERTEXT, CORRUPT_TAG, OFF,
+        };
+        let key = [0x21u8; 32];
+        let nonce = [0x43u8; NONCE_LEN];
+        let aad = b"fault-injection aad";
+        let msg: Vec<u8> = (0..96usize).map(|i| (i % 251) as u8).collect();
+
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            crate::test_fault::set(mode);
+            assert!(
+                crate::v06::encrypt(&key, &nonce, aad, &msg).is_err(),
+                "v06::encrypt accepted a disagreement under mode {mode}"
+            );
+            let mut buf = msg.clone();
+            assert!(
+                crate::v06::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).is_err(),
+                "v06::encrypt_in_place_detached accepted a disagreement under mode {mode}"
+            );
+            assert!(
+                buf.iter().all(|b| *b == 0),
+                "v06 mode {mode}: a witness rejection must zeroize the caller's buffer"
+            );
+        }
+        crate::test_fault::set(OFF);
     }
 
     /// RFC 8439 §2.3.2: the ChaCha20 block function's known answer, in-crate.

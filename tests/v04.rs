@@ -186,6 +186,88 @@ fn model_matches_implementation() {
 }
 
 #[test]
+fn in_place_and_bounded_match_allocating() {
+    let key = [0x42u8; 32];
+    let nonce = [0x55u8; NONCE_LEN];
+    let aad = b"v0.4 model aad";
+    let msg = b"v0.4 model message";
+
+    let (ct, tag) = v04::encrypt(&key, &nonce, aad, msg).unwrap();
+    let mut buf = msg.to_vec();
+    let tag2 = v04::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).unwrap();
+    assert_eq!(buf, ct);
+    assert_eq!(tag2, tag);
+
+    let bounded = v04::decrypt_bounded(&key, &nonce, aad, &buf, &tag, ct.len()).unwrap();
+    assert_eq!(bounded.as_slice(), msg);
+    let bounded =
+        v04::decrypt_bounded_with_aad(&key, &nonce, aad, &buf, &tag, ct.len(), aad.len()).unwrap();
+    assert_eq!(bounded.as_slice(), msg);
+
+    v04::decrypt_in_place_detached(&key, &nonce, aad, &mut buf, &tag).unwrap();
+    assert_eq!(buf, msg);
+
+    let mut bad = ct.clone();
+    bad[0] ^= 1;
+    assert_eq!(
+        v04::decrypt_bounded(&key, &nonce, aad, &bad, &tag, bad.len()),
+        Err(Error::AuthenticationFailed)
+    );
+    assert_eq!(
+        v04::decrypt_bounded(&key, &nonce, aad, &bad, &tag, 0),
+        Err(Error::MessageTooLong)
+    );
+    assert_eq!(
+        v04::decrypt_bounded_with_aad(&key, &nonce, aad, &bad, &tag, bad.len(), 0),
+        Err(Error::AadTooLong)
+    );
+}
+
+/// The in-place decrypt's documented contract: on failure the caller's buffer is zeroized,
+/// so unverified plaintext is never left in place. This is the one v0.4 entry point whose
+/// failure path is observable from outside the crate, and it is new.
+#[test]
+fn a_rejected_in_place_decrypt_zeroizes_the_buffer() {
+    let key = [0x42u8; 32];
+    let nonce = [0x55u8; NONCE_LEN];
+    let aad = b"v0.4 model aad";
+    let msg = b"v0.4 model message";
+
+    let (ct, tag) = v04::encrypt(&key, &nonce, aad, msg).unwrap();
+    let mut buf = ct.clone();
+    buf[0] ^= 1;
+    assert_eq!(
+        v04::decrypt_in_place_detached(&key, &nonce, aad, &mut buf, &tag),
+        Err(Error::AuthenticationFailed)
+    );
+    assert!(
+        buf.iter().all(|b| *b == 0),
+        "a rejected in-place decrypt must leave no plaintext in the caller's buffer"
+    );
+}
+
+/// The in-place pair across the internal length boundaries, against the allocating API.
+#[test]
+fn in_place_round_trip_boundaries() {
+    let key = [0x11u8; 32];
+    let nonce = [0x22u8; NONCE_LEN];
+    let aad = b"boundary aad";
+
+    for len in [0usize, 1, 63, 64, 65, 127, 128, 1023, 1024, 1025] {
+        let msg: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let (ct, tag) = v04::encrypt(&key, &nonce, aad, &msg).unwrap();
+
+        let mut buf = msg.clone();
+        let in_place_tag = v04::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).unwrap();
+        assert_eq!(buf, ct, "in-place ciphertext differs at length {len}");
+        assert_eq!(in_place_tag, tag, "in-place tag differs at length {len}");
+
+        v04::decrypt_in_place_detached(&key, &nonce, aad, &mut buf, &tag).unwrap();
+        assert_eq!(buf, msg, "in-place round trip differs at length {len}");
+    }
+}
+
+#[test]
 fn round_trip_boundaries() {
     let key = [0x11u8; 32];
     let nonce = [0x22u8; NONCE_LEN];

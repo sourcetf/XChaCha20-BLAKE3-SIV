@@ -931,11 +931,14 @@ pub fn encrypt(
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
-    let t = tag(&k_in, &k_out, nonce, aad, plaintext);
+    #[allow(unused_mut)]
+    let mut t = tag(&k_in, &k_out, nonce, aad, plaintext);
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
     enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
     keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
+    #[cfg(test)]
+    crate::test_fault::corrupt_witness(&mut t, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
@@ -1037,11 +1040,14 @@ pub fn encrypt_v04(
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v04(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
-    let t = tag(&k_in, &k_out, nonce, aad, plaintext);
+    #[allow(unused_mut)]
+    let mut t = tag(&k_in, &k_out, nonce, aad, plaintext);
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
     enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
     keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
+    #[cfg(test)]
+    crate::test_fault::corrupt_witness(&mut t, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
@@ -1176,11 +1182,14 @@ pub fn encrypt_v05(
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v05(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
-    let t = tag_v05(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    #[allow(unused_mut)]
+    let mut t = tag_v05(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
     enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
     keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
+    #[cfg(test)]
+    crate::test_fault::corrupt_witness(&mut t, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
@@ -1311,11 +1320,14 @@ pub fn encrypt_v06(
     let mut k_out = [0u8; 32];
     let mut enc_seed = [0u8; 32];
     material_v06(key, nonce, &mut k_in, &mut k_out, &mut enc_seed);
-    let t = tag_v06(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
+    #[allow(unused_mut)]
+    let mut t = tag_v06(&k_in, &k_out, &enc_seed, nonce, aad, plaintext);
     let mut enc_key = [0u8; 32];
     let mut enc_nonce = [0u8; 12];
     enc_material(&enc_seed, &t, &mut enc_key, &mut enc_nonce);
     keystream_xor(&enc_key, 0, &enc_nonce, plaintext, ciphertext);
+    #[cfg(test)]
+    crate::test_fault::corrupt_witness(&mut t, ciphertext);
     wipe(&mut k_in);
     wipe(&mut k_out);
     wipe(&mut enc_seed);
