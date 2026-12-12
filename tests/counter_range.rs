@@ -562,6 +562,7 @@ fn non_test_source() -> String {
         ("src/lib.rs", include_str!("../src/lib.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
         ("src/proofs.rs", include_str!("../src/proofs.rs")),
+        ("src/v03.rs", include_str!("../src/v03.rs")),
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
@@ -587,14 +588,14 @@ fn non_test_source() -> String {
         out.push_str(" =====\n");
         // The *conventions* this file pins -- which call sites may pass which counter,
         // which `wrapping_add` steps the kernels take, and the total step count -- describe
-        // the primary path in `src/lib.rs`. `src/witness.rs` is the independent second
-        // implementation with its own keystream loop (its independence is pinned by
-        // `tests/ultra.rs`), and `src/proofs.rs` is the Kani model of the same path; both
-        // legitimately carry their own spellings, so they are scanned for the file-list
-        // invariant but not counted against the primary path's pins. Said here rather than
-        // silently leaving them out of the file list: the list is what
-        // `every_source_file_is_scanned` checks.
-        if name == "src/lib.rs" {
+        // the primary path, which since the default moved to `v0.6` is `src/lib.rs` (the
+        // shared primitives and the derivations) **plus `src/v03.rs`** (the v0.3 entry
+        // points that call them). `src/witness.rs` is the independent second implementation
+        // with its own keystream loop (its independence is pinned by `tests/ultra.rs`), and
+        // `src/proofs.rs` is the Kani model of the same path; the revision modules are
+        // counted by their own censuses. All of them are scanned for the file-list
+        // invariant; only the primary path is counted against the pins below.
+        if name == "src/lib.rs" || name == "src/v03.rs" {
             out.push_str(&non_test_source_of(text));
         }
         out.push('\n');
@@ -626,6 +627,7 @@ fn every_source_file_is_scanned() {
     const SOURCES: &[&str] = &[
         "lib.rs",
         "proofs.rs",
+        "v03.rs",
         "v04.rs",
         "v05.rs",
         "v06.rs",

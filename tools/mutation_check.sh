@@ -46,9 +46,11 @@ copy_tree() {
 # 1. Secret-dependent comparison in both decrypt paths. `ctgrind` must report it.
 mutate_ctgrind() {
   local dir="$1"
+  # The check runs the opt-out build (`--no-default-features`), whose entry points are
+  # `v0.3`'s in `src/v03.rs` since the crate root's names moved to `v0.6`.
   python3 - "$dir" <<'PY'
 import sys
-p = sys.argv[1] + "/src/lib.rs"
+p = sys.argv[1] + "/src/v03.rs"
 s = open(p).read()
 old = "let auth_ok = computed_tag.ct_eq(tag);"
 new = "let auth_ok = subtle::Choice::from((computed_tag == *tag) as u8);"

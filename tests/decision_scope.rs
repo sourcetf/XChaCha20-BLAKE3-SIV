@@ -78,15 +78,27 @@ const SUPP: &str = include_str!("ctgrind.supp");
 /// with the real statement deleted kept a count here green, because the planted text lies
 /// outside the one module body this cut removed.
 fn non_test_source() -> String {
-    let stripped = strip_comments(LIB);
-    let at = stripped
-        .find("mod tests {")
-        .expect("the test module must exist (`mod tests {`)");
+    // The crate's decision is in `src/lib.rs` (the function, the two comparison shapes
+    // and the shared derivations) and its call sites are in `src/v03.rs` since the
+    // default entry points moved to `v0.6`. Both are scanned and concatenated, so a count
+    // below is a count over the whole v0.3 path rather than over half of it.
+    let mut out = non_test_source_of(LIB);
+    out.push('\n');
+    out.push_str(&non_test_source_of(include_str!("../src/v03.rs")));
+    out
+}
+
+/// One file's non-test source. A file without an in-file test module (`src/v03.rs`) is
+/// returned whole, comment-stripped.
+fn non_test_source_of(src: &str) -> String {
+    let stripped = strip_comments(src);
+    let Some(at) = stripped.find("mod tests {") else {
+        return stripped;
+    };
     assert_eq!(
         stripped.matches("mod tests {").count(),
         1,
-        "src/lib.rs holds more than one `mod tests {{`: which one is the test module, and \
-         what the scan cut, would be ambiguous"
+        "the scanned file holds more than one `mod tests {{`: which one is the test module,          and what the scan cut, would be ambiguous"
     );
     let before = stripped[..at].trim_end();
     assert!(

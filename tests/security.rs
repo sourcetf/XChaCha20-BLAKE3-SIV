@@ -629,7 +629,7 @@ fn kat_regression_lock() {
     );
     let want_tag = hx("252fcc32463a1d94bcd0e058d5338d1ca87a026e7974acdf1803d27b7cf68466a4c6180a866b2f4f8712f4a8f0e4bfbad7eabe689a276c86e70c03c68f7dc22f29");
 
-    let (ct, tag) = encrypt(&key, &nonce, &aad, &pt).unwrap();
+    let (ct, tag) = xchacha20_blake3_siv::v03::encrypt(&key, &nonce, &aad, &pt).unwrap();
     assert_eq!(
         ct, want_ct,
         "ciphertext changed: the wire format is no longer what \
@@ -641,7 +641,7 @@ fn kat_regression_lock() {
     let key2: [u8; 32] = hx("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
         .try_into()
         .unwrap();
-    let (ct2, tag2) = encrypt(&key2, &nonce, b"", b"").unwrap();
+    let (ct2, tag2) = xchacha20_blake3_siv::v03::encrypt(&key2, &nonce, b"", b"").unwrap();
     assert!(ct2.is_empty());
     assert_eq!(
         tag2.as_slice(),
@@ -892,7 +892,14 @@ const LIB: &str = include_str!("../src/lib.rs");
 /// [`non_test_source_of`] is the same cut for `src/witness.rs`, the other file
 /// `no_constant_cfg_attribute_can_deaden_the_crypto_source` scans.
 fn non_test_source() -> String {
-    non_test_source_of(LIB)
+    // The v0.3 path is `src/lib.rs` (shared primitives, derivations, decision) plus
+    // `src/v03.rs` (its six entry points) since the crate root's names moved to `v0.6`.
+    // Both are scanned and concatenated, so every count below is over the whole path
+    // rather than over the half that stayed behind.
+    let mut out = non_test_source_of(LIB);
+    out.push('\n');
+    out.push_str(&non_test_source_of(include_str!("../src/v03.rs")));
+    out
 }
 
 /// The total number of `crate::zeroize_array(` / `zeroize_slice(` / `zeroize_raw(` calls
@@ -931,9 +938,10 @@ fn non_test_source_of_keeping_literals(text: &str) -> String {
 
 fn non_test_source_of_impl(text: &str, blank_literals: bool) -> String {
     let stripped = strip_comments_impl(text, blank_literals);
-    let at = stripped
-        .find("mod tests {")
-        .expect("the scanned file's test module must exist (`mod tests {`)");
+    // A file without an in-file test module (`src/v03.rs`) is scanned whole.
+    let Some(at) = stripped.find("mod tests {") else {
+        return stripped;
+    };
     assert_eq!(
         stripped.matches("mod tests {").count(),
         1,
@@ -2167,8 +2175,16 @@ fn raw_cfg_predicate_at(line: usize) -> String {
     // line made the multi-line spelling panic with "unbalanced `cfg(`" -- fail-closed, but
     // a panic on legal Rust, and the panic's line was the attribute's first line rather
     // than the statement that carries it.
-    static REST: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let rest = REST.get_or_init(|| LIB.lines().collect());
+    // The scan text is `src/lib.rs` and `src/v03.rs` joined by one newline, so the raw
+    // read has to be the same join: a line number from the scan is an index into this.
+    static RAW: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let raw_all = RAW.get_or_init(|| {
+        let mut joined = String::from(LIB);
+        joined.push('\n');
+        joined.push_str(include_str!("../src/v03.rs"));
+        joined
+    });
+    let rest: Vec<&str> = raw_all.lines().collect();
     let start = line
         .checked_sub(1)
         .unwrap_or_else(|| panic!("`src/lib.rs` line numbers are 1-based, got {line}"));
@@ -3190,8 +3206,8 @@ fn assert_wipes_are_not_deadened(
     // wrong line is a predicate this guard did not check.
     assert_eq!(
         non_test_source().lines().count(),
-        LIB.lines().count(),
-        "the stripped scan text and `src/lib.rs` have different line counts (a \
+        LIB.lines().count() + include_str!("../src/v03.rs").lines().count() + 1,
+        "the stripped scan text and the two scanned files have different line counts (a \
          `\\`-continued string literal drops its newline in `strip_comments`), so a raw \
          `cfg` predicate cannot be read back by line number; fix the stripper rather \
          than reading the wrong line"
@@ -3307,6 +3323,7 @@ fn assert_wipes_are_not_deadened(
 fn no_constant_cfg_attribute_can_deaden_the_crypto_source() {
     for (name, src) in [
         ("src/lib.rs", LIB),
+        ("src/v03.rs", include_str!("../src/v03.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
     ] {
         // The brace-matched cut, not `src.find("mod tests {")`: production code appended
@@ -5045,7 +5062,11 @@ fn the_text_macro_scan_sees_every_spelling_and_only_those() {
 #[test]
 fn no_wipe_is_hidden_in_an_unexpanded_macro() {
     for (name, source) in [
-        ("src/lib.rs", non_test_source()),
+        ("src/lib.rs", non_test_source_of(LIB)),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/witness.rs",
             // The same cut as `src/lib.rs`: a wipe inside the witness's own `mod tests` is
@@ -5259,7 +5280,11 @@ fn simd_kernels_wipe_their_key_state() {
 #[test]
 fn no_local_method_can_shadow_the_constant_time_comparison() {
     for (name, src) in [
-        ("src/lib.rs", non_test_source()),
+        ("src/lib.rs", non_test_source_of(LIB)),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/witness.rs",
             strip_comments(include_str!("../src/witness.rs")),
@@ -5581,6 +5606,7 @@ fn every_source_file_is_accounted_for() {
     const SOURCES: &[&str] = &[
         "lib.rs",
         "proofs.rs",
+        "v03.rs",
         "v04.rs",
         "v05.rs",
         "v06.rs",
@@ -5695,7 +5721,11 @@ fn each_wiped_binding_is_declared_once_in_the_block_that_wipes_it() {
     }
 
     for (name, source) in [
-        ("src/lib.rs", non_test_source()),
+        ("src/lib.rs", non_test_source_of(LIB)),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
@@ -5820,6 +5850,11 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "chacha20_block_into",
         "chacha20_keystream",
         "chacha20_keystream_raw",
+        // `src/v03.rs` calls the two keystream primitives through `crate::` (an import
+        // would be a reference to a counted primitive that is not a call, which
+        // `construction_inventory` refuses), so those spellings are the fillers there.
+        "crate::chacha20_keystream",
+        "crate::chacha20_apply",
         "hchacha20_into",
         "blake3_keyed_multi",
         "blake3_keyed_xof",
@@ -6288,7 +6323,11 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
     }
 
     for (name, source) in [
-        ("src/lib.rs", non_test_source()),
+        ("src/lib.rs", non_test_source_of(LIB)),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
@@ -6668,7 +6707,11 @@ fn macro_binding_an_ident_fragment(source: &str) -> Vec<String> {
 fn no_macro_in_this_crate_binds_an_identifier_fragment() {
     let mut total = 0usize;
     for (name, source) in [
-        ("src/lib.rs", non_test_source()),
+        ("src/lib.rs", non_test_source_of(LIB)),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
@@ -8488,7 +8531,10 @@ fn the_revisions_wipe_every_secret_buffer_per_entry_point() {
 #[test]
 fn the_second_derivation_has_an_explicit_cse_barrier() {
     for (path, source) in [
-        ("src/lib.rs", non_test_source()),
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
         (
             "src/v04.rs",
             non_test_source_of(include_str!("../src/v04.rs")),

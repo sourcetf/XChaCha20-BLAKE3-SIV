@@ -38,7 +38,8 @@
 //! `encrypt`/`decrypt` pair and the detached in-place pair — at the sizes where the
 //! tag's concatenation window changes.
 
-use xchacha20_blake3_siv::{decrypt, encrypt, TAG_LEN};
+use xchacha20_blake3_siv::v03::{decrypt, encrypt};
+use xchacha20_blake3_siv::TAG_LEN;
 
 /// Must match `tools/gen_test_vectors.py`.
 fn pt_for(n: usize) -> Vec<u8> {
@@ -207,7 +208,7 @@ fn differential_decrypt_matches_reference() {
 /// entry points cannot drift apart on any length boundary.
 #[test]
 fn differential_detached_matches_reference() {
-    use xchacha20_blake3_siv::{decrypt_in_place_detached, encrypt_in_place_detached};
+    use xchacha20_blake3_siv::v03::{decrypt_in_place_detached, encrypt_in_place_detached};
 
     let f = parse_fixture();
     for (msg_len, aad_len, want_ct, want_tag) in &f.rows {
@@ -492,7 +493,8 @@ fn differential_large_vectors_match_reference() {
         // would miss exactly the call shape the in-place API uses.
         let mut buf = pt.clone();
         let in_place_tag =
-            xchacha20_blake3_siv::encrypt_in_place_detached(&key, &nonce, &aad, &mut buf).unwrap();
+            xchacha20_blake3_siv::v03::encrypt_in_place_detached(&key, &nonce, &aad, &mut buf)
+                .unwrap();
         assert_eq!(
             in_place_tag, tag,
             "detached tag differs from the allocating one at msg_len={msg_len}"
@@ -505,7 +507,7 @@ fn differential_large_vectors_match_reference() {
             want.as_slice(),
             "detached digest mismatch at msg_len={msg_len} aad_len={aad_len}"
         );
-        xchacha20_blake3_siv::decrypt_in_place_detached(
+        xchacha20_blake3_siv::v03::decrypt_in_place_detached(
             &key,
             &nonce,
             &aad,

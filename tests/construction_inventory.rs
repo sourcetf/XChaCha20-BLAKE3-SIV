@@ -61,16 +61,27 @@ use xchacha20_blake3_siv::{DOM_ENC, DOM_PRE, DOM_TAG, SUBKEY_DOMAIN};
 /// carrying a primitive call left the census here green while the real call was deleted,
 /// because the planted text lies outside the one module body this cut removed.
 fn non_test_source() -> String {
-    let src = include_str!("../src/lib.rs");
+    // The v0.3 construction lives in two files since the default moved to `v0.6`:
+    // `src/lib.rs` (the shared primitives and the derivations) and `src/v03.rs` (its six
+    // entry points). A census that read only the first would silently lose every call the
+    // entry points make, so both are scanned and concatenated.
+    let mut out = non_test_source_of(include_str!("../src/lib.rs"));
+    out.push('\n');
+    out.push_str(&non_test_source_of(include_str!("../src/v03.rs")));
+    out
+}
+
+/// One file's non-test source. A file without an in-file test module (`src/v03.rs`, whose
+/// tests live in `src/lib.rs`'s module and in `tests/`) is returned whole, comment-stripped.
+fn non_test_source_of(src: &str) -> String {
     let stripped = strip_comments(src);
-    let at = stripped
-        .find("mod tests {")
-        .expect("the test module must exist (`mod tests {`)");
+    let Some(at) = stripped.find("mod tests {") else {
+        return stripped;
+    };
     assert_eq!(
         stripped.matches("mod tests {").count(),
         1,
-        "src/lib.rs holds more than one `mod tests {{`: which one is the test module, and \
-         what the scan cut, would be ambiguous"
+        "the scanned file holds more than one `mod tests {{`: which one is the test module,          and what the scan cut, would be ambiguous"
     );
     let before = stripped[..at].trim_end();
     assert!(
@@ -886,6 +897,7 @@ fn every_source_file_is_accounted_for() {
     const ACCOUNTED: &[&str] = &[
         "lib.rs",
         "proofs.rs",
+        "v03.rs",
         "v04.rs",
         "v05.rs",
         "v06.rs",

@@ -8,6 +8,25 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### `v0.6` is the default construction; `v0.3` moves to `v03::`
+
+The crate root's six entry points (`encrypt`, `decrypt`, `encrypt_in_place_detached`,
+`decrypt_in_place_detached`, `decrypt_bounded`, `decrypt_bounded_with_aad`) are now
+`v0.6`'s, and `v06` is a default feature. `v0.3` is unchanged, still compiled and still
+tested: its six entry points moved to `src/v03.rs` and are reachable as `v03::encrypt` (or
+by building without the `v06` feature). The earlier reason for shipping the weaker default —
+that the wire format was frozen at `v0.3` — does not apply to a 0.1.0 crate that has never
+been published: there is no deployed ciphertext to stay compatible with, and a caller who
+adds the crate and calls `encrypt` should get the construction this project would
+standardize (`2^-520` per-candidate target, CMT-3 `2^260`, no HChaCha20 in the assumption
+list) rather than the `2^-256`-target, `2^128`-route one.
+
+Nothing about either construction changed in the move. The guards that read the entry
+points (`tests/security.rs`, `tests/decision_scope.rs`, `tests/ultra.rs`,
+`tests/variable_latency.rs`, `tests/counter_range.rs`, `tests/construction_inventory.rs`)
+now scan `src/lib.rs` and `src/v03.rs` together, so the v0.3 path keeps the same coverage it
+had, and `tools/fi_check.sh`'s patches take the file that holds the row's construction.
+
 ### `ultra` cross-checks the ciphertext as well as the tag, on every entry point
 
 The `ultra` witness used to cover only the tag on the sending side, and the in-place

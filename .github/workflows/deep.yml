@@ -568,7 +568,10 @@ jobs:
           # code that no longer existed).
           work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
           cp -r mutants.out "$work/mutants.committed"
-          timeout 1800 cargo mutants --features ultra -f src/lib.rs \
+          # The entry points moved out of `src/lib.rs` when the default became `v0.6`, so
+          # the mutation scope names the file that holds them too; without it the decision's
+          # callers would silently leave the campaign's scope.
+          timeout 1800 cargo mutants --features ultra -f src/lib.rs -f src/v06.rs \
             -F 'decrypt|accept_or_reject' -E 'replace & with \|' \
             -- --test decision --test security
 

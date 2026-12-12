@@ -199,7 +199,7 @@ libc = "0.2"
 # itself, key recovery by differential fault analysis, and availability attacks are
 # all outside what it can do. Nothing here has been validated on a real
 # fault-injection bench.
-default = ["hardened"]
+default = ["hardened", "v06"]
 hardened = []
 # Everything at once: `hardened` plus the opt-in stack below. See the crate docs'
 # "ultra" section for what each adds, what it costs (every figure measured), and --

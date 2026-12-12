@@ -109,16 +109,23 @@ const LIB: &str = include_str!("../src/lib.rs");
 /// [`non_test_source_of`] is the same cut for `src/witness.rs`, which
 /// `the_witness_shares_only_the_specification_with_the_crate` scans.
 fn non_test_source() -> String {
-    non_test_source_of(LIB)
+    // `src/lib.rs` (the shared primitives and the decision) plus `src/v03.rs` (the v0.3
+    // entry points) since the crate root's names moved to `v0.6`. Both are scanned and
+    // concatenated, so every count below is over the whole v0.3 path.
+    let mut out = non_test_source_of(LIB);
+    out.push('\n');
+    out.push_str(&non_test_source_of(include_str!("../src/v03.rs")));
+    out
 }
 
 /// See [`non_test_source`]: the same cut applied to `text` rather than to `LIB`, for the
 /// witness-file scan below.
 fn non_test_source_of(text: &str) -> String {
     let stripped = strip_comments(text);
-    let at = stripped
-        .find("mod tests {")
-        .expect("the scanned file's test module must exist (`mod tests {`)");
+    // A file without an in-file test module (`src/v03.rs`) is scanned whole.
+    let Some(at) = stripped.find("mod tests {") else {
+        return stripped;
+    };
     assert_eq!(
         stripped.matches("mod tests {").count(),
         1,

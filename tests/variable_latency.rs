@@ -239,18 +239,35 @@ const DIVISION_METHODS: &[&str] = &[
 /// material, 44 for the KDF, 65 for the tag), never anything derived from a key, nonce,
 /// AAD or message. ctgrind checks that mechanically.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    // 57 `if`: the four added since the 53 are the two rejection checks of each of the two
-    // `ultra` gates `encrypt` and `encrypt_in_place_detached` gained when the witness began
-    // cross-checking the ciphertext as well as the tag. They branch on the decision slots,
-    // never on key/nonce/AAD/message content -- the same accepted shape as every other
-    // rejection check in the file.
-    ("if", 57),
+    // 44 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
+    // that hold them (the table above counted them when the six entry points lived in this
+    // file); what is left here is the shared code -- the derivations, the ChaCha20 and
+    // BLAKE3 seams, the decision and its two comparison shapes. None of them branch on
+    // key, nonce, AAD or message content.
+    ("if", 44),
     // 16 `while`: the two added since the 14 are the word and tail loops of
     // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
     ("while", 16),
     ("for", 25),
     ("loop", 3),
-    ("match", 9),
+    ("match", 7),
+];
+
+/// The same table for `src/v03.rs`, which holds the six `v0.3` entry points since the
+/// crate root's names moved to `v0.6`. Separate because the file is separate, and because
+/// the counts are the entry points' own: the rejection arms, the length checks and the
+/// allocation arms, none of which depend on key, nonce, AAD or message content.
+const V03_CONTROL_FLOW: &[(&str, usize)] = &[
+    // 13 `if`: the length checks, the allocation arms and the four `ultra` rejection
+    // checks of each of the three gates the six entry points carry (encrypt's tag gate,
+    // encrypt's ciphertext gate and the in-place encrypt's combined gate), plus the
+    // decrypt side's two gates. Every one of them branches on the decision slots or on a
+    // public length, never on key, nonce, AAD or message content.
+    ("if", 13),
+    ("while", 0),
+    ("for", 0),
+    ("loop", 0),
+    ("match", 2),
 ];
 
 /// The same table for `src/witness.rs`, the `ultra` build's independent second
@@ -369,9 +386,11 @@ fn has_division(line: &str) -> bool {
 /// `src/lib.rs` and `src/witness.rs`.
 fn non_test_source_of(text: &str) -> String {
     let stripped = strip_comments(text);
-    let at = stripped
-        .find("mod tests {")
-        .expect("the scanned file's test module must exist (`mod tests {`)");
+    // A file without an in-file test module (`src/v03.rs`, whose tests live in
+    // `src/lib.rs`'s module and in `tests/`) is scanned whole.
+    let Some(at) = stripped.find("mod tests {") else {
+        return stripped;
+    };
     assert_eq!(
         stripped.matches("mod tests {").count(),
         1,
@@ -873,6 +892,11 @@ fn control_flow_is_inventoried() {
     const KEYWORDS: [&str; 5] = ["if", "while", "for", "loop", "match"];
     for (name, src, table) in [
         ("src/lib.rs", lib, CONTROL_FLOW),
+        (
+            "src/v03.rs",
+            include_str!("../src/v03.rs"),
+            V03_CONTROL_FLOW,
+        ),
         ("src/witness.rs", witness, WITNESS_CONTROL_FLOW),
     ] {
         let keys: Vec<&str> = table.iter().map(|(kw, _)| *kw).collect();

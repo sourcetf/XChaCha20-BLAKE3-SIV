@@ -137,7 +137,15 @@ run_row() {
   local name="$1" features="$2" target="$3" expect="$4" patch="$5" baseline_log
   local dir="$WORK/$name"
   copy_tree "$dir"
-  "$patch" "$dir"
+  # The entry points live in the module that holds this row's construction: `src/v06.rs`
+  # whenever the default features apply, `src/v03.rs` under `--no-default-features`. The
+  # patches take that file as their second argument; a patch that edits `src/lib.rs` (the
+  # decision function itself) ignores it.
+  local entry="src/v06.rs"
+  case " $features " in
+    *" --no-default-features "*) entry="src/v03.rs" ;;
+  esac
+  "$patch" "$dir" "$dir/$entry"
   local args=(--quiet --release --test "$target")
   if [ -n "$features" ]; then
     # A raw cargo flag string, so a row can ask for the opt-out configuration
@@ -213,6 +221,9 @@ patch_none() { :; }
 # through; in the `hardened` build it is gate 0, and gate 1 has to reject. One edit,
 # two rows, and the pair is the point: the first row is this campaign's "the fault is
 # real" evidence, the second is what the second gate buys.
+#
+# The decision function itself stays in `src/lib.rs` whichever construction the row
+# runs, so this patch does not take the entry-point file.
 patch_first_gate_neutralised() {
   python3 - "$1/src/lib.rs" <<'PY'
 import sys
@@ -238,7 +249,7 @@ PY
 # peer will refuse, which is availability rather than authenticity, and every forgery
 # row here is about the decrypt decision.
 patch_first_check_neutralised() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 old = "\n    if decision0.is_err() {"
@@ -248,7 +259,7 @@ PY
 }
 
 patch_both_checks_neutralised() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 for old in ("\n    if decision0.is_err() {", "\n    if decision1.is_err() {"):
@@ -263,7 +274,7 @@ patch_branch_accept() { patch_first_gate_neutralised "$@"; }
 patch_gate0_branch() { patch_first_gate_neutralised "$@"; }
 
 patch_gate0_value() {  # the first gate's comparison result is corrupted, not its branch
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 # One site per decrypt entry point. This count is also the guard on the
@@ -278,12 +289,8 @@ PY
 }
 
 # The same fault as `patch_gate0_value`, with the second gate turned into a *copy*
-# of the first. The forgery is then accepted, and that is the point of the pair of
-# rows: `gate0-value-forced` passes because the second gate is a recomputation, and
-# this one fails because it is not. Together they show the recomputation is what
-# does the work, rather than the presence of two `if` statements.
 patch_gates_shared() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 first = "        let first = computed_tag.ct_eq(tag) & tag.ct_eq(&computed_tag);"
@@ -301,42 +308,52 @@ open(p, "w").write(s)
 PY
 }
 
-# The attack `dual-mac` exists for: make the stored tag equal the received one. Every
-# gate then compares two equal values and is satisfied -- unless a second, independent
-# computation disagrees, which is what this patch leaves in place.
-patch_keystream_corrupted() {  # a byte of the ciphertext encrypt just produced is flipped
-  python3 - "$1/src/lib.rs" <<'PY'
+# The sending side, under a fault in its own keystream: the ciphertext `encrypt` has
+# just produced gets a flipped byte. Both spellings of the call are accepted, because
+# `src/v03.rs` reaches the primitive through `crate::` (an import would be a reference
+# to a counted primitive that is not a call) while `src/v06.rs` calls it bare.
+patch_keystream_corrupted() {
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-old = "    chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);"
-assert s.count(old) == 1, f"encrypt keystream call sites: {s.count(old)}"
+cands = [
+    "    chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);",
+    "    crate::chacha20_keystream(&enc_key, 0, &enc_nonce, plaintext, &mut ciphertext);",
+]
+hits = [c for c in cands if s.count(c) == 1]
+assert len(hits) == 1, f"encrypt keystream call sites: {[s.count(c) for c in cands]}"
+old = hits[0]
 new = old + "\n    if !ciphertext.is_empty() {\n        ciphertext[0] ^= 1;\n    }"
 open(p, "w").write(s.replace(old, new, 1))
 PY
 }
 
+# The attack `dual-mac` exists for: make the stored tag equal the received one. Every
+# gate then compares two equal values and is satisfied -- unless a second, independent
+# computation disagrees, which is what this patch leaves in place.
 patch_recomputed_tag_ignored() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-old = "    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);"
-assert s.count(old) == 1, f"computed_tag sites: {s.count(old)}"
-open(p, "w").write(s.replace(old, "    let mut computed_tag = *tag;", 1))
+cands = [
+    "    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);",
+    "    let mut computed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, &plaintext);",
+]
+hits = [c for c in cands if s.count(c) == 1]
+assert len(hits) == 1, f"computed_tag sites: {[s.count(c) for c in cands]}"
+open(p, "w").write(s.replace(hits[0], "    let mut computed_tag = *tag;", 1))
 PY
 }
 
-# The fault the gates structurally cannot see: make the tag stop depending on the message.
-# `encrypt` and `decrypt` run the same broken function, so they still agree with each other,
-# every gate finds computed == received, and `dual-mac`'s recomputation goes through the same
-# function and agrees as well. What breaks is commitment: one observed tag then authenticates
-# any ciphertext under that (key, nonce, aad). `ultra`'s independent implementation is a
-# different program whose tag does commit, so it disagrees and the forgery is rejected.
+# A message-independent MAC: the tag function stops absorbing `msg`. `derive_tag` lives
+# in `src/lib.rs`; `compute_tag` is v0.5/v0.6's own, so the patch takes the file that
+# holds this row's tag function.
 patch_message_independent_mac() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 old = "    msg: &[u8],\n) -> [u8; TAG_LEN] {\n"
-assert s.count(old) == 1, f"derive_tag signature sites: {s.count(old)}"
+assert s.count(old) == 1, f"tag-function signatures: {s.count(old)}"
 # Shadow the parameter: everything downstream keeps working, on the empty message.
 s = s.replace(old, old + "    // PLANTED: the message no longer reaches the tag.\n    let msg: &[u8] = &[];\n", 1)
 open(p, "w").write(s)
@@ -344,31 +361,21 @@ PY
 }
 
 patch_tag_replaced() {  # the tag computation is faulted away entirely
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-old = "    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);"
-assert s.count(old) == 1, f"computed_tag: {s.count(old)}"
-open(p, "w").write(s.replace(old, "    let mut computed_tag = *tag;", 1))
+cands = [
+    "    let mut computed_tag = derive_tag(&k_in, &k_out, nonce, aad, &plaintext);",
+    "    let mut computed_tag = compute_tag(&k_in, &k_out, &enc_seed, nonce, aad, &plaintext);",
+]
+hits = [c for c in cands if s.count(c) == 1]
+assert len(hits) == 1, f"computed_tag: {[s.count(c) for c in cands]}"
+open(p, "w").write(s.replace(hits[0], "    let mut computed_tag = *tag;", 1))
 PY
 }
 
-# The *in-place* failure path's wipe, which is the one a test can observe: the
-# buffer is the caller's, so leaving the unverified plaintext in it is visible.
-#
-# The wipes live in the *callers*, after each serial check (`zeroize_slice(buffer)`
-# in the two decrypt entry points); `accept_or_reject` itself does not wipe.
-# The decision does not wipe on rejection; the call sites do. A fault that skips the
-# decision call never reaches those wipes, so this patch removes every
-# `zeroize_slice(buffer);` site; removing only one would leave a defect that is not
-# a defect, and the row would read "expected fail, got pass" (which is how the
-# first version of this row failed, on a wipe no test could see).
-#
-# The allocating path (`decrypt`) wipes its plaintext before dropping it, and that
-# one is *not* in this campaign because no test can see it: the memory is freed
-# either way, so a skipped wipe there is only detectable by reading the code.
 patch_wipe_skipped() {
-  python3 - "$1/src/lib.rs" <<'PY'
+  python3 - "${2:-$1/src/lib.rs}" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 # The wipe is `crate::`-qualified (so no `use` in the body can shadow it into a no-op;
