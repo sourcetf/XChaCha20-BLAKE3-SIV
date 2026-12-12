@@ -42,7 +42,7 @@ use crate::{ct_eq_independent, ct_eq_independent_slice};
 /// # Errors
 ///
 /// [`Error::MessageTooLong`] / [`Error::AadTooLong`] if an input exceeds
-/// [`MAX_MSG_SIZE`]; [`Error::AllocationFailed`] if the ciphertext buffer cannot be
+/// [`crate::MAX_MSG_SIZE`]; [`Error::AllocationFailed`] if the ciphertext buffer cannot be
 /// allocated. Under `ultra`, [`Error::AuthenticationFailed`] if the independent witness
 /// disagrees with the tag computation — a fault-detection path, never a property of the
 /// caller's input.
@@ -246,7 +246,7 @@ pub fn encrypt(
 /// # Errors
 ///
 /// [`Error::MessageTooLong`] / [`Error::AadTooLong`] if an input exceeds
-/// [`MAX_MSG_SIZE`]. Under `ultra`, [`Error::AuthenticationFailed`] if the witness's tag or
+/// [`crate::MAX_MSG_SIZE`]. Under `ultra`, [`Error::AuthenticationFailed`] if the witness's tag or
 /// ciphertext disagrees with this call's, in which case the buffer has been zeroized.
 #[must_use = "the returned tag must be handled"]
 pub fn encrypt_in_place_detached(
@@ -361,7 +361,7 @@ pub fn encrypt_in_place_detached(
 /// a bounded concatenation buffer, so the peak is `3·len(M) + len(A) + 48` (the
 /// ciphertext, the plaintext, and that buffer; `4·len(M) + len(A) + 48` under `ultra`,
 /// which adds a second plaintext-sized buffer) in that window. Bound untrusted input
-/// before calling it: [`MAX_MSG_SIZE`] (256 GiB) is the format's ceiling, not a safe
+/// before calling it: [`crate::MAX_MSG_SIZE`] (256 GiB) is the format's ceiling, not a safe
 /// one, and a service that trusts a length field off the wire can be made to
 /// allocate that much per request. [`decrypt_bounded`] takes a policy limit and
 /// enforces it *before* the allocation; that is the entry point for input whose
@@ -578,13 +578,13 @@ pub fn decrypt(
 ///
 /// `max_len` is the caller's policy, not the format's: a ciphertext longer than it
 /// is refused with [`Error::MessageTooLong`] and nothing is allocated. This exists
-/// because [`MAX_MSG_SIZE`] (256 GiB) is a format limit and does not bound a remote
+/// because [`crate::MAX_MSG_SIZE`] (256 GiB) is a format limit and does not bound a remote
 /// request by itself — a service whose message length comes off the wire wants a
 /// limit of its own, applied before the bytes are trusted.
 ///
 /// The bound is on the ciphertext, which is the size of the plaintext, so the two
 /// are the same number for the caller's purposes. It does **not** bound the AAD:
-/// an over-long AAD is refused only by the format limit ([`MAX_MSG_SIZE`]), so a
+/// an over-long AAD is refused only by the format limit ([`crate::MAX_MSG_SIZE`]), so a
 /// service that reads the AAD off the wire has to cap it separately — `max_len`
 /// bounds the ciphertext/plaintext-sized buffers, not the total allocation or work.
 /// `derive_tag` may still allocate up to 64 KiB from `aad + ciphertext`, and hashing
