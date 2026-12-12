@@ -351,6 +351,12 @@ impl Zeroize for Hash {
     }
 }
 
+// `Hash` deliberately has no `ZeroizeOnDrop`: it is `Copy`, and a type cannot be both
+// `Copy` and have a destructor. Callers that produce a `Hash` from keyed state therefore
+// have to wipe it themselves; `Output::root_hash` wipes what it can (the `Output` and the
+// chaining value it compressed), and the rest is the caller's. `blake3/PATCHES.md` records
+// this, so nobody "fixes" it by removing `Copy` and breaking the public API.
+
 /// This implementation is constant-time.
 impl PartialEq for Hash {
     #[inline]
@@ -455,7 +461,7 @@ impl Output {
         platform::le_bytes_from_words_32(&cv)
     }
 
-    fn root_hash(&self) -> Hash {
+    fn root_hash(&mut self) -> Hash {
         // A root compression's counter is the *output block counter*, and the first output
         // block is block 0 -- not the node's chunk counter. `reference_impl`'s
         // `Output::root_output_bytes` and the C library's `output_root_bytes` both use a
@@ -470,7 +476,20 @@ impl Output {
         let mut cv = self.input_chaining_value;
         self.platform
             .compress_in_place(&mut cv, &self.block, self.block_len, 0, self.flags | ROOT);
-        Hash(platform::le_bytes_from_words_32(&cv))
+        let hash = Hash(platform::le_bytes_from_words_32(&cv));
+        // `Hasher::finalize` consumes the `Output` here, so this is the only place its
+        // key-derived state -- the chaining value and the block it just compressed --
+        // can be wiped. `Hash` itself is `Copy`, which a type cannot be while it has a
+        // destructor, so `ZeroizeOnDrop` is impossible for it and the caller owns that
+        // wipe (the parent crate does it at its single keyed seam). The XOF path is
+        // already covered: `OutputReader` holds the `Output` and zeroizes it.
+        #[cfg(feature = "zeroize")]
+        {
+            use zeroize::Zeroize;
+            cv.zeroize();
+            self.zeroize();
+        }
+        hash
     }
 
     fn root_output_block(&self) -> [u8; 2 * OUT_LEN] {

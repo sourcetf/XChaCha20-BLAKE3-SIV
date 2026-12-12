@@ -816,6 +816,36 @@ const fn test_hash_const_conversions() {
 
 #[cfg(feature = "zeroize")]
 #[test]
+fn test_root_hash_wipes_the_output_it_consumed() {
+    // `Hasher::finalize` builds an `Output` and drops it inside `root_hash`, so that is
+    // the only place its key-derived state (the chaining value and the block it just
+    // compressed) can be wiped. Without the wipe, a keyed `finalize()` leaves both in the
+    // caller's frame -- and `blake3::Hash` cannot help, because it is `Copy` and a type
+    // cannot be `Copy` and have a destructor.
+    let mut chunk_state =
+        crate::ChunkState::new(crate::IV, 0, 0, crate::platform::Platform::portable());
+    chunk_state.update(b"root hash wipe");
+    let mut output = chunk_state.output();
+
+    let hash = output.root_hash();
+    assert_eq!(hash, crate::hash(b"root hash wipe"));
+
+    assert!(
+        output.input_chaining_value.iter().all(|w| *w == 0),
+        "the chaining value `root_hash` compressed must be wiped: {:#x?}",
+        output.input_chaining_value
+    );
+    assert!(
+        output.block.iter().all(|b| *b == 0),
+        "the block `root_hash` compressed must be wiped"
+    );
+    assert_eq!(output.block_len, 0);
+    assert_eq!(output.counter, 0);
+    assert_eq!(output.flags, 0);
+}
+
+#[cfg(feature = "zeroize")]
+#[test]
 fn test_zeroize() {
     use zeroize::Zeroize;
 

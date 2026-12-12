@@ -3828,7 +3828,14 @@ fn every_documented_wipe_has_a_witness() {
         Site {
             label: "blake3_keyed_multi (keyed seam)",
             marker: "fn blake3_keyed_multi(",
-            wipes: &[("reader.zeroize();", 1, &[]), ("hasher.zeroize();", 1, &[])],
+            // Three, not two: the `finalize()` branch's `Hash` is key-derived (on the
+            // v0.4/v0.5/v0.6 material path it *is* `k_in`/`k_out`/`enc_seed`) and
+            // `blake3::Hash` is `Copy`, so it cannot wipe itself on drop.
+            wipes: &[
+                ("reader.zeroize();", 1, &[]),
+                ("hash.zeroize();", 1, &[]),
+                ("hasher.zeroize();", 1, &[]),
+            ],
         },
         Site {
             label: "integrity_tag (locked's unkeyed seam)",
@@ -3889,8 +3896,8 @@ fn every_documented_wipe_has_a_witness() {
     );
     let wipe_entries: usize = sites.iter().map(|s| s.wipes.len()).sum();
     assert_eq!(
-        wipe_entries, 26,
-        "the wipe table has {wipe_entries} entries, expected 26: a deleted entry must be a \
+        wipe_entries, 27,
+        "the wipe table has {wipe_entries} entries, expected 27: a deleted entry must be a \
          deliberate change to this count"
     );
     // The table witnesses the wipes it *names*; it cannot see a wipe added in a function

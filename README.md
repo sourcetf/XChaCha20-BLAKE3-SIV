@@ -921,8 +921,13 @@ deployment.
   register or spilled outside the tool's 1 MiB window: the scrub is a frame-layout
   heuristic, not a proof. This is documented rather than hidden; it is not a known
   surviving derived value. `blake3`'s `zeroize` feature is already on and the crate
-  already calls `reader.zeroize(); hasher.zeroize();`, which covers the state the
-  dependency can name; `scrub_stack` covers the dependency's unnamed temporaries.
+  already calls `reader.zeroize(); hasher.zeroize();` on the XOF path and
+  `hash.zeroize(); hasher.zeroize();` on the `finalize()` path — the `finalize()` branch
+  returns a `blake3::Hash`, which is `Copy` and therefore cannot wipe itself on drop, and
+  on the v0.4/v0.5/v0.6 material path that value *is* `k_in`/`k_out`/`enc_seed`. The fork
+  also wipes what it can of its own by-value temporaries inside `Output::root_hash`
+  (`blake3/PATCHES.md`); `scrub_stack` covers what is left of the dependency's unnamed
+  temporaries.
 - **Zeroization is a volatile-store wipe.** It clears the bytes this crate owns, when
   it drops them. It does not reach a page that had already been swapped out, a core
   dump or a hibernation image the OS writes, a debugger attached to the process, or

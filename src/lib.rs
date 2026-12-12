@@ -2902,12 +2902,19 @@ fn blake3_keyed_multi(key: &[u8; 32], parts: &[&[u8]], out: &mut [u8]) {
     // The XOF reader is not free: building it and filling through it measured ~40 ns
     // more than `finalize()` on a 40-byte keyed input. Outputs of at most 32 bytes --
     // the inner digest and the v0.4/v0.5/v0.6 material -- are prefixes of the same
-    // stream, so they take the cheaper path. The wipe below is deliberately a single
-    // call site: `tests/security.rs` counts it as the witness that the seam still
-    // wipes the dependency's state.
+    // stream, so they take the cheaper path. Both branches wipe what they hold, and
+    // `tests/security.rs` counts each of the three call sites as the witness that the
+    // seam still wipes the dependency's state.
     if out.len() <= 32 {
-        let hash = hasher.finalize();
+        let mut hash = hasher.finalize();
         out.copy_from_slice(&hash.as_bytes()[..out.len()]);
+        // `blake3::Hash` is `Copy`, so it cannot implement `ZeroizeOnDrop` -- a type
+        // cannot be both. The value it holds is key-derived, and on the v0.4/v0.5/v0.6
+        // material path it *is* `k_in`/`k_out`/`enc_seed`, so it is wiped here exactly
+        // as the reader is in the other branch. The fork wipes what it can of its own
+        // by-value temporaries (`Output::root_hash`, `blake3/PATCHES.md`); this is the
+        // part that has to happen on this side of the seam.
+        hash.zeroize();
     } else {
         let mut reader = hasher.finalize_xof();
         reader.fill(out);
