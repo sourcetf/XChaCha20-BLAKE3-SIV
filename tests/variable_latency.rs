@@ -239,12 +239,14 @@ const DIVISION_METHODS: &[&str] = &[
 /// material, 44 for the KDF, 65 for the tag), never anything derived from a key, nonce,
 /// AAD or message. ctgrind checks that mechanically.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    // 44 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
+    // 45 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
     // that hold them (the table above counted them when the six entry points lived in this
     // file); what is left here is the shared code -- the derivations, the ChaCha20 and
-    // BLAKE3 seams, the decision and its two comparison shapes. None of them branch on
-    // key, nonce, AAD or message content.
-    ("if", 44),
+    // BLAKE3 seams, the decision and its two comparison shapes -- plus the one `if let`
+    // `LockedKey::new` gained when its `lock_range` failure path began releasing the page
+    // explicitly. That branch is on a syscall's return value, not on key, nonce, AAD or
+    // message content; none of the others branch on those either.
+    ("if", 45),
     // 16 `while`: the two added since the 14 are the word and tail loops of
     // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
     ("while", 16),
