@@ -1493,3 +1493,132 @@ fn the_witness_shares_only_the_specification_with_the_crate() {
         );
     }
 }
+
+/// The entry-point modules' witness agreement and second gate must have the *shape* the
+/// `src/lib.rs` pins give them, not merely the right text counts.
+///
+/// `the_revisions_carry_the_same_gate_and_witness_shape` counts the comparisons, the slots
+/// and the wipes; three one-line edits keep every one of those counts true while removing
+/// the defence they are supposed to witness:
+///
+/// * a `witness_ok` block that computes the agreement into a dead binding and returns
+///   `subtle::Choice::from(1)` — the defeat `tests/decision_scope.rs` pins for `src/lib.rs`
+///   ("an audit renamed the live binding dead, returned `Choice::from(1)` from both blocks
+///   … every assertion here and in `decision_scope.rs` stayed green");
+/// * a second gate that compares a value with itself
+///   (`second_gate_comparison(&computed_tag_copy, &computed_tag_copy)`), which is always
+///   true — the mutation `decision_scope.rs` pins for `src/lib.rs`;
+/// * `dual-mac`'s recomputation dropped from the second gate, which turns the layer into a
+///   no-op — the text `tests/ultra.rs` pins for `src/lib.rs`.
+///
+/// Since the default construction is `v0.6`, the weakest of these modules *is* the default
+/// path, so this is the guard the default needs.
+#[test]
+fn the_entry_point_modules_pin_the_gate_shape_not_just_the_counts() {
+    /// The brace-matched bodies of `needle` in `source`.
+    fn blocks_in(source: &str, needle: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = source;
+        while let Some(i) = rest.find(needle) {
+            let after = &rest[i..];
+            let open = after.find('{').expect("block without a body");
+            let mut depth = 0usize;
+            let mut end = None;
+            for (n, c) in after[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(open + n);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let end = end.expect("unbalanced braces");
+            out.push(after[..=end].to_string());
+            rest = &after[end + 1..];
+        }
+        out
+    }
+
+    for (path, src) in [
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        // (a) every witness-agreement block returns its live comparison.
+        let blocks = blocks_in(&src, "let witness_ok: subtle::Choice = {");
+        assert_eq!(
+            blocks.len(),
+            2,
+            "{path}: one `ultra` witness-agreement block per decrypt entry point"
+        );
+        for block in &blocks {
+            let code = strip_comments(block);
+            let trimmed = code.trim_end();
+            let trimmed = trimmed.strip_suffix(';').unwrap_or(trimmed).trim_end();
+            let last = trimmed
+                .strip_suffix('}')
+                .expect("each witness_ok block must end in a closing brace")
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(str::trim)
+                .unwrap_or("");
+            assert_eq!(
+                last, "agree",
+                "{path}: the witness agreement must be the value its block returns rather than \
+                 a comparison computed and discarded with a constant returned in its \
+                 place:\n{block}"
+            );
+            assert_eq!(
+                code.matches("agree =").count(),
+                1,
+                "{path}: the witness block must bind `agree` exactly once, so the value it \
+                 returns cannot be a second binding that shadows the comparison:\n{block}"
+            );
+        }
+
+        // (b) the second gate compares two *distinct* operands.
+        assert_eq!(
+            src.matches("second_gate_comparison(&computed_tag_copy, &tag_copy)")
+                .count(),
+            2,
+            "{path}: both decrypt entry points must compare the stored tag's copy against \
+             the received tag's copy"
+        );
+        assert_eq!(
+            src.matches("second_gate_comparison(&computed_tag_copy, &computed_tag_copy)")
+                .count(),
+            0,
+            "{path}: a second gate that compares a value with itself is always true"
+        );
+
+        // (c) `dual-mac`'s independent recomputation is ANDed into the second gate.
+        assert_eq!(
+            src.matches(
+                "gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag)"
+            )
+            .count(),
+            2,
+            "{path}: both decrypt entry points must fold the independent recomputation into \
+             the second gate, not merely compute it"
+        );
+    }
+}

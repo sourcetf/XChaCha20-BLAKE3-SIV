@@ -1655,12 +1655,12 @@ pub mod locked {
             // SAFETY: `prctl` with either `PR_GET_DUMPABLE` or `PR_SET_DUMPABLE` takes an
             // integer in `arg2` and reads no pointer; `syscall2` passes it in the second
             // argument slot.
-            let previous = unsafe { syscall2(NR_PRCTL, PR_GET_DUMPABLE, 0) };
+            let previous = unsafe { syscall5(NR_PRCTL, PR_GET_DUMPABLE, 0, 0, 0, 0) };
             if !ok(previous) {
                 return Err(previous);
             }
             // SAFETY: as above.
-            let set = unsafe { syscall2(NR_PRCTL, PR_SET_DUMPABLE, 0) };
+            let set = unsafe { syscall5(NR_PRCTL, PR_SET_DUMPABLE, 0, 0, 0, 0) };
             if !ok(set) {
                 return Err(set);
             }
@@ -1676,7 +1676,7 @@ pub mod locked {
         pub fn is_dumpable() -> Option<bool> {
             // SAFETY: `PR_GET_DUMPABLE` reads no pointer and writes none; the syscall returns
             // the flag itself, or a negative errno.
-            let v = unsafe { syscall2(NR_PRCTL, PR_GET_DUMPABLE, 0) };
+            let v = unsafe { syscall5(NR_PRCTL, PR_GET_DUMPABLE, 0, 0, 0, 0) };
             if !ok(v) {
                 None
             } else {
@@ -1821,6 +1821,58 @@ pub mod locked {
                 i += 16;
             }
             None
+        }
+
+        /// Five-argument variant, for syscalls whose signature has unused trailing
+        /// arguments. `prctl` is one: the LSM hook is handed `arg3..arg5` before the core
+        /// switch looks at `option`, so leaving them to whatever the compiler left in the
+        /// registers is a latent hazard even where today's options ignore them.
+        #[cfg(target_arch = "x86_64")]
+        unsafe fn syscall5(
+            number: usize,
+            a: usize,
+            b: usize,
+            c: usize,
+            d: usize,
+            e: usize,
+        ) -> isize {
+            let ret: isize;
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") number as isize => ret,
+                in("rdi") a,
+                in("rsi") b,
+                in("rdx") c,
+                in("r10") d,
+                in("r8") e,
+                lateout("rcx") _,
+                lateout("r11") _,
+                options(nostack),
+            );
+            ret
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        unsafe fn syscall5(
+            number: usize,
+            a: usize,
+            b: usize,
+            c: usize,
+            d: usize,
+            e: usize,
+        ) -> isize {
+            let ret: isize;
+            core::arch::asm!(
+                "svc 0",
+                inlateout("x8") number as isize => _,
+                inlateout("x0") a as isize => ret,
+                in("x1") b,
+                in("x2") c,
+                in("x3") d,
+                in("x4") e,
+                options(nostack),
+            );
+            ret
         }
 
         #[cfg(target_arch = "x86_64")]
@@ -2371,7 +2423,21 @@ pub mod locked {
             // Lock the whole page first; on failure `page` is freed by its own `Drop`.
             // SAFETY: `page` owns a live page-sized allocation for as long as `Self`,
             // and this call is the only consumer of it at this point.
-            unsafe { lock_range(page.as_ptr(), page.len())? };
+            //
+            // `lock_range` can fail *after* `mlock` succeeded -- the `madvise` step, or a
+            // refused rollback `munlock` -- so the page may still be `VM_LOCKED` and
+            // `VM_DONTDUMP` when `Page::drop` hands it back to the allocator. The key is
+            // safe either way (the drop wipes before `dealloc`), but a page that returns
+            // to the allocator still locked and dump-excluded makes whatever lands on it
+            // next unswappable and silently absent from every later core dump, and the
+            // `VmLck` charge is never returned -- the defect class the `MADV_DODUMP`
+            // constant was added to prevent. Release it explicitly before the drop.
+            if let Err(e) = unsafe { lock_range(page.as_ptr(), page.len()) } {
+                // SAFETY: the same live, page-aligned allocation `lock_range` was given;
+                // unlocking a range that is not locked is a no-op in the kernel.
+                unsafe { unlock_range(page.as_ptr(), page.len()) };
+                return Err(e);
+            }
             page.bytes_mut()[..crate::KEY_LEN].copy_from_slice(key);
             let mut tag = [0u8; KEY_TAG_LEN];
             integrity_tag(&key[..], &mut tag);

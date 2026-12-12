@@ -5286,6 +5286,18 @@ fn no_local_method_can_shadow_the_constant_time_comparison() {
             non_test_source_of(include_str!("../src/v03.rs")),
         ),
         (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+        (
             "src/witness.rs",
             strip_comments(include_str!("../src/witness.rs")),
         ),
@@ -5340,8 +5352,18 @@ fn no_local_method_can_shadow_the_constant_time_comparison() {
 fn the_constant_time_selection_api_is_absent_and_choice_constants_are_literal() {
     let lib = non_test_source();
     let witness = non_test_source_of(include_str!("../src/witness.rs"));
+    // The revision modules carry the same two `ultra`-off witness-gate constants as the
+    // default path, so they are scanned too: a `Choice::from(x)` with a computed `x` in
+    // `src/v06.rs` -- the default construction -- would otherwise be invisible, and a
+    // release build does not check that argument.
+    let v04 = non_test_source_of(include_str!("../src/v04.rs"));
+    let v05 = non_test_source_of(include_str!("../src/v05.rs"));
+    let v06 = non_test_source_of(include_str!("../src/v06.rs"));
     for (name, src, expected) in [
         ("src/lib.rs", lib.as_str(), 2usize),
+        ("src/v04.rs", v04.as_str(), 2usize),
+        ("src/v05.rs", v05.as_str(), 2usize),
+        ("src/v06.rs", v06.as_str(), 2usize),
         ("src/witness.rs", witness.as_str(), 0usize),
     ] {
         let ChoiceFindings {

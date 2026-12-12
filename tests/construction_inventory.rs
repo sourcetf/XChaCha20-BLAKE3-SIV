@@ -785,7 +785,10 @@ fn the_derivation_nonce_does_not_use_xchacha20s_nul_padding() {
 /// and KAT). This keeps the file from being an unexamined source of new call sites.
 #[test]
 fn the_v04_primitive_uses_are_the_ones_the_analysis_covers() {
-    let src = include_str!("../src/v04.rs");
+    // Comments and string-literal contents stripped, the same rule the `src/lib.rs`
+    // census follows: an audit moved a real call behind a block comment and every count
+    // here stayed green, so a comment carrying the name must not stand in for the call.
+    let src = strip_comments(include_str!("../src/v04.rs"));
     let body = src
         .split("#[cfg(test)]")
         .next()
@@ -794,6 +797,9 @@ fn the_v04_primitive_uses_are_the_ones_the_analysis_covers() {
     for (name, want) in [
         ("blake3_keyed_multi(", 3usize),
         ("chacha20_keystream(", 2usize),
+        // The in-place pair, which v0.5/v0.6's censuses already count and v0.4's did
+        // not: `src/v04.rs` has two `chacha20_apply(` call sites.
+        ("chacha20_apply(", 2usize),
     ] {
         let got = body.matches(name).count();
         assert_eq!(
@@ -812,7 +818,10 @@ fn the_v04_primitive_uses_are_the_ones_the_analysis_covers() {
 
 #[test]
 fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
-    let src = include_str!("../src/v05.rs");
+    // Comments and string-literal contents stripped, the same rule the `src/lib.rs`
+    // census follows: an audit moved a real call behind a block comment and every count
+    // here stayed green, so a comment carrying the name must not stand in for the call.
+    let src = strip_comments(include_str!("../src/v05.rs"));
     let body = src
         .split("#[cfg(test)]")
         .next()
@@ -846,7 +855,10 @@ fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
 
 #[test]
 fn the_v06_primitive_uses_are_the_ones_the_analysis_covers() {
-    let src = include_str!("../src/v06.rs");
+    // Comments and string-literal contents stripped, the same rule the `src/lib.rs`
+    // census follows: an audit moved a real call behind a block comment and every count
+    // here stayed green, so a comment carrying the name must not stand in for the call.
+    let src = strip_comments(include_str!("../src/v06.rs"));
     let body = src
         .split("#[cfg(test)]")
         .next()
