@@ -439,16 +439,34 @@ if [ "$SELFTEST" -eq 1 ]; then
     || cp -r src tests tools blake3 Cargo.toml Cargo.lock build.rs "$WORK/tree/"
 
   if ! python3 - "$WORK/tree" <<'PLANT'
+import os
 import sys
 
 p = sys.argv[1] + "/src/lib.rs"
 s = open(p).read()
+
+# The `auth_ok` sites live in whichever module holds this build's entry points:
+# `src/lib.rs` before the default moved to v0.6, `src/v03.rs` under
+# `--no-default-features`, `src/v06.rs` otherwise. Plant 1 goes there; plant 2
+# (`accept_or_reject`) stays in `src/lib.rs`, which always holds the decision.
+anchor = "    let auth_ok = computed_tag.ct_eq(tag);\n"
+entry = None
+for name in ("src/lib.rs", "src/v03.rs", "src/v06.rs"):
+    q = os.path.join(sys.argv[1], name)
+    if os.path.exists(q):
+        t = open(q).read()
+        if t.count(anchor) == 2:
+            entry = (q, t)
+            break
+if entry is None:
+    sys.exit("the two `auth_ok` sites are not where this control expects them")
+eq, es = entry
 # Plant 1: in both decrypt entry points (`decrypt_in_place_detached` carries this
 # line too), a data-dependent trip count. This is the shape a suppression file that
 # named `decrypt` and
 # `decrypt_in_place_detached` themselves would permit -- it is a branch in a *named symbol*
 # either way, so it does not depend on the debuginfo flag.
-old = "    let auth_ok = computed_tag.ct_eq(tag);\n"
+old = anchor
 plant = old + """
     {
         // Planted by tools/ctgrind.sh --selftest. `key` is poisoned by the tests
@@ -463,9 +481,8 @@ plant = old + """
         }
     }
 """
-if s.count(old) != 2:
-    sys.exit("the anchor accounts for %d of 2 decrypt entry points" % s.count(old))
-s = s.replace(old, plant)
+es = es.replace(old, plant)
+open(eq, "w").write(es)
 
 # Plant 2: a secret-dependent loop in an `#[inline(always)]` helper called from
 # `accept_or_reject`. This is the control for `-C debuginfo=2`: the branch is

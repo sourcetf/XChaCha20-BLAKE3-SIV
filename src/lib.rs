@@ -7310,6 +7310,44 @@ mod tests {
         );
     }
 
+    /// The same arms for `v0.3`, which now lives in `src/v03.rs` (the crate root's names
+    /// belong to `v0.6`). Without this the v0.3 path's rejection arms would be the only
+    /// ones in the crate with no test and no coverage.
+    #[test]
+    #[cfg(feature = "ultra")]
+    fn every_v03_rejection_arm_refuses_and_wipes() {
+        use crate::test_fault::{
+            BREAK_SLICE_FOLD, BREAK_TAG_FOLD, CORRUPT_CIPHERTEXT, CORRUPT_TAG, OFF,
+        };
+        let key = [0x21u8; 32];
+        let nonce = [0x43u8; NONCE_LEN];
+        let aad = b"fault-injection aad";
+        let msg: Vec<u8> = (0..96usize).map(|i| (i % 251) as u8).collect();
+
+        for mode in [
+            CORRUPT_TAG,
+            CORRUPT_CIPHERTEXT,
+            BREAK_TAG_FOLD,
+            BREAK_SLICE_FOLD,
+        ] {
+            crate::test_fault::set(mode);
+            assert!(
+                crate::v03::encrypt(&key, &nonce, aad, &msg).is_err(),
+                "v03::encrypt accepted a disagreement under mode {mode}"
+            );
+            let mut buf = msg.clone();
+            assert!(
+                crate::v03::encrypt_in_place_detached(&key, &nonce, aad, &mut buf).is_err(),
+                "v03::encrypt_in_place_detached accepted a disagreement under mode {mode}"
+            );
+            assert!(
+                buf.iter().all(|b| *b == 0),
+                "v03 mode {mode}: a witness rejection must zeroize the caller's buffer"
+            );
+        }
+        crate::test_fault::set(OFF);
+    }
+
     /// The same arms in the opt-in revisions, which carry their own gates.
     #[test]
     #[cfg(all(feature = "ultra", feature = "v04"))]
