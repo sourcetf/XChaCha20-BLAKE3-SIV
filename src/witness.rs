@@ -1544,7 +1544,9 @@ mod tests {
         for len in [0usize, 1, 64, 65, 1024, 1025, 4096] {
             let pt: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let aad: Vec<u8> = (0..17).map(|i| (i % 241) as u8).collect();
-            let (ct, tag) = crate::encrypt(&key, &nonce, &aad, &pt).unwrap();
+            // The crate root's `encrypt` is v0.6's since the default moved; this is the
+            // v0.3 witness, so it is compared against `v03::encrypt`.
+            let (ct, tag) = crate::v03::encrypt(&key, &nonce, &aad, &pt).unwrap();
             let mut w_ct = alloc::vec![0u8; ct.len()];
             let w_enc_tag = encrypt(&key, &nonce, &aad, &pt, &mut w_ct);
             assert_eq!(

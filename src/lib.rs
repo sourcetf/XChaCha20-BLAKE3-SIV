@@ -6756,7 +6756,7 @@ mod tests {
             let pt: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let aad: Vec<u8> = (0..aad_len).map(|i| (i % 241) as u8).collect();
 
-            let (ct, tag) = encrypt(&key, &nonce, &aad, &pt).unwrap();
+            let (ct, tag) = v03::encrypt(&key, &nonce, &aad, &pt).unwrap();
 
             // The whole encryption the *sending* side computes, independently: the tag
             // and the ciphertext, so a keystream fault is caught here and not only by
@@ -6798,7 +6798,7 @@ mod tests {
         let key = [0x11u8; 32];
         let nonce = [0x22u8; NONCE_LEN];
         let pt = b"the witness must not echo the received tag".as_slice();
-        let (ct, tag) = encrypt(&key, &nonce, b"aad", pt).unwrap();
+        let (ct, tag) = v03::encrypt(&key, &nonce, b"aad", pt).unwrap();
 
         // A forged tag changes the *encryption* material (the tag feeds it), so the witness
         // decrypts to different plaintext and recomputes a tag matching neither the forged one
