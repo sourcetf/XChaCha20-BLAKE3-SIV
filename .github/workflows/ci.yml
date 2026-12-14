@@ -1248,9 +1248,14 @@ jobs:
       # a named leg of the `test` matrix, and each described in the artifact attached
       # below:
       #
-      #   * `opt-out`   --release --no-default-features
+      #   * `opt-out`   --release --no-default-features --features v06
       #   * `hardened`  --release                          (the default)
       #   * `ultra`     --release --features ultra
+      #
+      # All three are the default **v0.6** construction and differ only in defence
+      # layers, which is what makes their KATs byte-identical below. A build without
+      # `v06` is the older v0.3 wire format: still compiled and tested by its own matrix
+      # legs, but a different format, and not one of this release's three configurations.
       #
       # Two things are checked. First, the three build *in this job*, from the same
       # commit the release is cut from: the matrix proved they pass their tests, this
@@ -1262,20 +1267,21 @@ jobs:
       - name: build the three configurations, and prove the matrix still names them
         run: |
           set -euo pipefail
-          cargo build --locked --release --no-default-features
+          cargo build --locked --release --no-default-features --features v06
           cargo build --locked --release
           cargo build --locked --release --features ultra
           # The `- ` prefix *and* the `$` anchor are both load-bearing, not cosmetic.
           # Without them the search string matches *this loop's own literals* on the
           # lines above (so the grep always succeeds and the guard can never fire --
           # measured: deleting a leg from the matrix still printed "matrix leg present"),
-          # and without the anchor `- profile: release, no default features` also matches
-          # the longer `- profile: release, no default features with rng` row. A matrix
-          # row is exactly `- profile: ...`; anchoring both ends makes the check mean what
-          # it says. (Same class as the other vacuous gates this repo has found: a check
-          # that cannot fail reads as a pass.)
+          # and without the anchor a leg name that is a prefix of another row matches it
+          # too (measured with an earlier literal: `- profile: release, no default
+          # features` also matched the `... with rng` row). A matrix row is exactly
+          # `- profile: ...`; anchoring both ends makes the check mean what it says.
+          # (Same class as the other vacuous gates this repo has found: a check that
+          # cannot fail reads as a pass.)
           for leg in 'profile: release, default features' \
-                     'profile: release, no default features' \
+                     'profile: release, no default features with v06' \
                      'profile: release, ultra'; do
             # The line must start with list indentation then `- `; an unanchored
             # substring match accepts `          # - profile: ...`, which is exactly
@@ -1319,7 +1325,7 @@ jobs:
           first_kat=""
           for cfg in opt-out hardened ultra; do
             case "$cfg" in
-              opt-out)  flags="--no-default-features" ;;
+              opt-out)  flags="--no-default-features --features v06" ;;
               hardened) flags="" ;;
               ultra)    flags="--features ultra" ;;
             esac
@@ -1457,12 +1463,12 @@ jobs:
 
           | Configuration | Cargo | What it adds |
           | --- | --- | --- |
-          | \`opt-out\` | \`--no-default-features\` | Nothing: one accept/reject comparison. The fault-model boundary is the README's "What is not defended against" table. |
+          | \`opt-out\` | \`--no-default-features --features v06\` | Nothing: one accept/reject comparison. Still the default v0.6 construction; the fault-model boundary is the README's "What is not defended against" table. |
           | \`hardened\` (default) | \`--release\` | Two independently recomputed gates with separate branches, fail-closed, through \`subtle\`. |
-          | \`ultra\` | \`--features ultra\` | Everything above plus the independent second implementation cross-checking the tag on both decrypt paths and on the allocating \`encrypt\` (the in-place \`encrypt_in_place_detached\` carries no cross-check — see README, "What the witness is"), two differently-written comparisons, and the \`locked\`/\`rng\`/\`dual-mac\` layers. |
+          | \`ultra\` | \`--features ultra\` | Everything above plus the independent second implementation cross-checking the tag **and the ciphertext/plaintext** on every entry point (allocating and in-place, both directions — see README, "What the witness is"), two differently-written comparisons, and the \`locked\`/\`rng\`/\`dual-mac\` layers. |
 
           Each row is gated on a named leg of the \`test\` matrix at this commit
-          (\`release, default features\`, \`release, no default features\`, \`release, ultra\`), plus the
+          (\`release, default features\`, \`release, no default features with v06\`, \`release, ultra\`), plus the
           cross-target and qemu executions, the differential fixture against the independent
           reference, and the same-commit Formal verification and Deep checks are
           polled by the release job and must succeed before publication. The
@@ -1546,14 +1552,17 @@ jobs:
 
           The three known-answer outputs are **byte-identical** (\`sha256\` of the tag and
           ciphertext for the same vector is the same in all three), which this job verifies
-          before publishing rather than asserting here. Attached [\`CONFIGURATIONS.md\`](./CONFIGURATIONS.md)
+          before publishing rather than asserting here. All three bundles are the default
+          **v0.6** construction and differ only in defence layers; a build without \`v06\`
+          is the older v0.3 wire format, a different format that is not bundled here.
+          Attached [\`CONFIGURATIONS.md\`](./CONFIGURATIONS.md)
           describes what each adds and what it costs:
 
           | | Cargo | Adds |
           | --- | --- | --- |
-          | \`opt-out\` | \`--no-default-features\` | nothing (one comparison) |
+          | \`opt-out\` | \`--no-default-features --features v06\` | nothing (one comparison, v0.6) |
           | \`hardened\` (default) | \`--release\` | two gates, independent recomputation, fail-closed |
-          | \`ultra\` | \`--features ultra\` | + witness cross-check and the \`locked\`/\`rng\`/\`dual-mac\` layers |
+          | \`ultra\` | \`--features ultra\` | + witness cross-check of the tag and ciphertext on every entry point, and the \`locked\`/\`rng\`/\`dual-mac\` layers |
 
           Each configuration is gated on its own leg of the CI test matrix at this commit.
 
@@ -1571,9 +1580,11 @@ jobs:
 
           > **Wire format.** This construction is bespoke and not byte-compatible
           > with anything else: a two-level keyed-BLAKE3 65-byte tag over the
-          > XChaCha20 nonce extension. The format changed twice on the way here
-          > (v0.1 used Poly1305 with a 32-byte tag; v0.3 made the tag two-level) and
-          > revision \`v0.3\` is now frozen: it will not change without an explicit
+          > 24-byte nonce extension (v0.6, the default and the only format in the
+          > three bundles, binds \`enc_seed[0..24]\` into a one-block outer input).
+          > The format changed on the way here
+          > (v0.1 used Poly1305 with a 32-byte tag; v0.3 made the tag two-level),
+          > and each revision's bytes are frozen: they do not change without an explicit
           > revision bump, not silently. The crate itself is pre-1.0, so its Rust API
           > may still move. See README.md for the construction and its security level.
           EOF

@@ -27,6 +27,16 @@ so both would have failed on the next run:
   `encrypt_v06`. The committed `v0.3` fixture and `tests/differential_reference.rs`
   already pin `v03::` and are unchanged; `tools/gen_test_vectors.py` keeps generating that
   fixture through `encrypt_x`.
+* The release job built `opt-out` (`--no-default-features`), `hardened` and `ultra`, and
+  required all three known-answer outputs to be byte-identical — but the first is the
+  `v0.3` format and the other two are now `v0.6`, so publishing failed on the flip. The
+  three bundles are the **defence layers of the one default construction**: `opt-out` is
+  `--no-default-features --features v06`, which is what the release notes' "identical
+  bytes, different defences" claim always meant. `v0.3` remains compiled and tested by
+  its own matrix legs; it is a different wire format and is not bundled. The generated
+  manifest, the matrix-leg guard and the release notes are updated with it (including the
+  stale "the in-place `encrypt_in_place_detached` carries no cross-check" sentence — the
+  witness covers every entry point now).
 
 Guard: `tests/locked.rs`'s `the_integrity_tag_is_wiped_in_both_callers` pinned the
 pre-hardening spelling of the lock call (`lock_range(...)? }`). The constructor's failure
