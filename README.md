@@ -693,7 +693,8 @@ allocator checks the block at `dealloc`. The campaign also mutates the *in-place
 wipe, which the caller's buffer exposes directly, and `tests/decision.rs` asserts that
 the caller's buffer is zero after every rejected in-place decrypt.
 
-Measured cost, on the host `performance.md` describes and re-measured for `v0.3`: the added
+Measured cost, on the host `performance.md` describes and re-measured on `v0.3` (the gates are
+the same code in every revision): the added
 work is the **gates' extra comparison passes** — three more 65-byte constant-time comparisons
 (the first gate adds one by comparing both ways round, and the second gate's two repeat that)
 plus an independently written eight-byte fold (so four 65-byte comparison passes in total on

@@ -2226,7 +2226,7 @@ boundary and AAD/nonce-binding round trips, and `tests/vectors_v04.txt` — 25 r
 anchors v0.4's three domain literals independently of the crate's own constants. It provides
 the **full v0.3 entry-point set** — allocating, in-place detached and both bounded decrypt
 wrappers — with the `ultra` witness cross-checking the tag and the bytes on all four, and its
-tags/ciphertexts are *not* interchangeable with `v0.3`'s. The `v0.3` default is
+tags/ciphertexts are *not* interchangeable with `v0.3`'s. `v0.3` (now reached at `v03::`) is
 untouched; enabling `v04` adds the module and its tests without changing any existing code
 path. The A3 reliance is *higher* in the alternative (all material, not just the tag) and the
 A2/A2′ reliance is zero; which is the better trade depends on how much one trusts keyed BLAKE3
@@ -2351,7 +2351,7 @@ not an attack. Offline key-guess forgery is **not** improved: a guess equal to `
 
 **Assumption map.**
 
-| | `v0.3` (default) | `v0.4` (`v04` feature) |
+| | `v0.3` (now `v03::`) | `v0.4` (`v04` feature) |
 | --- | --- | --- |
 | Key material | A1 + A2 (+ A2′ hidden-key subkey preimage) | A3 (input direction) + A3′ (512-bit material second-key guard; not a target route outside the empty case) |
 | Tag | A3 | A3 |
@@ -2452,15 +2452,17 @@ tags/ciphertexts are **not** interchangeable between revisions.
 
 | Revision | material | tag input | target / expected second keys | CMT-3 | Forgery | API / status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `v0.3` **default** | `HChaCha20(K, N₁)` subkey, two ChaCha20 blocks | `DOM_TAG ‖ X`, 40 B | `2^-256` / `≈1` | `2^256` | `2^-256` per query | allocating + in-place + bounded; frozen |
+| `v0.3` (`v03::`) | `HChaCha20(K, N₁)` subkey, two ChaCha20 blocks | `DOM_TAG ‖ X`, 40 B | `2^-256` / `≈1` | `2^256` | `2^-256` per query | allocating + in-place + bounded; frozen |
 | `v0.4` (`v04`) | three keyed-BLAKE3 calls from `K` | `DOM_TAG ‖ X`, 40 B | `2^-512` / `2^-256` | `2^256` | `2^-256` | allocating only; minimal-change alternative |
 | `v0.5` (`v05`) | same as v0.4 | `DOM_TAG ‖ enc_seed ‖ X`, 72 B | `2^-320` / `2^-64` | `2^160` | `2^-256` | full API; **dominated**, kept as a stepping stone |
-| `v0.6` (`v06`) | same as v0.4 | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B | `2^-520` / `2^-264` | `2^260` | `2^-256` | full API; **seed-binding RFC candidate** |
+| `v0.6` (`v06`) | same as v0.4 | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B | `2^-520` / `2^-264` | `2^260` | `2^-256` | full API; **default**; seed-binding RFC candidate |
 
-* **Keep `v0.3` as the default and the interoperability baseline.** Its wire format is frozen,
-  its target commitment is key-search level (`≈1` second key over the key space), and it is the
-  only revision whose counter-0 concern (§4.1) is a probability statement rather than absent.
-* **`v0.6` is the seed-binding form to standardize if that property is wanted.** It restores the
+* **`v0.3` is the interoperability baseline, now reached at `v03::`.** Its wire format is
+  frozen and was the crate default until `v0.6` took that place (README, "Wire format");
+  a caller who wants the `2^-256`-target format opts in explicitly. Its target commitment
+  is key-search level (`≈1` second key over the key space), and it is the only revision
+  whose counter-0 concern (§4.1) is a probability statement rather than absent.
+* **`v0.6` is the default and the seed-binding RFC candidate.** It restores the
   full 520-bit target (`2^-264` expected) and improves CMT-3 to `2^260`, with the same five
   named assumptions as v0.5 and no new primitives. It is a new wire format; nothing about
   `v0.3` changes.
@@ -2795,7 +2797,7 @@ missing later (L3.6, §2.1).
   root state (`2^-320` per candidate), not the full 520-bit width: its 72-byte input is two
   BLAKE3 blocks, leaving only `CV₁` and an 8-byte tail to bind (§4.5/§4.13); `v0.6`'s one-block
   repair removes the tail block and its target reaches `2^-520`, the output width. The paragraph
-  above describes the `v0.3` default, and none of the alternatives makes that default's frozen
+  above describes `v0.3` (now `v03::`), and none of the other revisions makes its frozen
   `2^-256` target width-dependent.
 
 **The strongest true sentence about this construction.** It is worth writing the whole audit's
