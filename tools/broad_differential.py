@@ -9,8 +9,10 @@ commit — can never exercise an arbitrary key or an arbitrary byte.
 
 It pushes the vectors through `examples/xsiv_stdin.rs` rather than storing them,
 so nothing is added to the repository; the reference outputs come from
-`tools/ref_impl.py`, the same independent implementation the committed fixture
-comes from.
+`tools/ref_impl.py`'s `encrypt_v06`, because the example drives the crate's
+default (v0.6) entry points.  The committed fixture in
+`tests/vectors_differential.txt` still pins v0.3 through `encrypt_x` and is
+replayed by `tests/differential_reference.rs` against `v03::`.
 
     python3 tools/broad_differential.py [count] [seed] [--features <list>]
 
@@ -205,7 +207,7 @@ def main():
     mismatches = []
     contiguous = 0
     for (key, nonce, aad, msg), line in zip(pairs, got):
-        want_ct, want_tag = ref.encrypt_x(key, nonce, aad, msg)
+        want_ct, want_tag = ref.encrypt_v06(key, nonce, aad, msg)
         want = f"{want_ct.hex() or '-'} {want_tag.hex()}"
         # The inner head is 48 bytes now (it was 80 in v0.2, when the head held K).
         # This is a diagnostic counter only; the mismatch check below is what gates.

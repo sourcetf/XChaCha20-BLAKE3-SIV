@@ -8,6 +8,32 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### CI oracles follow the default construction after the flip
+
+The flip left two tools still modelling `v0.3` while calling (or driving) the crate root,
+so both would have failed on the next run:
+
+* `tools/stack_residue.sh` derived `k_in`/`k_out`/`enc_seed` through HChaCha20 and ChaCha20
+  blocks and built the tag as `DOM_TAG || X`, then compared the result against the public
+  `encrypt` — which is `v0.6` now. Its self-check caught exactly that ("the independently
+  derived tag does not match the public encrypt output"). The scanner now transcribes
+  `v0.6`'s construction (three keyed-BLAKE3 calls over the full nonce,
+  `DOM_TAG || enc_seed[0..24] || X` as a 65-byte XOF output), and the `subkey` pattern —
+  a `v0.3`-only intermediate — is replaced by the three material values it stood in for.
+  Verified: full runs of the default and `--ultra` scans PASS.
+* `tools/broad_differential.py` drove `examples/xsiv_stdin` (root entry points, `v0.6`)
+  but compared against `ref_impl.encrypt_x` (`v0.3`), so the next scheduled 4000-vector
+  run would have reported every vector as a mismatch. It now compares against
+  `encrypt_v06`. The committed `v0.3` fixture and `tests/differential_reference.rs`
+  already pin `v03::` and are unchanged; `tools/gen_test_vectors.py` keeps generating that
+  fixture through `encrypt_x`.
+
+Guard: `tests/locked.rs`'s `the_integrity_tag_is_wiped_in_both_callers` pinned the
+pre-hardening spelling of the lock call (`lock_range(...)? }`). The constructor's failure
+path now releases the page with `unlock_range` before returning, so the pin follows the
+new shape and additionally asserts the release sits between the failed lock and the
+early return.
+
 ### `v0.6` is the default construction; `v0.3` moves to `v03::`
 
 The crate root's six entry points (`encrypt`, `decrypt`, `encrypt_in_place_detached`,

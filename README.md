@@ -144,18 +144,20 @@ anything.
 Two version numbers, deliberately kept apart (see `CHANGELOG.md`, which is written
 in the same terms):
 
-* **construction revision** — `v0.3` today. The bytes: domain strings, key
+* **construction revision** — `v0.6` today (the crate root); `v0.3` is the previous
+  default, still compiled and reachable at `v03::`. The bytes: domain strings, key
   derivation, tag size. This is what a consumer has to match.
 * **crate version** — `0.1.0` in `Cargo.toml`. The Rust API: names, signatures,
   features.
 
-**The byte format is frozen at revision v0.3.** It will not change without a
-revision bump, a `CHANGELOG` entry and the known-answer vectors updated in the same
-commit — and that is mechanical rather than a promise: `kat_regression_lock`
-re-asserts the published bytes from a second copy of `tools/ref_impl.py`'s output,
-inlined in the test — it catches an in-crate expectation edited to match, and its
-independence ends there — while both differential fixtures replay against the
-independent reference implementation.
+**Each revision's byte format is frozen.** A revision never changes without a bump, a
+`CHANGELOG` entry and the known-answer vectors updated in the same commit — and that is
+mechanical rather than a promise: `kat_regression_lock` re-asserts `v0.3`'s published
+bytes from a second copy of `tools/ref_impl.py`'s output, inlined in the test — it
+catches an in-crate expectation edited to match, and its independence ends there —
+while the differential fixtures replay `v0.3` against the independent Python reference
+and `tests/v06.rs` replays `tests/vectors_v06.txt`, which `tools/gen_v06_vectors.py`
+produces from the same reference.
 
 Frozen does not mean finished, or standard: the format is this project's own, it is
 **not interoperable with anything**, and until this crate reaches 1.0 it is `0.x`,

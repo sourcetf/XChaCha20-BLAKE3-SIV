@@ -567,7 +567,9 @@ tag/keystream material from `K` directly, and is implemented behind the opt-in `
 it replaces the key-direction assumption with **A3′**, the same hidden-key second-key guard
 restricted to the 512-bit pair on BLAKE3's derived map (the same `P(K ⊕ m)` separation applies),
 so the assumption class persists — narrowed in the same three ways, and narrowed again by
-dropping the dominated 768-bit inequality — and the default `v0.3` keeps the HChaCha20 form.
+dropping the dominated 768-bit inequality — and `v0.3` (now reached at `v03::`) keeps the
+HChaCha20 form, while the default `v0.6` derives the material directly from `K` and so
+removes A2/A2′ entirely (§4.15).
 
 **Why L3.4 is not inherited from Merkle–Damgård results.** There are real theorems that an
 iterated hash built from a PRF compression function is a PRF — Bellare–Canetti–Krawczyk for

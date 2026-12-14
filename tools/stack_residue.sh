@@ -295,26 +295,26 @@ fn run() {
     // 7-byte single-run and split rules as the two longer patterns.
     let tag8 = blake3::hash(&key).as_bytes()[..8].to_vec();
 
-    // Derive the per-message values independently, using the public construction:
-    // HChaCha20 subkey, the two "XSIV"||N[16..24] ChaCha20 blocks, then the two
-    // keyed-BLAKE3 hashes. Scanning for these is what turns "scrub_stack should
-    // cover the dependency's by-value temporaries" into a measurement.
-    let subkey = chacha20::hchacha::<chacha20::cipher::consts::U10>(
-        GenericArray::from_slice(&key),
-        GenericArray::from_slice(&nonce[..16]),
-    );
-    let mut derive_nonce = [0u8; 12];
-    derive_nonce[..4].copy_from_slice(b"XSIV");
-    derive_nonce[4..].copy_from_slice(&nonce[16..]);
-    let mut derive = chacha20::ChaCha20::new(
-        GenericArray::from_slice(&subkey),
-        GenericArray::from_slice(&derive_nonce),
-    );
-    let mut material = [0u8; 96];
-    derive.apply_keystream(&mut material);
-    let k_in: [u8; 32] = material[0..32].try_into().unwrap();
-    let k_out: [u8; 32] = material[32..64].try_into().unwrap();
-    let enc_seed: [u8; 32] = material[64..96].try_into().unwrap();
+    // Derive the per-message values independently, using the **default** construction
+    // (`src/v06.rs`): k_in/k_out/enc_seed are keyed-BLAKE3 outputs at pairwise
+    // distinct 8-byte domains over the full 24-byte nonce, the tag is
+    // `B3(k_out, DOM_TAG || enc_seed[0..24] || B3(k_in, DOM_PRE || ...))` (65-byte
+    // XOF), and the stream key/nonce are `B3(enc_seed, DOM_ENC || tag)`. There is no
+    // HChaCha20 step in this revision; k_in/k_out/enc_seed are the intermediates a
+    // pointer-stealing copy would leave behind, and they are all scanned below.
+    // Scanning for these is what turns "scrub_stack should cover the dependency's
+    // by-value temporaries" into a measurement.
+    let material = |domain: &[u8; 8]| -> [u8; 32] {
+        let mut out = [0u8; 32];
+        let mut h = blake3::Hasher::new_keyed(&key);
+        h.update(domain);
+        h.update(&nonce);
+        h.finalize_xof().fill(&mut out);
+        out
+    };
+    let k_in = material(b"XSIV-KIN");
+    let k_out = material(b"XSIV-KOU");
+    let enc_seed = material(b"XSIV-SED");
     let mut inner = [0u8; 32];
     let mut h = blake3::Hasher::new_keyed(&k_in);
     h.update(b"XSIV-PRE");
@@ -326,6 +326,7 @@ fn run() {
     let mut tag = [0u8; 65];
     let mut h = blake3::Hasher::new_keyed(&k_out);
     h.update(b"XSIV-TAG");
+    h.update(&enc_seed[..24]);
     h.update(&inner);
     h.finalize_xof().fill(&mut tag);
     let mut enc_material = [0u8; 44];
@@ -368,14 +369,11 @@ fn run() {
             hx("deadbeefcafebabe00112233445566778899aabbccddeeff0011223344556677"),
         ),
         ("locked integrity tag BLAKE3(key)[0..8]", tag8),
-        // The HChaCha20 subkey: the 256-bit value every derived key in the construction
-        // comes from, and the one intermediate this tool did not scan for. It is *the*
-        // target that covers the class the source-shape guards cannot see -- a copy made
-        // through a pointer (`transmute`, `ptr::copy`, an escaping `as_ptr`) names no
-        // wiped binding, so no AST rule can judge it, while a residue scan sees the bytes
-        // wherever they landed. The value is already computed below for the ChaCha20
-        // blocks (`subkey`), so this costs one more comparison.
-        ("subkey (derived, must never appear)", subkey.to_vec()),
+        // The three material values are the intermediates a pointer-stealing copy would
+        // leave behind -- the class the source-shape guards cannot see (a copy made
+        // through `transmute`, `ptr::copy`, or an escaping `as_ptr` names no wiped
+        // binding, so no AST rule can judge it, while a residue scan sees the bytes
+        // wherever they landed).
         ("k_in (derived, must never appear)", k_in.to_vec()),
         ("k_out (derived, must never appear)", k_out.to_vec()),
         ("enc_seed (derived, must never appear)", enc_seed.to_vec()),
@@ -591,8 +589,7 @@ fn run() {
                 String::new()
             };
             let tag_case = label.starts_with("locked integrity tag");
-            let derived_case = *label == "subkey (derived, must never appear)"
-                || *label == "k_in (derived, must never appear)"
+            let derived_case = *label == "k_in (derived, must never appear)"
                 || *label == "k_out (derived, must never appear)"
                 || *label == "enc_seed (derived, must never appear)"
                 || *label == "enc_key (derived, must never appear)"
@@ -680,12 +677,12 @@ fn run() {
                     ));
                 } else {
                     failures += 1;
-                    // The label is part of the message: with six derived patterns a "32-byte
+                    // The label is part of the message: with five derived patterns a "32-byte
                     // run" says nothing about *which* value leaked, and the fix depends on it
-                    // (the HChaCha20 subkey and `k_in` are different code). Measured while
-                    // adding the subkey pattern: the report for a materialised 32-byte copy
-                    // of the subkey in a callee frame read only "DERIVED RESIDUE: 32-byte
-                    // run", indistinguishable from any of the other five.
+                    // (k_in, k_out and enc_seed are three different derivations). Measured
+                    // while adding a pattern: the report for a materialised 32-byte copy in a
+                    // callee frame read only "DERIVED RESIDUE: 32-byte run", indistinguishable
+                    // from any of the other four.
                     line.push_str(&format!(
                         " | DERIVED RESIDUE ({}): {}-byte run @{}{}",
                         label.split(' ').next().unwrap(),

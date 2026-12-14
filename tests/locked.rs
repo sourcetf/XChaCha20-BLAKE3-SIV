@@ -1492,8 +1492,22 @@ fn the_integrity_tag_is_wiped_in_both_callers() {
     // the key in an ordinary, swappable page until `mlock` returns; a preemption in that
     // window can send the page to swap, which is exactly what this layer prevents.
     let lock = new
-        .find("lock_range(page.as_ptr(), page.len())? }")
+        .find("lock_range(page.as_ptr(), page.len())")
         .expect("LockedKey::new no longer calls lock_range");
+    // `lock_range` can fail *after* `mlock` succeeded (its own `madvise` error path, or a
+    // partially locked range), and the page then returns to the allocator still locked
+    // and dump-excluded unless the caller releases it. Pin the release to the failure arm:
+    // it must come after the lock attempt and before the `return Err`.
+    let release = new
+        .find("unlock_range(page.as_ptr(), page.len())")
+        .expect("LockedKey::new no longer releases the page when lock_range fails");
+    let lock_err = new
+        .find("return Err(e);")
+        .expect("LockedKey::new no longer returns lock_range's error");
+    assert!(
+        lock < release && release < lock_err,
+        "the page must be released between the failed lock and the early return"
+    );
     let key_copy = new
         .find("page.bytes_mut()[..crate::KEY_LEN].copy_from_slice(key);")
         .expect("LockedKey::new no longer copies the key into the page");
