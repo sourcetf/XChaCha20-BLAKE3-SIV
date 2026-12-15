@@ -857,7 +857,7 @@ fn test_zeroize() {
         chunk_state: crate::ChunkState {
             cv: [42; 8],
             chunk_counter: 42,
-            buf: [42; 64],
+            buf: crate::Aligned64([42; 64]),
             buf_len: 42,
             blocks_compressed: 42,
             flags: 42,
@@ -883,7 +883,7 @@ fn test_zeroize() {
     let mut output_reader = crate::OutputReader {
         inner: crate::Output {
             input_chaining_value: [42; 8],
-            block: [42; 64],
+            block: crate::Aligned64([42; 64]),
             counter: 42,
             block_len: 42,
             flags: 42,
@@ -1418,4 +1418,19 @@ mod guard_page {
             }
         }
     }
+}
+
+#[test]
+fn test_state_blocks_are_64_byte_aligned() {
+    // Upstream 1.8.8 (#582): the compression input block must be 64-byte aligned so
+    // the immediate reload after a 64-byte copy does not depend on the stack frame's
+    // alignment (glibc's AVX-512 memcpy store-to-load forwarding). Removing
+    // `Aligned64` compiles and hashes identically, but reintroduces a
+    // process-dependent 35-45% slowdown on 64-byte inputs on Zen 5.
+    assert_eq!(core::mem::align_of::<crate::Aligned64>(), 64);
+    assert_eq!(core::mem::size_of::<crate::Aligned64>(), 64);
+    assert_eq!(core::mem::align_of::<crate::ChunkState>(), 64);
+    assert_eq!(core::mem::align_of::<crate::Output>(), 64);
+    assert_eq!(core::mem::offset_of!(crate::ChunkState, buf) % 64, 0);
+    assert_eq!(core::mem::offset_of!(crate::Output, block) % 64, 0);
 }

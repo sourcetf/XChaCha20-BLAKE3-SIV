@@ -8,6 +8,19 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### BLAKE3 fork: backport 1.8.8's `Aligned64` alignment (performance, #582)
+
+`ChunkState.buf` and `Output.block` are now `#[repr(align(64))] Aligned64` wrappers around
+`[u8; BLOCK_LEN]`, exactly as upstream 1.8.8. glibc's AVX-512 `memcpy` performs a 64-byte
+copy with two overlapping unaligned 64-byte stores, and the immediate reload fails
+store-to-load forwarding whenever the frame leaves the destination misaligned
+(`address & 31 != 0`); the same binary hashed 64-byte inputs 35-45% slower in some
+processes than in others (measured on Zen 5). `Aligned64` carries the `zeroize`-feature
+wipe so `Output`/`ChunkState` zeroization still covers the block, the fork's
+`test_state_blocks_are_64_byte_aligned` pins the alignment and field offsets, and
+`blake3/PATCHES.md` records the backport. Nothing about the bytes changes: every KAT,
+fixture and stack-residue pattern is unchanged.
+
 ### BLAKE3 upstream sync: a triaged upstream version is not re-reported weekly
 
 `tools/sync_blake3_upstream.sh` opens the draft comparison PR whenever upstream's
