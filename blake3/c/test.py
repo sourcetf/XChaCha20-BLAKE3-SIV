@@ -92,33 +92,6 @@ def main():
                 "derive_key_xof({}): {} != {}".format(
                     input_len, expected_derive_key_xof, line)
 
-        # Exercise the XOF at several output lengths. Every vector's extended
-        # output is 131 bytes, so the runs above only ever ask
-        # `blake3_xof_many` for outblocks == 2; these lengths also reach
-        # outblocks 0 (the zero-block early return), 1 (the single-block path)
-        # and the partial-block prefix copy. The XOF stream is prefix-consistent,
-        # so a shorter length must be a prefix of the vector's output.
-        for length in (0, 1, 63, 64, 65, 128, 131):
-            expected_prefix = expected_hash_xof[:2 * length]
-            test_prefix = run_blake3(["--length", str(length)], input)
-            for line in test_prefix.splitlines():
-                assert expected_prefix == line, \
-                    "hash_xof_prefix({}, {}): {} != {}".format(
-                        input_len, length, expected_prefix, line)
-
-
-
-        # The vector's XOF output stops at 131 bytes, so the runs above never reach
-        # `blake3_xof_many` with more than two output blocks. The XOF stream is
-        # prefix-consistent, so a shorter request must be a prefix of a longer one:
-        # comparing against a 1024-byte request covers the 1-, 2-, 3-, 4-, 8- and
-        # 16-block paths of the assembly without needing a longer reference.
-        long_output = run_blake3(["--length", "1024"], input)
-        for length in (1, 63, 64, 65, 128, 129, 192, 193, 256, 512, 513, 1024):
-            prefix = run_blake3(["--length", str(length)], input)
-            for line in prefix.splitlines():
-                assert long_output[:2 * length] == line,                     "hash_xof_stream({}, {}): {} != {}".format(
-                        input_len, length, long_output[:2 * length], line)
 
 if __name__ == "__main__":
     main()

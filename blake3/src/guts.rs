@@ -29,7 +29,7 @@ impl ChunkState {
     }
 
     pub fn finalize(&self, is_root: bool) -> crate::Hash {
-        let mut output = self.0.output();
+        let output = self.0.output();
         if is_root {
             output.root_hash()
         } else {
@@ -45,7 +45,7 @@ pub fn parent_cv(
     right_child: &crate::Hash,
     is_root: bool,
 ) -> crate::Hash {
-    let mut output = crate::parent_node_output(
+    let output = crate::parent_node_output(
         left_child.as_bytes(),
         right_child.as_bytes(),
         crate::IV,

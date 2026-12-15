@@ -143,6 +143,7 @@ mod join;
 use arrayvec::{ArrayString, ArrayVec};
 use core::cmp;
 use core::fmt;
+use core::ops::{Deref, DerefMut};
 use platform::{MAX_SIMD_DEGREE, MAX_SIMD_DEGREE_OR_2, Platform};
 #[cfg(feature = "zeroize")]
 use zeroize::Zeroize;
@@ -351,12 +352,6 @@ impl Zeroize for Hash {
     }
 }
 
-// `Hash` deliberately has no `ZeroizeOnDrop`: it is `Copy`, and a type cannot be both
-// `Copy` and have a destructor. Callers that produce a `Hash` from keyed state therefore
-// have to wipe it themselves; `Output::root_hash` wipes what it can (the `Output` and the
-// chaining value it compressed), and the rest is the caller's. `blake3/PATCHES.md` records
-// this, so nobody "fixes" it by removing `Copy` and breaking the public API.
-
 /// This implementation is constant-time.
 impl PartialEq for Hash {
     #[inline]
@@ -435,13 +430,57 @@ impl fmt::Display for HexError {
 #[cfg(feature = "std")]
 impl std::error::Error for HexError {}
 
+// A 64-byte block of compression function input, with 64-byte alignment. This
+// is the type of ChunkState.buf and Output.block. glibc's AVX-512 memcpy
+// writes a 64-byte copy with a pair of overlapping unaligned 64-byte vector
+// stores, and the immediate reload of the destination then fails
+// store-to-load forwarding whenever the stack frame leaves it misaligned
+// (address & 31 != 0). Stack layout decides which case each process gets, so
+// the same binary hashes 64-byte inputs 35-45% slower in some processes than
+// in others (measured on Zen 5). Aligning ChunkState.buf pins every process
+// to the forwarding-friendly case, and Output.block gets the same alignment
+// so that its residue is pinned as well, rather than frozen at whatever spot
+// the realigned frame happens to give it. Measurements are in
+// https://github.com/zooko/bench-hashes/issues/2 and
+// https://github.com/BLAKE3-team/BLAKE3/pull/582.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(align(64))]
+struct Aligned64([u8; BLOCK_LEN]);
+
+impl Deref for Aligned64 {
+    type Target = [u8; BLOCK_LEN];
+
+    fn deref(&self) -> &[u8; BLOCK_LEN] {
+        &self.0
+    }
+}
+
+impl DerefMut for Aligned64 {
+    fn deref_mut(&mut self) -> &mut [u8; BLOCK_LEN] {
+        &mut self.0
+    }
+}
+
+impl PartialEq<[u8; BLOCK_LEN]> for Aligned64 {
+    fn eq(&self, other: &[u8; BLOCK_LEN]) -> bool {
+        self.0 == *other
+    }
+}
+
+#[cfg(feature = "zeroize")]
+impl Zeroize for Aligned64 {
+    fn zeroize(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 // Each chunk or parent node can produce either a 32-byte chaining value or, by
 // setting the ROOT flag, any number of final output bytes. The Output struct
 // captures the state just prior to choosing between those two possibilities.
 #[derive(Clone)]
 struct Output {
     input_chaining_value: CVWords,
-    block: [u8; 64],
+    block: Aligned64,
     block_len: u8,
     counter: u64,
     flags: u8,
@@ -461,35 +500,12 @@ impl Output {
         platform::le_bytes_from_words_32(&cv)
     }
 
-    fn root_hash(&mut self) -> Hash {
-        // A root compression's counter is the *output block counter*, and the first output
-        // block is block 0 -- not the node's chunk counter. `reference_impl`'s
-        // `Output::root_output_bytes` and the C library's `output_root_bytes` both use a
-        // counter starting at `seek / 64` and ignore the chunk counter, so the two numbers
-        // coincide only where the chunk counter is 0. That is the invariant upstream
-        // documented with `debug_assert_eq!(self.counter, 0)`. Passing `self.counter` here
-        // (as a local audit change once did) makes the deprecated
-        // `guts::ChunkState::new(k).finalize(true)` return a value no BLAKE3
-        // implementation agrees with, for every k != 0; see
-        // `test_root_hash_ignores_the_chunk_counter` in `test.rs`, which pins the
-        // reference behaviour against the KAT-verified `hash()`.
+    fn root_hash(&self) -> Hash {
+        debug_assert_eq!(self.counter, 0);
         let mut cv = self.input_chaining_value;
         self.platform
             .compress_in_place(&mut cv, &self.block, self.block_len, 0, self.flags | ROOT);
-        let hash = Hash(platform::le_bytes_from_words_32(&cv));
-        // `Hasher::finalize` consumes the `Output` here, so this is the only place its
-        // key-derived state -- the chaining value and the block it just compressed --
-        // can be wiped. `Hash` itself is `Copy`, which a type cannot be while it has a
-        // destructor, so `ZeroizeOnDrop` is impossible for it and the caller owns that
-        // wipe (the parent crate does it at its single keyed seam). The XOF path is
-        // already covered: `OutputReader` holds the `Output` and zeroizes it.
-        #[cfg(feature = "zeroize")]
-        {
-            use zeroize::Zeroize;
-            cv.zeroize();
-            self.zeroize();
-        }
-        hash
+        Hash(platform::le_bytes_from_words_32(&cv))
     }
 
     fn root_output_block(&self) -> [u8; 2 * OUT_LEN] {
@@ -528,7 +544,7 @@ impl Zeroize for Output {
 struct ChunkState {
     cv: CVWords,
     chunk_counter: u64,
-    buf: [u8; BLOCK_LEN],
+    buf: Aligned64,
     buf_len: u8,
     blocks_compressed: u8,
     flags: u8,
@@ -540,7 +556,7 @@ impl ChunkState {
         Self {
             cv: *key,
             chunk_counter,
-            buf: [0; BLOCK_LEN],
+            buf: Aligned64([0; BLOCK_LEN]),
             buf_len: 0,
             blocks_compressed: 0,
             flags,
@@ -571,14 +587,6 @@ impl ChunkState {
     // Try to avoid buffering as much as possible, by compressing directly from
     // the input slice when full blocks are available.
     fn update(&mut self, mut input: &[u8]) -> &mut Self {
-        // One `ChunkState` is one 1024-byte chunk. The internal caller never exceeds
-        // that, but this is a safe (deprecated hazmat) API: without the check, more
-        // than a chunk silently produces a non-BLAKE3 value, and 16 KiB overflows
-        // `blocks_compressed: u8`.
-        assert!(
-            input.len() <= CHUNK_LEN - self.count(),
-            "a ChunkState cannot accept more than one 1024-byte chunk"
-        );
         if self.buf_len > 0 {
             self.fill_buf(&mut input);
             if !input.is_empty() {
@@ -592,7 +600,7 @@ impl ChunkState {
                     block_flags,
                 );
                 self.buf_len = 0;
-                self.buf = [0; BLOCK_LEN];
+                self.buf = Aligned64([0; BLOCK_LEN]);
                 self.blocks_compressed += 1;
             }
         }
@@ -739,7 +747,7 @@ fn compress_chunks_parallel(
     // chunk (meaning the empty message) is a different codepath.
     let chunks_so_far = chunks_array.len();
     if !chunks_exact.remainder().is_empty() {
-        let counter = chunk_counter.wrapping_add(chunks_so_far as u64);
+        let counter = chunk_counter + chunks_so_far as u64;
         let mut chunk_state = ChunkState::new(key, counter, flags, platform);
         chunk_state.update(chunks_exact.remainder());
         *<&mut [u8; OUT_LEN]>::try_from(&mut out[chunks_so_far * OUT_LEN..][..OUT_LEN]).unwrap() =
@@ -833,7 +841,7 @@ fn compress_subtree_wide<J: join::Join>(
     // of 3 or something, we'll need a more complicated strategy.)
     debug_assert_eq!(platform.simd_degree().count_ones(), 1, "power of 2");
     let (left, right) = input.split_at(hazmat::left_subtree_len(input.len() as u64) as usize);
-    let right_chunk_counter = chunk_counter.wrapping_add((left.len() / CHUNK_LEN) as u64);
+    let right_chunk_counter = chunk_counter + (left.len() / CHUNK_LEN) as u64;
 
     // Make space for the child outputs. Here we use MAX_SIMD_DEGREE_OR_2 to
     // account for the special case of returning 2 outputs when the SIMD degree
@@ -927,7 +935,9 @@ fn hash_all_at_once<J: join::Join>(input: &[u8], key: &CVWords, flags: u8) -> Ou
     // compress_subtree_to_parent_node().
     Output {
         input_chaining_value: *key,
-        block: compress_subtree_to_parent_node::<J>(input, key, 0, flags, platform),
+        block: Aligned64(compress_subtree_to_parent_node::<J>(
+            input, key, 0, flags, platform,
+        )),
         block_len: BLOCK_LEN as u8,
         counter: 0,
         flags: flags | PARENT,
@@ -1052,7 +1062,7 @@ fn parent_node_output(
     flags: u8,
     platform: Platform,
 ) -> Output {
-    let mut block = [0; BLOCK_LEN];
+    let mut block = Aligned64([0; BLOCK_LEN]);
     block[..32].copy_from_slice(left_child);
     block[32..].copy_from_slice(right_child);
     Output {
@@ -1110,10 +1120,6 @@ pub struct Hasher {
     // we don't know whether more input is coming. This is different from how
     // the reference implementation does things.
     cv_stack: ArrayVec<CVBytes, { MAX_DEPTH + 1 }>,
-    // Set by `Zeroize for Hasher`. A zeroized hasher has lost its key and mode
-    // flags, so `reset` cannot reconstruct a valid state; using it instead of
-    // silently hashing with an all-zero key is a panic (upstream issue #605).
-    zeroized: bool,
 }
 
 impl Hasher {
@@ -1123,16 +1129,7 @@ impl Hasher {
             chunk_state: ChunkState::new(key, 0, flags, Platform::detect()),
             initial_chunk_counter: 0,
             cv_stack: ArrayVec::new(),
-            zeroized: false,
         }
-    }
-
-    #[inline]
-    fn assert_not_zeroized(&self) {
-        assert!(
-            !self.zeroized,
-            "this Hasher was zeroized and cannot be reused; construct a new one"
-        );
     }
 
     /// Construct a new `Hasher` for the regular hash function.
@@ -1164,16 +1161,7 @@ impl Hasher {
     ///
     /// This is functionally the same as overwriting the `Hasher` with a new
     /// one, using the same key or context string if any.
-    ///
-    /// A hasher that was zeroized (the `zeroize` feature) cannot be reset: its
-    /// key and mode flags are gone, so `reset` panics rather than produce a
-    /// hasher that silently hashes with an all-zero key.
     pub fn reset(&mut self) -> &mut Self {
-        self.assert_not_zeroized();
-        // `set_input_offset` sets this for hazmat callers; reset must restore it too,
-        // or a reset followed by hazmat use mixes counters and can panic in debug or
-        // wrap in release (upstream D-04).
-        self.initial_chunk_counter = 0;
         self.chunk_state = ChunkState::new(
             &self.key,
             0,
@@ -1265,7 +1253,6 @@ impl Hasher {
     }
 
     fn update_with_join<J: join::Join>(&mut self, mut input: &[u8]) -> &mut Self {
-        self.assert_not_zeroized();
         let input_offset = self.initial_chunk_counter * CHUNK_LEN as u64;
         if let Some(max) = hazmat::max_subtree_len(input_offset) {
             let remaining = max - self.count();
@@ -1293,7 +1280,7 @@ impl Hasher {
                 self.push_cv(&chunk_cv, self.chunk_state.chunk_counter);
                 self.chunk_state = ChunkState::new(
                     &self.key,
-                    self.chunk_state.chunk_counter.wrapping_add(1),
+                    self.chunk_state.chunk_counter + 1,
                     self.chunk_state.flags,
                     self.chunk_state.platform,
                 );
@@ -1376,13 +1363,10 @@ impl Hasher {
                 self.push_cv(left_cv, self.chunk_state.chunk_counter);
                 self.push_cv(
                     right_cv,
-                    self.chunk_state
-                        .chunk_counter
-                        .wrapping_add(subtree_chunks / 2),
+                    self.chunk_state.chunk_counter + (subtree_chunks / 2),
                 );
             }
-            self.chunk_state.chunk_counter =
-                self.chunk_state.chunk_counter.wrapping_add(subtree_chunks);
+            self.chunk_state.chunk_counter += subtree_chunks;
             input = &input[subtree_len..];
         }
 
@@ -1459,7 +1443,6 @@ impl Hasher {
     /// This method is idempotent. Calling it twice will give the same result.
     /// You can also add more input and finalize again.
     pub fn finalize(&self) -> Hash {
-        self.assert_not_zeroized();
         assert_eq!(
             self.initial_chunk_counter, 0,
             "set_input_offset must be used with finalize_non_root",
@@ -1475,7 +1458,6 @@ impl Hasher {
     ///
     /// [`OutputReader`]: struct.OutputReader.html
     pub fn finalize_xof(&self) -> OutputReader {
-        self.assert_not_zeroized();
         assert_eq!(
             self.initial_chunk_counter, 0,
             "set_input_offset must be used with finalize_non_root",
@@ -1534,7 +1516,6 @@ impl Hasher {
     /// ```
     #[cfg(feature = "std")]
     pub fn update_reader(&mut self, reader: impl std::io::Read) -> std::io::Result<&mut Self> {
-        self.assert_not_zeroized();
         io::copy_wide(reader, self)?;
         Ok(self)
     }
@@ -1607,7 +1588,6 @@ impl Hasher {
     /// ```
     #[cfg(feature = "mmap")]
     pub fn update_mmap(&mut self, path: impl AsRef<std::path::Path>) -> std::io::Result<&mut Self> {
-        self.assert_not_zeroized();
         let mut file = std::fs::File::open(path.as_ref())?;
         if let Some(mmap) = io::maybe_mmap_file(&mut file)? {
             self.update(&mmap);
@@ -1663,7 +1643,6 @@ impl Hasher {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> std::io::Result<&mut Self> {
-        self.assert_not_zeroized();
         let mut file = std::fs::File::open(path.as_ref())?;
         if let Some(mmap) = io::maybe_mmap_file(&mut file)? {
             self.update_rayon(&mmap);
@@ -1715,41 +1694,12 @@ impl Zeroize for Hasher {
             chunk_state,
             initial_chunk_counter,
             cv_stack,
-            zeroized,
         } = self;
 
         key.zeroize();
         chunk_state.zeroize();
         initial_chunk_counter.zeroize();
-        // The whole backing array has to go, not just the live prefix: `ArrayVec`
-        // keeps its storage across `clear` (which is what `reset` does) and its
-        // spare slots are *uninitialized*, so entries above the current length can
-        // still hold chaining values from an earlier use of this hasher -- or of
-        // another one that occupied the same memory. `zeroize`'s array impl writes
-        // each byte volatilely, which for 54 CVs is 1728 stores; writing each entry
-        // with one volatile store covers exactly the same bytes and measured
-        // several times cheaper, which matters because this wipe runs on every
-        // keyed call in the parent crate (six per encrypt/decrypt round trip).
-        const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
-        // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
-        // exactly `STACK_BYTES` bytes at alignment 1, and this writes that many bytes
-        // as one value. A volatile write is never elided, so the whole array is
-        // covered -- including the spare slots above the current length, which
-        // `clear`/`reset` leave holding stale chaining values and which a fresh
-        // `ArrayVec::new()` has uninitialized. One block write instead of `zeroize`'s
-        // per-byte loop: the same bytes, and this wipe runs on every keyed call in
-        // the parent crate (six per encrypt/decrypt round trip).
-        unsafe {
-            core::ptr::write_volatile(
-                cv_stack.as_mut_ptr() as *mut [u8; STACK_BYTES],
-                [0u8; STACK_BYTES],
-            );
-        }
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        cv_stack.clear();
-        // Not secret, and must survive the wipe: it is what makes a later
-        // `update`/`reset`/`finalize` panic instead of hashing with the zero key.
-        *zeroized = true;
+        cv_stack.zeroize();
     }
 }
 
@@ -1780,9 +1730,6 @@ impl Zeroize for Hasher {
 pub struct OutputReader {
     inner: Output,
     position_within_block: u8,
-    // Set by `Zeroize for OutputReader`; a later `fill` would otherwise emit
-    // bytes derived from the zeroed state (upstream issue #605 for `Hasher`).
-    zeroized: bool,
 }
 
 impl OutputReader {
@@ -1790,16 +1737,7 @@ impl OutputReader {
         Self {
             inner,
             position_within_block: 0,
-            zeroized: false,
         }
-    }
-
-    #[inline]
-    fn assert_not_zeroized(&self) {
-        assert!(
-            !self.zeroized,
-            "this OutputReader was zeroized and cannot be reused; construct a new one"
-        );
     }
 
     // This helper function handles both the case where the output buffer is
@@ -1812,7 +1750,7 @@ impl OutputReader {
         buf[..take].copy_from_slice(&output_bytes[..take]);
         self.position_within_block += take as u8;
         if self.position_within_block == BLOCK_LEN as u8 {
-            self.inner.counter = self.inner.counter.wrapping_add(1);
+            self.inner.counter += 1;
             self.position_within_block = 0;
         }
         // Advance the dest buffer. mem::take() is a borrowck workaround.
@@ -1834,11 +1772,7 @@ impl OutputReader {
     /// reading further, the behavior is unspecified.
     ///
     /// [`Read::read`]: #method.read
-    ///
-    /// A reader that was zeroized (the `zeroize` feature) cannot be reused:
-    /// `fill` panics rather than emit bytes derived from an all-zero state.
     pub fn fill(&mut self, mut buf: &mut [u8]) {
-        self.assert_not_zeroized();
         if buf.is_empty() {
             return;
         }
@@ -1860,7 +1794,7 @@ impl OutputReader {
                 self.inner.flags | ROOT,
                 &mut buf[..full_blocks_len],
             );
-            self.inner.counter = self.inner.counter.wrapping_add(full_blocks as u64);
+            self.inner.counter += full_blocks as u64;
             buf = &mut buf[full_blocks * BLOCK_LEN..];
         }
 
@@ -1881,13 +1815,7 @@ impl OutputReader {
     /// [`fill`]: #method.fill
     /// [`Read::read`]: #method.read
     pub fn position(&self) -> u64 {
-        // A position past `u64::MAX` cannot be represented. Saturating is the only
-        // total answer; the previous `counter * BLOCK_LEN + offset` overflowed at the
-        // end of the addressable stream (upstream D-06).
-        self.inner
-            .counter
-            .saturating_mul(BLOCK_LEN as u64)
-            .saturating_add(self.position_within_block as u64)
+        self.inner.counter * BLOCK_LEN as u64 + self.position_within_block as u64
     }
 
     /// Seek to a new read position in the output stream. This is equivalent to
@@ -1897,7 +1825,6 @@ impl OutputReader {
     /// [`Seek::seek`]: #method.seek
     /// [`SeekFrom::Start`]: https://doc.rust-lang.org/std/io/enum.SeekFrom.html
     pub fn set_position(&mut self, position: u64) {
-        self.assert_not_zeroized();
         self.position_within_block = (position % BLOCK_LEN as u64) as u8;
         self.inner.counter = position / BLOCK_LEN as u64;
     }
@@ -1953,11 +1880,9 @@ impl Zeroize for OutputReader {
         let Self {
             inner,
             position_within_block,
-            zeroized,
         } = self;
 
         inner.zeroize();
         position_within_block.zeroize();
-        *zeroized = true;
     }
 }

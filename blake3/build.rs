@@ -48,13 +48,7 @@ fn is_x86_64() -> bool {
 }
 
 fn is_windows_target() -> bool {
-    // Cygwin targets use the Microsoft x64 calling convention, so they need
-    // the `*_windows_gnu.S` assembly and not the SysV `*_unix.S` files.
-    // Upstream BLAKE3 issue #578.
-    matches!(
-        env::var("CARGO_CFG_TARGET_OS").unwrap_or_default().as_str(),
-        "windows" | "cygwin"
-    )
+    env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows"
 }
 
 fn use_msvc_asm() -> bool {
@@ -124,9 +118,11 @@ fn is_big_endian() -> bool {
 // use flag_if_supported, because we don't want features to be silently
 // disabled by old compilers.)
 fn is_windows_msvc() -> bool {
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    target_os == "windows" && target_env == "msvc"
+    // Some targets are only two components long, so check in steps.
+    let second_component = &target_components()[1];
+    (second_component == "pc" || second_component == "win7")
+        && target_components()[2] == "windows"
+        && target_components()[3] == "msvc"
 }
 
 // MinGW toolchain uses 2 different targets depending on the main compiler.
@@ -134,10 +130,11 @@ fn is_windows_msvc() -> bool {
 // compiler). Target for a LLVM-MinGW toolchain (Clang is used as C compiler)
 // ends with `-gnullvm`.
 fn is_windows_gnu() -> bool {
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    // Cygwin builds with GCC and hits the same gcc unwind-table bug.
-    target_os == "cygwin" || (target_os == "windows" && target_env != "msvc")
+    // Some targets are only two components long, so check in steps.
+    let second_component = &target_components()[1];
+    (second_component == "pc" || second_component == "win7")
+        && target_components()[2] == "windows"
+        && target_components()[3] != "msvc"
 }
 
 fn new_build() -> cc::Build {

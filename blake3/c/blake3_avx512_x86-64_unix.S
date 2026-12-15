@@ -2645,7 +2645,7 @@ _blake3_xof_many_avx512:
         vmovdqu XMMWORD PTR [r9+0x20],xmm2
         vmovdqu XMMWORD PTR [r9+0x30],xmm3
 4:
-        ret    
+        ret
 .p2align 6
 2:
         push   rbp
@@ -2693,9 +2693,7 @@ _blake3_xof_many_avx512:
         vpbroadcastd zmm11,DWORD PTR [BLAKE3_IV_3+rip]
         vmovdqa32 zmm12,ZMMWORD PTR [rsp]
         vmovdqa32 zmm13,ZMMWORD PTR [rsp+0x40]
-        movzx edx,dl
         vpbroadcastd zmm14,edx
-        movzx r8d,r8b
         vpbroadcastd zmm15,r8d
         vpaddd zmm0,zmm0,zmm16
         vpaddd zmm1,zmm1,zmm18
@@ -3591,10 +3589,10 @@ _blake3_xof_many_avx512:
         test   r10,r10
         jne    2f
 9:
-        vzeroupper 
+        vzeroupper
         mov    rsp,rbp
         pop    rbp
-        ret    
+        ret
 2:
         test   r10,0x8
         je     2f
@@ -3628,9 +3626,7 @@ _blake3_xof_many_avx512:
         vpbroadcastd ymm11,DWORD PTR [BLAKE3_IV_3+rip]
         vmovdqa ymm12,YMMWORD PTR [rsp]
         vmovdqa ymm13,YMMWORD PTR [rsp+0x40]
-        movzx edx,dl
         vpbroadcastd ymm14,edx
-        movzx r8d,r8b
         vpbroadcastd ymm15,r8d
         vpaddd ymm0,ymm0,ymm16
         vpaddd ymm1,ymm1,ymm18
@@ -4514,13 +4510,11 @@ _blake3_xof_many_avx512:
         vpunpckhdq xmm15,xmm12,xmm13
         vpermq ymm14,ymm14,0xdc
         vpermq ymm15,ymm15,0xdc
-        movzx edx,dl
         vpbroadcastd zmm12,edx
         vinserti64x4 zmm13,zmm14,ymm15,0x1
         mov    eax,0x4444
         kmovw  k2,eax
         vpblendmd zmm13{k2},zmm13,zmm12
-        movzx r8d,r8b
         vpbroadcastd zmm15,r8d
         mov    eax,0x8888
         kmovw  k4,eax
@@ -4621,7 +4615,6 @@ _blake3_xof_many_avx512:
 2:
         test   r10,0x2
         je     2f
-        movzx edx,dl
         vbroadcasti128 ymm0,XMMWORD PTR [rdi]
         vbroadcasti128 ymm1,XMMWORD PTR [rdi+0x10]
         vmovd  xmm13,DWORD PTR [rsp]
@@ -4632,7 +4625,6 @@ _blake3_xof_many_avx512:
         vpinsrd xmm14,xmm14,edx,0x2
         vinserti128 ymm13,ymm13,xmm14,0x1
         vbroadcasti128 ymm2,XMMWORD PTR [BLAKE3_IV+rip]
-        movzx r8d,r8b
         vpbroadcastd ymm8,r8d
         vpblendd ymm3,ymm13,ymm8,0x88
         vbroadcasti128 ymm8,XMMWORD PTR [rsi]
@@ -4721,14 +4713,12 @@ _blake3_xof_many_avx512:
 2:
         test   r10,0x1
         je     9b
-        movzx edx,dl
         vmovdqu xmm0,XMMWORD PTR [rdi]
         vmovdqu xmm1,XMMWORD PTR [rdi+0x10]
         vmovd  xmm14,DWORD PTR [rsp]
         vpinsrd xmm14,xmm14,DWORD PTR [rsp+0x40],0x1
         vpinsrd xmm14,xmm14,edx,0x2
         vmovdqa xmm2,XMMWORD PTR [BLAKE3_IV+rip]
-        movzx r8d,r8b
         vpinsrd xmm3,xmm14,r8d,0x3
         vmovups xmm8,XMMWORD PTR [rsi]
         vmovups xmm9,XMMWORD PTR [rsi+0x10]

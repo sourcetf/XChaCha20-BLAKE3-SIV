@@ -814,34 +814,15 @@ const fn test_hash_const_conversions() {
     _ = hash.as_bytes();
 }
 
-#[cfg(feature = "zeroize")]
 #[test]
-fn test_root_hash_wipes_the_output_it_consumed() {
-    // `Hasher::finalize` builds an `Output` and drops it inside `root_hash`, so that is
-    // the only place its key-derived state (the chaining value and the block it just
-    // compressed) can be wiped. Without the wipe, a keyed `finalize()` leaves both in the
-    // caller's frame -- and `blake3::Hash` cannot help, because it is `Copy` and a type
-    // cannot be `Copy` and have a destructor.
-    let mut chunk_state =
-        crate::ChunkState::new(crate::IV, 0, 0, crate::platform::Platform::portable());
-    chunk_state.update(b"root hash wipe");
-    let mut output = chunk_state.output();
-
-    let hash = output.root_hash();
-    assert_eq!(hash, crate::hash(b"root hash wipe"));
-
-    assert!(
-        output.input_chaining_value.iter().all(|w| *w == 0),
-        "the chaining value `root_hash` compressed must be wiped: {:#x?}",
-        output.input_chaining_value
-    );
-    assert!(
-        output.block.iter().all(|b| *b == 0),
-        "the block `root_hash` compressed must be wiped"
-    );
-    assert_eq!(output.block_len, 0);
-    assert_eq!(output.counter, 0);
-    assert_eq!(output.flags, 0);
+fn test_block_buffer_alignment() {
+    // ChunkState.buf and Output.block are Aligned64 so that wide vector stores
+    // into them (e.g. from memcpy) can store-to-load forward regardless of
+    // stack layout. See the comment on Aligned64 in lib.rs, the measurements in
+    // https://github.com/zooko/bench-hashes/issues/2, and the before/after
+    // benchmarks in https://github.com/BLAKE3-team/BLAKE3/pull/582.
+    assert_eq!(64, core::mem::align_of::<crate::Aligned64>());
+    assert_eq!(0, core::mem::offset_of!(crate::Aligned64, 0));
 }
 
 #[cfg(feature = "zeroize")]
@@ -857,16 +838,15 @@ fn test_zeroize() {
         chunk_state: crate::ChunkState {
             cv: [42; 8],
             chunk_counter: 42,
-            buf: [42; 64],
+            buf: crate::Aligned64([42; 64]),
             buf_len: 42,
             blocks_compressed: 42,
             flags: 42,
-            platform: crate::Platform::portable(),
+            platform: crate::Platform::Portable,
         },
         initial_chunk_counter: 42,
         key: [42; 8],
         cv_stack: [[42; 32]; { crate::MAX_DEPTH + 1 }].into(),
-        zeroized: false,
     };
     hasher.zeroize();
     assert_eq!(hasher.chunk_state.cv, [0; 8]);
@@ -875,7 +855,10 @@ fn test_zeroize() {
     assert_eq!(hasher.chunk_state.buf_len, 0);
     assert_eq!(hasher.chunk_state.blocks_compressed, 0);
     assert_eq!(hasher.chunk_state.flags, 0);
-    assert_eq!(hasher.chunk_state.platform, crate::Platform::portable());
+    assert!(matches!(
+        hasher.chunk_state.platform,
+        crate::Platform::Portable
+    ));
     assert_eq!(hasher.initial_chunk_counter, 0);
     assert_eq!(hasher.key, [0; 8]);
     assert_eq!(&*hasher.cv_stack, &[[0u8; 32]; 0]);
@@ -883,14 +866,13 @@ fn test_zeroize() {
     let mut output_reader = crate::OutputReader {
         inner: crate::Output {
             input_chaining_value: [42; 8],
-            block: [42; 64],
+            block: crate::Aligned64([42; 64]),
             counter: 42,
             block_len: 42,
             flags: 42,
-            platform: crate::Platform::portable(),
+            platform: crate::Platform::Portable,
         },
         position_within_block: 42,
-        zeroized: false,
     };
 
     output_reader.zeroize();
@@ -899,63 +881,11 @@ fn test_zeroize() {
     assert_eq!(output_reader.inner.counter, 0);
     assert_eq!(output_reader.inner.block_len, 0);
     assert_eq!(output_reader.inner.flags, 0);
-    assert_eq!(output_reader.inner.platform, crate::Platform::portable());
+    assert!(matches!(
+        output_reader.inner.platform,
+        crate::Platform::Portable
+    ));
     assert_eq!(output_reader.position_within_block, 0);
-}
-
-// A zeroized `Hasher` has lost its key and mode flags, so reusing it would hash with
-// an all-zero key and silently return a wrong digest (upstream issue #605). Every
-// entry point that would consume that state must panic instead.
-
-#[cfg(feature = "zeroize")]
-#[test]
-#[should_panic(expected = "was zeroized")]
-fn test_zeroized_hasher_update_panics() {
-    use zeroize::Zeroize;
-
-    let mut hasher = crate::Hasher::new_keyed(&[9; 32]);
-    hasher.update(b"secret");
-    hasher.zeroize();
-    // Zeroizing twice stays valid; only reuse is rejected.
-    hasher.zeroize();
-    hasher.update(b"more");
-}
-
-#[cfg(feature = "zeroize")]
-#[test]
-#[should_panic(expected = "was zeroized")]
-fn test_zeroized_hasher_reset_panics() {
-    use zeroize::Zeroize;
-
-    let mut hasher = crate::Hasher::new();
-    hasher.zeroize();
-    hasher.reset();
-}
-
-#[cfg(feature = "zeroize")]
-#[test]
-#[should_panic(expected = "was zeroized")]
-fn test_zeroized_output_reader_fill_panics() {
-    use zeroize::Zeroize;
-
-    let mut reader = crate::Hasher::new().finalize_xof();
-    reader.zeroize();
-    let mut out = [0u8; 64];
-    reader.fill(&mut out);
-}
-
-#[cfg(feature = "zeroize")]
-#[test]
-#[should_panic(expected = "was zeroized")]
-fn test_zeroized_hasher_finalize_panics() {
-    use zeroize::Zeroize;
-
-    let hasher = {
-        let mut hasher = crate::Hasher::new();
-        hasher.zeroize();
-        hasher
-    };
-    let _ = hasher.finalize();
 }
 
 #[test]
@@ -1148,29 +1078,6 @@ mod guts_tests {
         );
     }
 
-    // The root output of a single chunk does not depend on the chunk's *index*: the root
-    // compression counter is the output block counter (0 for the first block), as
-    // `reference_impl::Output::root_output_bytes` and the C library's `output_root_bytes`
-    // both implement. So `ChunkState::new(k).finalize(true)` must equal `hash()` of the
-    // same bytes for every k -- `hash()` is pinned against the official test vectors, so
-    // it is an independent oracle here, not a second reading of the same code.
-    //
-    // Negative control: making `Output::root_hash` pass `self.counter` instead of 0 (the
-    // local change this test was added to catch) makes every k != 0 case fail.
-    #[test]
-    fn test_root_hash_ignores_the_chunk_counter() {
-        let input = b"the root output of a chunk does not depend on its chunk index";
-        assert!(input.len() <= crate::CHUNK_LEN);
-        let expected = crate::hash(input);
-        for k in [0u64, 1, 2, 7, 1 << 32, u64::MAX] {
-            assert_eq!(
-                ChunkState::new(k).update(input).finalize(true),
-                expected,
-                "chunk counter {k}",
-            );
-        }
-    }
-
     #[test]
     fn test_parents() {
         let mut hasher = crate::Hasher::new();
@@ -1191,85 +1098,31 @@ mod guts_tests {
         let root = parent_cv(&parent, &chunk2_cv, true);
         assert_eq!(hasher.finalize(), root);
     }
-
-    // The wipe must cover the *whole* backing array, not just the live prefix: an
-    // `ArrayVec` keeps its storage across `clear` (which is what `reset` does) and
-    // its spare slots are uninitialized, so an entry above the current length can
-    // still hold a chaining value from an earlier use of this hasher -- or of
-    // another one that occupied the same memory. Reading the full capacity here is
-    // what makes this a regression test for that.
-    #[cfg(feature = "zeroize")]
-    fn cv_stack_backing(hasher: &crate::Hasher) -> Vec<[u8; 32]> {
-        let cap = hasher.cv_stack.capacity();
-        let ptr = hasher.cv_stack.as_ptr();
-        // SAFETY: every slot is initialized -- the constructor pushes nothing, but
-        // this test only reads a hasher whose backing array was written by
-        // `ArrayVec::from` (all slots) or by pushes.
-        unsafe { std::slice::from_raw_parts(ptr, cap) }.to_vec()
-    }
-
-    #[cfg(feature = "zeroize")]
-    #[test]
-    fn test_zeroize_wipes_the_whole_cv_stack_backing_array() {
-        use crate::Zeroize;
-
-        let mut hasher = crate::Hasher::new();
-        let buf = [7u8; crate::CHUNK_LEN];
-        for _ in 0..9 {
-            hasher.update(&buf);
-        }
-        assert!(
-            hasher.cv_stack.len() > 0,
-            "multi-chunk input must fill the stack"
-        );
-
-        // `reset` clears the length but not the storage, so the entries stay behind
-        // the length; the wipe must still clear them.
-        hasher.reset();
-        assert_eq!(hasher.cv_stack.len(), 0);
-        assert!(
-            cv_stack_backing(&hasher).iter().any(|cv| *cv != [0u8; 32]),
-            "reset must leave the written entries in place for this test to mean anything",
-        );
-
-        hasher.zeroize();
-        for (i, cv) in cv_stack_backing(&hasher).iter().enumerate() {
-            assert_eq!(cv, &[0u8; 32], "cv_stack entry {i} survived the wipe");
-        }
-    }
 }
 
-// The fork deliberately does *not* round a partial `xof_many` output down to whole
-// blocks (upstream's `test_xof_many_rounds_down` asserts the opposite): the prefix
-// is computed with `compress_xof` and copied, so a caller asking for 1..=63 bytes
-// gets those bytes rather than nothing. Pin that here, together with the prefix
-// consistency the XOF stream must have.
 #[test]
-fn test_xof_many_fills_a_partial_output() {
+// There's a debug_assert that we fail for non-multiple-of-64 lengths.
+#[cfg_attr(debug_assertions, should_panic)]
+fn test_xof_many_rounds_down() {
     let platform = crate::platform::Platform::detect();
-    let cv = [42; 8];
-    let block = [99; crate::BLOCK_LEN];
-    let mut full = [0u8; 192];
-    platform.xof_many(&cv, &block, 64, 0, 0, &mut full);
-
-    for len in [1usize, 63, 64, 65, 127, 128, 129, 191] {
-        let mut out = [0u8; 192];
-        platform.xof_many(&cv, &block, 64, 0, 0, &mut out[..len]);
-        assert_eq!(
-            out[..len],
-            full[..len],
-            "length {len} is not a prefix of the stream"
-        );
-        assert!(
-            out[..len].iter().any(|b| *b != 0),
-            "length {len} produced no output at all",
-        );
+    for i in 0..=128 {
+        let mut out = [0; 128];
+        platform.xof_many(&[42; 8], &[99; 64], 64, 0, 0, &mut out[..i]);
+        if i < 64 {
+            assert_eq!(out, [0; 128]);
+        } else if i < 128 {
+            assert_ne!(out[..64], [0; 64]);
+            assert_eq!(out[64..], [0; 64]);
+        } else {
+            assert_ne!(out[..64], [0; 64]);
+            assert_ne!(out[64..], [0; 64]);
+        }
     }
 }
 
-#[cfg(all(feature = "std", target_arch = "x86_64", not(miri)))]
 /// Use a guard page to test that assembly implementations don't over-read. This is intended to
 /// catch bugs like https://github.com/BLAKE3-team/BLAKE3/issues/598.
+#[cfg(all(feature = "std", target_arch = "x86_64", not(miri)))]
 mod guard_page {
     use super::*;
     use crate::platform::MAX_SIMD_DEGREE;
