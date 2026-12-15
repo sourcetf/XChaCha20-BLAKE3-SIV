@@ -92,6 +92,20 @@ if [ "$highest" != "$LATEST" ] || [ "$LATEST" = "$CURRENT" ]; then
 fi
 
 BRANCH="blake3/upstream-${LATEST}"
+# A closed comparison PR for this exact upstream version means the diff has already
+# been triaged and there was nothing to adopt. Without this check the weekly job
+# re-opens the same draft forever after the maintainer closes it, because the fork
+# deliberately keeps its old version string (blake3/PATCHES.md) and so
+# `LATEST != CURRENT` never goes quiet on its own. A manual dispatch that names the
+# version explicitly (INPUT_VERSION) is the "redo this comparison" escape hatch.
+if [ -z "${INPUT_VERSION:-}" ] && command -v gh >/dev/null 2>&1; then
+  triaged="$(gh pr list --state closed --head "$BRANCH" --json number,title --jq '.[0] | "\(.number) \(.title)"' 2>/dev/null || true)"
+  if [ -n "$triaged" ] && [ "$triaged" != "null" ]; then
+    echo "blake3: upstream $LATEST already compared and triaged (PR $triaged); nothing new to compare"
+    echo "       (dispatch with version=$LATEST to redo the comparison)"
+    exit 0
+  fi
+fi
 if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
   # Do not silently disable the weekly alarm. A branch without a PR is the state
   # left by a failed `gh pr create`, a cancelled run, or a push that outlived its

@@ -8,6 +8,15 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### BLAKE3 upstream sync: a triaged upstream version is not re-reported weekly
+
+`tools/sync_blake3_upstream.sh` opens the draft comparison PR whenever upstream's
+release is newer than the fork's version string, and the fork deliberately keeps the
+`1.8.7` string after backporting the 1.8.8/1.8.9 fixes (`blake3/PATCHES.md`). Closing
+a comparison PR with nothing to adopt therefore produced the same draft again the next
+Monday (#28 -> #38). The script now skips a version whose comparison PR is already
+closed; `workflow_dispatch` with an explicit `version` still forces a fresh comparison.
+
 ### CI oracles follow the default construction after the flip
 
 The flip left two tools still modelling `v0.3` while calling (or driving) the crate root,
