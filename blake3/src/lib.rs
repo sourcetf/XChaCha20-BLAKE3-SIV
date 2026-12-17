@@ -480,6 +480,21 @@ impl Zeroize for Aligned64 {
     }
 }
 
+/// A 16-byte zero for `Hasher::zeroize`'s CV-stack wipe.
+///
+/// `#[repr(align(16))]` turns each chunk into one 16-byte volatile store (`movaps` on
+/// x86-64) instead of the memset-plus-memcpy a single 1760-byte volatile store lowered
+/// to. The CV stack is over-aligned by at most 15 bytes first; its 1760-byte length is a
+/// multiple of 16.
+#[cfg(feature = "zeroize")]
+#[repr(align(16))]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct AlignedZero16([u8; 16]);
+
+#[cfg(feature = "zeroize")]
+const ALIGNED_ZERO16: AlignedZero16 = AlignedZero16([0; 16]);
+
 // Each chunk or parent node can produce either a 32-byte chaining value or, by
 // setting the ROOT flag, any number of final output bytes. The Output struct
 // captures the state just prior to choosing between those two possibilities.
@@ -1773,24 +1788,34 @@ impl Zeroize for Hasher {
         // spare slots are *uninitialized*, so entries above the current length can
         // still hold chaining values from an earlier use of this hasher -- or of
         // another one that occupied the same memory. `zeroize`'s array impl writes
-        // each byte volatilely, which for 54 CVs is 1728 stores; writing each entry
-        // with one volatile store covers exactly the same bytes and measured
-        // several times cheaper, which matters because this wipe runs on every
-        // keyed call in the parent crate (six per encrypt/decrypt round trip).
+        // each byte volatilely, which for 55 CV slots is 1760 stores.
         const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
         // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
-        // exactly `STACK_BYTES` bytes at alignment 1, and this writes that many bytes
-        // as one value. A volatile write is never elided, so the whole array is
-        // covered -- including the spare slots above the current length, which
-        // `clear`/`reset` leave holding stale chaining values and which a fresh
-        // `ArrayVec::new()` has uninitialized. One block write instead of `zeroize`'s
-        // per-byte loop: the same bytes, and this wipe runs on every keyed call in
-        // the parent crate (six per encrypt/decrypt round trip).
+        // exactly `STACK_BYTES` bytes at alignment 1, and every byte of that range is
+        // written through volatile stores below (leading bytes up to 16-byte
+        // alignment singly, then 16-byte chunks, then any trailing bytes). A volatile
+        // store is never elided, so the whole array is covered -- including the spare
+        // slots above the current length, which `clear`/`reset` leave holding stale
+        // chaining values and which a fresh `ArrayVec::new()` has uninitialized. One
+        // 16-byte volatile store per chunk instead of a single `write_volatile` of a
+        // 1760-byte aggregate: LLVM lowered that aggregate write to a stack memset plus
+        // a libc memcpy (neither volatile) and spent ~300 instructions on a wipe that
+        // runs on every keyed call in the parent crate.
         unsafe {
-            core::ptr::write_volatile(
-                cv_stack.as_mut_ptr() as *mut [u8; STACK_BYTES],
-                [0u8; STACK_BYTES],
-            );
+            let base = cv_stack.as_mut_ptr() as *mut u8;
+            let mut i = 0usize;
+            while i < STACK_BYTES && (base as usize).wrapping_add(i) % 16 != 0 {
+                core::ptr::write_volatile(base.add(i), 0);
+                i += 1;
+            }
+            while STACK_BYTES - i >= 16 {
+                core::ptr::write_volatile(base.add(i) as *mut AlignedZero16, ALIGNED_ZERO16);
+                i += 16;
+            }
+            while i < STACK_BYTES {
+                core::ptr::write_volatile(base.add(i), 0);
+                i += 1;
+            }
         }
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         cv_stack.clear();

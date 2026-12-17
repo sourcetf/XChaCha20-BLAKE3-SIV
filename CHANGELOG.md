@@ -8,6 +8,40 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Fixed-cost wipe paths: single pass, 16-byte volatile stores
+
+The two wipes that dominate a small-message round trip are now cheaper without
+changing which bytes they cover or making any store non-volatile:
+
+* `scrub_stack` used to zero-initialize its 16 KiB local with an implicit `memset` and
+  then run the volatile wipe over the same range — two writes of the same 16 KiB on every
+  entry point. It now allocates the frame as `MaybeUninit<[u8; SCRUB_LEN]>` and issues one
+  volatile wipe, keeping `black_box` on the pointer so the frame cannot be elided.
+* `zeroize_raw` (and therefore `zeroize_slice` / `zeroize_array`) now writes 16-byte
+  `#[repr(align(16))] AlignedZero` chunks through `write_volatile` instead of one `usize`
+  per store, with the leading bytes up to 16-byte alignment written singly and any trailing
+  bytes written singly as before. The guard's `write_volatile` count for `zeroize_raw` is
+  still the pinned three (leading, wide, trailing), and the primitive-table pin in
+  `tests/security.rs` follows the new call spelling in `scrub_stack`.
+* The BLAKE3 fork's `Hasher::zeroize` wipes the 1760-byte CV stack with the same shape
+  (16-byte aligned volatile stores) instead of one 1760-byte aggregate `write_volatile`,
+  which release builds lowered to `memset` + `memcpy` calls into/from a stack temporary.
+  `blake3/PATCHES.md` records it.
+
+Measured on the NAT host with the committed `examples/profile_probe` at 64 bytes
+(taskset-pinned, interleaved A/B, 40,000-iteration runs, six pairs): against the baseline
+before this pass the allocating round trip fell from ~14.4 µs to ~12.1 µs (medians) and the
+in-place round trip from ~13.9 µs to ~12.3 µs, with the CV-stack wipe accounting for ~5%
+of that on top of the root changes. Callgrind on the 10,000-iteration 64-byte probe put
+`scrub_stack` at 164.8M of 709.3M instructions after the single-pass change and 126.8M of
+690.6M after the 16-byte store change, with the fork's libc `memset` + `memcpy` dropping
+from 82.9M to 8.5M instructions.
+
+Also in this pass: the `encrypt_in_place_detached` doc comments in `src/v05.rs` and
+`src/v06.rs` still described the pre-v0.4 "no witness on the in-place path" contract;
+they now match the code (the witness recomputes the encryption and checks both tag and
+ciphertext, wiping the caller's buffer on disagreement).
+
 ### BLAKE3 fork: backport 1.8.8's `Aligned64` alignment (performance, #582)
 
 `ChunkState.buf` and `Output.block` are now `#[repr(align(64))] Aligned64` wrappers around

@@ -5163,7 +5163,11 @@ fn counted_definitions_are_unique() {
 #[test]
 fn primitive_wipe_sites_have_a_witness() {
     for (marker, call, expected) in [
-        ("fn scrub_stack(", "crate::zeroize_array(&mut buf);", 1usize),
+        (
+            "fn scrub_stack(",
+            "crate::zeroize_raw(buf.as_mut_ptr() as *mut u8, SCRUB_LEN);",
+            1usize,
+        ),
         (
             "fn chacha20_block_into(",
             "crate::zeroize_array(&mut s);",

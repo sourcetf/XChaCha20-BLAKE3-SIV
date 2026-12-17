@@ -2722,13 +2722,26 @@ pub mod locked {
 
 // ── Zeroize helpers ───────────────────────────────────────────────────
 
+/// A 16-byte zero for the wide loop of [`zeroize_raw`].
+///
+/// `#[repr(align(16))]` makes `write_volatile` on this type a single 16-byte store per
+/// chunk (`movaps` on x86-64) instead of one `usize` store per word; the leading byte
+/// loop in `zeroize_raw` establishes the alignment it requires. The field is a write-only
+/// source of zeros, so nothing reads it.
+#[repr(align(16))]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct AlignedZero([u8; 16]);
+
+const ALIGNED_ZERO: AlignedZero = AlignedZero([0; 16]);
+
 /// Zeroize a mutable byte slice in a way the compiler cannot optimize away.
 ///
-/// Writes in `usize`-sized chunks where alignment permits, rather than
+/// Writes in 16-byte chunks where alignment permits, rather than
 /// byte-by-byte: `write_volatile` blocks vectorisation, so one volatile store
 /// per byte would dominate the cost of the (SIMD-accelerated) cipher itself.
 /// `write_volatile` requires natural alignment, so the leading bytes are
-/// written singly until the pointer is `usize`-aligned.
+/// written singly until the pointer is 16-byte-aligned.
 fn zeroize_slice(slice: &mut [u8]) {
     // SAFETY: `slice` is a live `&mut [u8]` of exactly `len` bytes, so the pointer
     // is valid for writes of that many bytes, and no other reference to them
@@ -2750,12 +2763,13 @@ fn zeroize_slice(slice: &mut [u8]) {
 /// reachable through a live reference for the duration of the call.
 unsafe fn zeroize_raw(ptr: *mut u8, len: usize) {
     // The leading loop aligns to `align` and the wide loop advances by `chunk`, so the
-    // `*mut usize` stores stay aligned only while the two are equal. They are on every
-    // target this crate supports; assert it here rather than assume it, because a target
-    // with `size_of::<usize>() != align_of::<usize>()` would make those stores UB.
-    const _: () = assert!(core::mem::size_of::<usize>() == core::mem::align_of::<usize>());
-    let chunk = core::mem::size_of::<usize>();
-    let align = core::mem::align_of::<usize>();
+    // `*mut AlignedZero` stores stay aligned only while the two are equal. They are on
+    // every target (a 16-byte `repr(align(16))` type has align 16); assert it here
+    // rather than assume it, because a mismatch would make those stores UB.
+    const _: () =
+        assert!(core::mem::size_of::<AlignedZero>() == core::mem::align_of::<AlignedZero>());
+    let chunk = core::mem::size_of::<AlignedZero>();
+    let align = core::mem::align_of::<AlignedZero>();
 
     let mut i = 0usize;
     // Leading bytes up to the first naturally aligned position.  These MUST be
@@ -2768,11 +2782,11 @@ unsafe fn zeroize_raw(ptr: *mut u8, len: usize) {
         i += 1;
     }
     while len - i >= chunk {
-        // SAFETY: `len - i >= size_of::<usize>()` keeps the store in bounds, and
-        // the loop above left the pointer `usize`-aligned, which `write_volatile`
-        // on a `*mut usize` requires.  The subtraction cannot underflow: `i` starts
-        // at zero and every increment is bounded by the loop condition.
-        core::ptr::write_volatile(ptr.add(i) as *mut usize, 0);
+        // SAFETY: `len - i >= size_of::<AlignedZero>()` keeps the store in bounds, and
+        // the loop above left the pointer 16-byte-aligned, which `write_volatile`
+        // on a `*mut AlignedZero` requires.  The subtraction cannot underflow: `i`
+        // starts at zero and every increment is bounded by the loop condition.
+        core::ptr::write_volatile(ptr.add(i) as *mut AlignedZero, ALIGNED_ZERO);
         i += chunk;
     }
     // Trailing bytes.
@@ -2841,13 +2855,23 @@ fn scrub_stack() {
     // thread stack, which survives ~16 KiB of prior consumption in a build without the
     // scrub and fails at 8 KiB with it. A caller that runs AEAD on small-stack threads
     // must size them for it.
-    let mut buf = [0u8; SCRUB_LEN];
-    // The buffer is already zero, so a plain store would be a dead store the
-    // optimizer may delete -- and deleting it is exactly what must not happen.
-    // `zeroize_array` issues volatile stores, so the write to this address range
-    // happens.  Note what is being written to *is the point*, not what is in it.
-    crate::zeroize_array(&mut buf);
-    core::hint::black_box(&buf);
+    let mut buf = core::mem::MaybeUninit::<[u8; SCRUB_LEN]>::uninit();
+    // The buffer is uninitialised and the write is the point, not what it contains:
+    // `zeroize_raw` issues volatile zero stores, so every byte of the 16 KiB range is
+    // written and the optimizer cannot drop the write.
+    //
+    // One pass, not two: a `[0u8; SCRUB_LEN]` local got the same effect through an
+    // implicit `memset` followed by the volatile wipe of the same 16 KiB. Callgrind
+    // put that first memset at half of all instructions in a 64-byte round trip -- a
+    // fixed per-message cost that scaled with nothing.
+    //
+    // SAFETY: `buf` is a live local of exactly SCRUB_LEN writable bytes; the pointer
+    // is handed to `zeroize_raw` (writes only, every byte covered), and `black_box`
+    // on it afterwards keeps the frame from being elided.
+    unsafe {
+        crate::zeroize_raw(buf.as_mut_ptr() as *mut u8, SCRUB_LEN);
+        core::hint::black_box(buf.as_ptr());
+    }
 }
 
 /// Plain-old-data marker for [`zeroize_array`].
@@ -2866,7 +2890,7 @@ impl<T: ZeroizePlain, const N: usize> ZeroizePlain for [T; N] {}
 /// Volatile-zero the raw memory of a plain integer array.
 ///
 /// This replaces the `zeroize` crate **for the buffers this crate owns** (the dependency's
-/// own state is still wiped through its `Zeroize` impl).  Stores are issued in `usize`-sized
+/// own state is still wiped through its `Zeroize` impl).  Stores are issued in 16-byte
 /// chunks where alignment permits, because `write_volatile` blocks
 /// vectorisation and a byte-at-a-time loop over a 512-byte SIMD state costs
 /// more than the cipher round itself.  `black_box` stops the optimizer from

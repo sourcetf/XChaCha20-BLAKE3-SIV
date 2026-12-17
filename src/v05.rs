@@ -252,14 +252,16 @@ pub fn encrypt(
 
 /// Encrypt `buffer` in place, returning the detached tag.
 ///
-/// As in the default API, this entry point deliberately carries **no** `ultra`
-/// witness: the scalar witness is a full re-hash, the wrong trade on the API a
-/// caller chooses for speed. A fault here produces a tag the receiver rejects.
+/// Under `ultra` the witness recomputes the whole encryption from a copy of the
+/// plaintext taken before any key material exists, and must agree on both the tag
+/// and the ciphertext this call wrote; on disagreement the caller's buffer is wiped
+/// and `AuthenticationFailed` is returned.
 ///
 /// # Errors
 ///
-/// [`Error::MessageTooLong`] / [`Error::AadTooLong`] if an input exceeds
-/// [`crate::MAX_MSG_SIZE`].
+/// [`Error::MessageTooLong`] / [`Error::AadTooLong`] before any key material exists,
+/// [`Error::AllocationFailed`] for the witness buffers under `ultra`, or
+/// [`Error::AuthenticationFailed`] if the witness disagrees.
 #[must_use = "the returned tag must be handled"]
 pub fn encrypt_in_place_detached(
     key: &[u8; 32],
