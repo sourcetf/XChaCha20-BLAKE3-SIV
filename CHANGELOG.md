@@ -163,6 +163,66 @@ the NAT host were noise-dominated (values for the same binary ranged ~5.4-9.7
 us/message), so they do not resolve a <1% difference; the instruction count is
 the stable measurement.
 
+A third line-by-line audit covered the remaining crate sources, revisions, witness,
+verification scripts, vendored forks and runtime dependency implementations. The
+main AES/ChaCha/BLAKE3 paths, all four revision modules, witness cross-checks, length
+arithmetic, constant-time gates and input decoding had no new defect found; the
+verified fixes were in residual-secret wiping and in gates that could silently under-check:
+
+* **BLAKE3 fork residue pass (`blake3/PATCHES.md` D-hash-wipe-4).** Under `zeroize`,
+  `merge_subtrees_inner` left `mode.key_words()` as a stack temporary and
+  `merge_subtrees_non_root` dropped the returned `Output` (key words plus child block)
+  unwiped; `compress_chunks_parallel` dropped the remainder `ChunkState` and `Output`
+  before copying its CV; `compress_subtree_wide` dropped its intermediate `cv_array` of
+  keyed CVs at both returns. All now wipe the used range through the shared volatile
+  helper after last use. The 64-byte callgrind probe is unchanged at 606,046,595
+  instructions (the added wipes are on multi-chunk and public hazmat merge paths, not
+  the single-chunk hot path).
+* **BLAKE3 C library dispatch race (`c/blake3_dispatch.c`).** Compilers without
+  `<stdatomic.h>` fell back to plain non-atomic reads/writes of `g_cpu_features`, racing
+  on concurrent first calls. GCC/Clang now use their `__atomic_load_n`/`__atomic_store_n`
+  builtins as the fallback (C11 and MSVC paths unchanged); the Rust crate uses
+  `cpufeatures` and was unaffected. Recorded as C20 in `blake3/PATCHES.md`.
+* **Manifest guard patch-source bypass.** `build.rs` recognized only
+  `[patch.crates-io]`, while Cargo also accepts explicit registry URLs such as
+  `[patch."https://github.com/rust-lang/crates.io-index"]`; a fork edge could be patched
+  outside the checked table. Any `[patch.*]` table is now checked (including the URL
+  spelling), with a regression test; parser tests are 8/8.
+* **Constant-time report classifier.** `tools/ctgrind.sh` matched a short list of
+  memcheck header kinds, so other report kinds (invalid free, overlap, etc.) were counted
+  as zero and `--error-exitcode=99` was accepted without a recognised report. Every
+  one-space header line is now counted, and exit 99 with zero recognised reports fails
+  closed. The default run still passes (149 outside-crate startup reports now counted,
+  no crate-frame report).
+* **Verification-gate completeness.** `verify.sh` now passes `--require-z3` to the
+  width-parametric proof tools under `--deep`/`--all` (so a missing Z3 is a failure, not
+  an exit-0 skip), includes `encrypt_fault` in its per-target suite guard, and runs the
+  mutation campaign over both `src/lib.rs` and `src/v06.rs` as CI does;
+  `tools/mutation_evidence.py` prints the same command. `tools/gen_v04/05/06_vectors.py`
+  gained `--check` modes, run reference self-checks before emitting, and are wired into
+  `verify.sh` and the CI differential job so stale v0.4–v0.6 fixtures cannot replay
+  silently. `tools/cache_profile.sh --trace` now honours `$SETARCH` and probes
+  `--addr-no-randomize` like counts mode, mapping an unavailable launcher to exit 3
+  instead of a shell failure.
+* **Hardware-acceleration dependency assessment.** Runtime dependencies are `blake3`
+  (already forked; default features build x86/x86-64 SSE2/SSE4.1/AVX2/AVX-512 C/asm
+  kernels and little-endian aarch64 NEON kernels; `pure` is off), `subtle`
+  (bitwise constant-time operations), `zeroize` (volatile stores), optional `getrandom`
+  (OS syscall/API), and transitive `constant_time_eq` (SSE2/NEON compile-time SIMD),
+  `arrayvec`, `cfg-if`, `cpufeatures`, `libc`. No runtime dependency is a pure-software
+  crypto primitive lacking an available hardware backend on the supported targets; the
+  crate's own ChaCha20 already dispatches x86-64 AVX2/SSE2 and aarch64 NEON. Dev-only
+  `chacha20`/`chacha20poly1305`/`proptest`/criterion crates are not shipped and are used
+  only as independent reference models/tests.
+
+Validation of this pass on the NAT host: `build.rs` parser tests 8/8; all five vector
+fixtures current (25/25/25/49/9 rows) with `ref_impl.self_check()`; BLAKE3 fork
+51/13 default, 58/13 `zeroize`, 50/13 `--features pure`; root
+`cargo test --locked --offline --release --all-features` green; subtle 36/36 + 7
+doctests; fmt, clippy (default and all features), and docs `-D warnings` clean;
+`tools/gate_selftest.sh` PASS; `tools/ctgrind.sh --no-selftest` PASS; and
+`tools/cache_profile.sh --trace 4` PASS (79,729 enc / 138,220 round-trip accesses).
+
 ### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
 
 Small-message fixed costs were profiled and attacked at the remaining hot spots without

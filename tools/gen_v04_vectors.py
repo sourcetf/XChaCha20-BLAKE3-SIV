@@ -13,6 +13,7 @@ is the anchor for exactly that: the Python reference spells the domains itself, 
 
 Usage:
     python3 tools/gen_v04_vectors.py
+    python3 tools/gen_v04_vectors.py --check
 """
 import os
 import sys
@@ -44,7 +45,8 @@ def aad_bytes(n):
     return bytes((i * 91 + 7) % 256 for i in range(n))
 
 
-def main():
+def build():
+    ref_impl.self_check()
     lines = [
         "# Differential test vectors for the opt-in v0.4 revision.",
         "#",
@@ -71,8 +73,43 @@ def main():
         bad[0] ^= 1
         assert ref_impl.decrypt_v04(KEY, NONCE, aad, ct, bytes(bad)) is None
         lines.append(f"{mlen} {alen} {ct.hex() if ct else '-'} {tag.hex()}")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    args = sys.argv[1:]
+    if any(arg in ("-h", "--help") for arg in args):
+        print(__doc__)
+        return
+    unknown = [arg for arg in args if arg != "--check"]
+    if unknown:
+        print(
+            f"could not run: unknown argument(s) {unknown}; usage: "
+            "python3 tools/gen_v04_vectors.py [--check]",
+            file=sys.stderr,
+        )
+        sys.exit(3)
+    check = "--check" in args
+    text = build()
+    if check:
+        try:
+            with open(OUT, encoding="utf-8") as fh:
+                current = fh.read()
+        except OSError as exc:
+            print(
+                f"could not run: {OUT} is unreadable ({exc.strerror or exc}); the "
+                "fixture has not been generated in this tree, so there is nothing to "
+                "compare against. Run without --check first.",
+                file=sys.stderr,
+            )
+            sys.exit(3)
+        if current == text:
+            print(f"{OUT} is current ({len(ROWS)} vectors)")
+            return
+        print(f"{OUT} is STALE -- re-run without --check")
+        sys.exit(1)
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines) + "\n")
+        f.write(text)
     print(f"wrote {OUT} ({len(ROWS)} rows)")
 
 

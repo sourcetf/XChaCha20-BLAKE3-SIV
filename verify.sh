@@ -348,6 +348,9 @@ if [ "$KANI_ONLY" -eq 0 ]; then
     if "$PYTHON" -c "import blake3; blake3.blake3" 2>/dev/null; then
       "$PYTHON" tools/ref_impl.py >/dev/null
       "$PYTHON" tools/gen_test_vectors.py --check
+      "$PYTHON" tools/gen_v04_vectors.py --check
+      "$PYTHON" tools/gen_v05_vectors.py --check
+      "$PYTHON" tools/gen_v06_vectors.py --check
     else
       echo "         the 'blake3' module (or its 'blake3' attribute) is not usable from $PYTHON: $("$PYTHON" -c 'import blake3; blake3.blake3' 2>&1 | tail -1)" >&2
       skip "reference implementation self-checks" "$PYTHON with the 'blake3' module is required (pip install blake3). The committed fixture is still replayed by cargo test below; what is skipped is its regeneration against the published vectors, which is the anchor the whole fixture rests on."
@@ -366,16 +369,20 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # Nothing else in CI runs them, so a stale number in the prose would otherwise
   # pass every gate.
   if command -v "$PYTHON" >/dev/null 2>&1; then
+    z3_args=()
+    if [ "$STRICT" -eq 1 ]; then
+      z3_args=(--require-z3)
+    fi
     "$PYTHON" tools/commitment_bound.py --quiet --v04 --v05 --v06
-    "$PYTHON" tools/commitment_lemma.py >/dev/null
+    "$PYTHON" tools/commitment_lemma.py ${z3_args[@]+"${z3_args[@]}"} >/dev/null
     "$PYTHON" tools/joint_collision_separation.py --quiet
     "$PYTHON" tools/tweak_separation.py --quiet
     "$PYTHON" tools/assumption_separation.py >/dev/null
     "$PYTHON" tools/gap_separation.py >/dev/null
     "$PYTHON" tools/reachable_tweaks.py --quiet
     "$PYTHON" tools/tag_state.py --quiet
-    "$PYTHON" tools/tree_injectivity.py --quiet
-    "$PYTHON" tools/encoding_injectivity.py --quiet
+    "$PYTHON" tools/tree_injectivity.py ${z3_args[@]+"${z3_args[@]}"} --quiet
+    "$PYTHON" tools/encoding_injectivity.py ${z3_args[@]+"${z3_args[@]}"} --quiet
   else
     skip "proof-artifact checks" "$PYTHON is not installed; the executable form of Theorem 5 and the assumption separations did not run."
   fi
@@ -593,8 +600,8 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # (whole files `#![cfg(feature = ...)]`-gated off when the feature is not on,
   # which is why each is promised only by the invocation that turns its feature on).
   suite_targets="lib blake3_fork_equivalence construction_inventory counter_range \
-decision decision_scope differential_reference mac_commitment plaintext_drop \
-plaintext_wipe security threads variable_latency"
+decision decision_scope differential_reference encrypt_fault mac_commitment \
+plaintext_drop plaintext_wipe security threads variable_latency"
   step "3. test suite"
   # The timing screen is its own target (step 3c) and runs exactly once, there.
   # `cargo test --release` runs every target -- including tests/timing.rs -- and so do
@@ -1433,7 +1440,7 @@ if [ "$RUN_TOOLS" -eq 1 ]; then
       # `cargo mutants` is a plugin and takes no `--locked`; guard the lock instead.
       lock_guard_begin
       set +e
-      cargo mutants --features ultra -f src/lib.rs \
+      cargo mutants --features ultra -f src/lib.rs -f src/v06.rs \
         -F 'decrypt|accept_or_reject' -E 'replace & with \|' \
         -- --test decision --test security > "$work_mut/campaign.log" 2>&1
       mut_rc=$?

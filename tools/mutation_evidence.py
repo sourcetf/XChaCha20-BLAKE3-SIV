@@ -215,7 +215,7 @@ def main():
             "  the same command the CI mutation step runs, from the repository root, and\n"
             "  committing the result:\n"
             "\n"
-            "    cargo mutants --features ultra -f src/lib.rs \\\n"
+            "    cargo mutants --features ultra -f src/lib.rs -f src/v06.rs \\\n"
             "      -F 'decrypt|accept_or_reject' -E 'replace & with \\|' \\\n"
             "      -- --test decision --test security\n",
             file=sys.stderr,

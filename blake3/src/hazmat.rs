@@ -443,13 +443,23 @@ fn merge_subtrees_inner(
     right_child: &ChainingValue,
     mode: Mode,
 ) -> crate::Output {
-    crate::parent_node_output(
-        &left_child,
-        &right_child,
-        &mode.key_words(),
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut key_words = mode.key_words();
+    let output = crate::parent_node_output(
+        left_child,
+        right_child,
+        &key_words,
         mode.flags_byte(),
         Platform::detect(),
-    )
+    );
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        crate::wipe_bytes_volatile(
+            key_words.as_mut_ptr() as *mut u8,
+            core::mem::size_of::<CVWords>(),
+        )
+    };
+    output
 }
 
 /// Compute a non-root parent node chaining value from two child chaining values.
@@ -464,7 +474,15 @@ pub fn merge_subtrees_non_root(
     right_child: &ChainingValue,
     mode: Mode,
 ) -> ChainingValue {
-    merge_subtrees_inner(left_child, right_child, mode).chaining_value()
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut output = merge_subtrees_inner(left_child, right_child, mode);
+    let cv = output.chaining_value();
+    #[cfg(feature = "zeroize")]
+    {
+        use zeroize::Zeroize;
+        output.zeroize();
+    }
+    cv
 }
 
 /// Compute a root hash from two child chaining values.

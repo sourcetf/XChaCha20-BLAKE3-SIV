@@ -143,6 +143,18 @@ if [ "${1:-}" = "--trace" ]; then
   shift
   vectors="${1:-12}"
   work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+  launcher=()
+  case "$SETARCH" in
+    true | "") ;;
+    *)
+      if ! "$SETARCH" --addr-no-randomize true >/dev/null 2>&1; then
+        echo "SKIPPED: \`setarch --addr-no-randomize\` cannot run here, so the trace" >&2
+        echo "         would include loader layout noise instead of a stable verdict." >&2
+        exit 3
+      fi
+      launcher=("$SETARCH" --addr-no-randomize)
+      ;;
+  esac
   # Both keys are written with the same hex character class (`0`/`1`, not `0`/`f`):
   # `examples/xsiv_stdin.rs` deliberately parses hex with `from_str_radix`, which
   # branches on digit-vs-letter, and the counts mode profiles the harness too. With
@@ -189,7 +201,7 @@ if [ "${1:-}" = "--trace" ]; then
       # "PASS" with no verdict behind it. An audit reproduced exactly that with a fake
       # valgrind that printed 50 `L` lines and exited 1: two PASS lines, exit 0.
       set +e
-      setarch --addr-no-randomize "$VALGRIND" --tool=lackey --trace-mem=yes \
+      ${launcher[@]+"${launcher[@]}"} "$VALGRIND" --tool=lackey --trace-mem=yes \
         "$TARGET_DIR/release/examples/xsiv_stdin" ${extra[@]+"${extra[@]}"} \
         < "$work/t-$input.txt" > "$work/$phase-$side.raw" 2>&1
       rc=$?

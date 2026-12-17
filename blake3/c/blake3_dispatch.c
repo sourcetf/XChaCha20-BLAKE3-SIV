@@ -38,6 +38,10 @@
 #define ATOMIC_INT LONG
 #define ATOMIC_LOAD(x) InterlockedOr(&x, 0)
 #define ATOMIC_STORE(x, y) InterlockedExchange(&x, y)
+#elif defined(__GNUC__) || defined(__clang__)
+#define ATOMIC_INT int
+#define ATOMIC_LOAD(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
+#define ATOMIC_STORE(x, y) __atomic_store_n(&(x), (y), __ATOMIC_RELAXED)
 #else
 #define ATOMIC_INT int
 #define ATOMIC_LOAD(x) x

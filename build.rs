@@ -17,7 +17,7 @@
 //! * `blake3/Cargo.toml` and `subtle/Cargo.toml` must exist. `cargo package`
 //!   strips the path dependency and does not ship either directory, so an
 //!   extracted `.crate` fails here.
-//! * each `blake3`/`subtle` entry in a dependency or `[patch.crates-io]` section
+//! * each `blake3`/`subtle` entry in a dependency or `[patch.*]` section
 //!   of this manifest must carry a matching `path`. Existence alone does not
 //!   cover a manifest edit that drops the `path` key while leaving the directory
 //!   in place -- measured: `cargo build --offline` succeeds against crates.io
@@ -132,7 +132,7 @@ struct ForkInfo<'a> {
 }
 
 /// Every `name` entry (including aliases whose `package` names it) in a dependency or
-/// `[patch.crates-io]` section of `manifest` must read `path = "dir"`.
+/// `[patch.*]` section of `manifest` must read `path = "dir"`.
 ///
 /// Panics otherwise, so a build fails rather than silently linking unpatched registry
 /// crates. Mirrors `the_vendored_fork_is_wired_in_by_path` in
@@ -312,7 +312,10 @@ fn is_dep_container(segments: &[String]) -> bool {
 }
 
 fn is_patch_container(segments: &[String]) -> bool {
-    segments.len() == 2 && segments[0] == "patch" && segments[1] == "crates-io"
+    // Cargo accepts both the `crates-io` alias and explicit registry URLs
+    // (e.g. `[patch."https://github.com/rust-lang/crates.io-index"]`); check
+    // every patch table so a spelling change cannot hide a fork edge.
+    segments.len() == 2 && segments[0] == "patch"
 }
 
 fn dep_table_entry(segments: &[String]) -> Option<&str> {
@@ -320,7 +323,7 @@ fn dep_table_entry(segments: &[String]) -> Option<&str> {
         Some(&segments[1])
     } else if segments.len() == 4 && segments[0] == "target" && dep_kind(&segments[2]) {
         Some(&segments[3])
-    } else if segments.len() == 3 && segments[0] == "patch" && segments[1] == "crates-io" {
+    } else if segments.len() == 3 && segments[0] == "patch" {
         Some(&segments[2])
     } else {
         None
@@ -928,6 +931,7 @@ mod tests {
             "[dependencies]\nsubtle = { path = \"subtle\" }\n[dev-dependencies]\nlibc = { version = \"0.2\", note = \"{{{\" }\n",
             "[dependencies]\nsubtle = { path = \"subtle\" }\n[dev-dependencies]\nlibc = \"\"\"\nsubtle = { version = \"2.6\" }\n\"\"\"\n",
             "[patch . \"crates-io\"]\nsubtle = { path = \"subtle\" }\n",
+            "[patch.\"https://github.com/rust-lang/crates.io-index\"]\nsubtle = { path = \"subtle\" }\n",
             "[target.'cfg(unix)'.dependencies]\nsubtle = { path = \"subtle\" }\n",
         ] {
             assert!(check(manifest).is_ok(), "rejected valid manifest: {manifest}");
@@ -959,6 +963,13 @@ mod tests {
     fn rejects_quoted_patch_registry_without_path() {
         let err = check("[dependencies]\nsubtle = { path = \"subtle\" }\n[patch.\"crates-io\"]\nsubtle = { git = \"https://example.invalid/subtle\" }\n")
             .expect_err("patch registry edge should be checked");
+        assert!(err.contains("patch"), "{err}");
+    }
+
+    #[test]
+    fn rejects_url_patch_registry_without_path() {
+        let err = check("[dependencies]\nsubtle = { path = \"subtle\" }\n[patch.\"https://github.com/rust-lang/crates.io-index\"]\nsubtle = { git = \"https://example.invalid/subtle\" }\n")
+            .expect_err("URL patch registry edge should be checked");
         assert!(err.contains("patch"), "{err}");
     }
 

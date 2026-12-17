@@ -351,7 +351,7 @@ set -e
 # function that did not exist when this script was written.
 classify_reports() {
   awk -v m="xchacha20_blake3_siv" '
-    /^==[0-9]+== .*(Conditional jump|Use of uninitialised|Invalid read|Invalid write|Syscall param|Mismatched)/ {
+    /^==[0-9]+== [^[:space:]]/ {
       if (seen) { total++; if (hit) bad++ } ; seen=1; hit=0
     }
     /^==[0-9]+==/ { if (index($0, m)) hit=1 }
@@ -376,6 +376,12 @@ echo
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 99 ]; then
   echo "FAIL: valgrind exited $rc" >&2
   exit "$rc"
+fi
+if [ "$rc" -eq 99 ] && [ "$total" -eq 0 ]; then
+  echo "FAIL: valgrind exited 99 (memcheck reported an error) but no report" >&2
+  echo "      header was recognised; refusing to call an unclassified run clean." >&2
+  printf '%s\n' "$out" | tail -25 >&2
+  exit 1
 fi
 # The four filters above must have matched four tests. A filter that matches
 # nothing makes libtest print "0 passed" and exit 0, and valgrind then has nothing

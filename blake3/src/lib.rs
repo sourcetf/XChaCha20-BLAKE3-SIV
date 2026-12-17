@@ -861,10 +861,21 @@ fn compress_chunks_parallel(
     let chunks_so_far = chunks_array.len();
     if !chunks_exact.remainder().is_empty() {
         let counter = chunk_counter.wrapping_add(chunks_so_far as u64);
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
         let mut chunk_state = ChunkState::new(key, counter, flags, platform);
         chunk_state.update(chunks_exact.remainder());
-        *<&mut [u8; OUT_LEN]>::try_from(&mut out[chunks_so_far * OUT_LEN..][..OUT_LEN]).unwrap() =
-            chunk_state.output().chaining_value();
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut chunk_output = chunk_state.output();
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut chunk_cv = chunk_output.chaining_value();
+        out[chunks_so_far * OUT_LEN..][..OUT_LEN].copy_from_slice(&chunk_cv);
+        #[cfg(feature = "zeroize")]
+        {
+            use zeroize::Zeroize;
+            chunk_state.zeroize();
+            chunk_output.zeroize();
+            unsafe { wipe_bytes_volatile(chunk_cv.as_mut_ptr(), OUT_LEN) };
+        }
         chunks_so_far + 1
     } else {
         chunks_so_far
@@ -983,18 +994,27 @@ fn compress_subtree_wide<J: join::Join>(
     debug_assert!(right_n >= 1 && right_n <= left_n);
     if left_n == 1 {
         out[..2 * OUT_LEN].copy_from_slice(&cv_array[..2 * OUT_LEN]);
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(cv_array.as_mut_ptr(), 2 * OUT_LEN)
+        };
         return 2;
     }
 
     // Otherwise, do one layer of parent node compression.
     let num_children = left_n + right_n;
-    compress_parents_parallel(
+    let result = compress_parents_parallel(
         &cv_array[..num_children * OUT_LEN],
         key,
         flags,
         platform,
         out,
-    )
+    );
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        wipe_bytes_volatile(cv_array.as_mut_ptr(), num_children * OUT_LEN)
+    };
+    result
 }
 
 // Hash a subtree with compress_subtree_wide(), and then condense the resulting

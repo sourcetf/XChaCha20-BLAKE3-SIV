@@ -1009,7 +1009,11 @@ jobs:
       # produces, i.e. if someone edited a KAT by hand or changed the
       # construction without regenerating.
       - name: committed fixture is current
-        run: python3 tools/gen_test_vectors.py --check
+        run: |
+          python3 tools/gen_test_vectors.py --check
+          python3 tools/gen_v04_vectors.py --check
+          python3 tools/gen_v05_vectors.py --check
+          python3 tools/gen_v06_vectors.py --check
 
       # The executable half of the commitment analysis. These use only the stdlib
       # (not the `blake3` module), and nothing else in CI runs them: they assert
