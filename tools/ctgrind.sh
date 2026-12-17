@@ -447,20 +447,16 @@ s = open(p).read()
 
 # The `auth_ok` sites live in whichever module holds this build's entry points:
 # `src/lib.rs` before the default moved to v0.6, `src/v03.rs` under
-# `--no-default-features`, `src/v06.rs` otherwise. Plant 1 goes there; plant 2
-# (`accept_or_reject`) stays in `src/lib.rs`, which always holds the decision.
+# `--no-default-features`, `src/v06.rs` otherwise. Plant 1 goes into every
+# module that carries both sites, not just the first one found: `src/v03.rs`
+# is always compiled (as the `v03::` module), so stopping at the first match
+# planted only the non-root copy whenever the root re-exports `v06` and the
+# control missed the branch the tests actually execute. Each module the build
+# compiles is edited, so the plant follows whichever one the root exports;
+# modules that are not compiled in a given configuration are harmless edits in
+# the throwaway copy. Plant 2 (`accept_or_reject`) stays in `src/lib.rs`, which
+# always holds the decision.
 anchor = "    let auth_ok = computed_tag.ct_eq(tag);\n"
-entry = None
-for name in ("src/lib.rs", "src/v03.rs", "src/v06.rs"):
-    q = os.path.join(sys.argv[1], name)
-    if os.path.exists(q):
-        t = open(q).read()
-        if t.count(anchor) == 2:
-            entry = (q, t)
-            break
-if entry is None:
-    sys.exit("the two `auth_ok` sites are not where this control expects them")
-eq, es = entry
 # Plant 1: in both decrypt entry points (`decrypt_in_place_detached` carries this
 # line too), a data-dependent trip count. This is the shape a suppression file that
 # named `decrypt` and
@@ -481,8 +477,18 @@ plant = old + """
         }
     }
 """
-es = es.replace(old, plant)
-open(eq, "w").write(es)
+planted = 0
+for name in ("src/lib.rs", "src/v03.rs", "src/v06.rs"):
+    q = os.path.join(sys.argv[1], name)
+    if not os.path.exists(q):
+        continue
+    t = open(q).read()
+    if t.count(anchor) == 2:
+        t = t.replace(anchor, plant)
+        open(q, "w").write(t)
+        planted += 1
+if planted == 0:
+    sys.exit("the two `auth_ok` sites are not where this control expects them")
 
 # Plant 2: a secret-dependent loop in an `#[inline(always)]` helper called from
 # `accept_or_reject`. This is the control for `-C debuginfo=2`: the branch is

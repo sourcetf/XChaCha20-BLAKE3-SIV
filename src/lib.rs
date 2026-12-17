@@ -3618,6 +3618,9 @@ fn chacha20_rounds(s: &mut [u32; 16]) {
 /// After 20 rounds, the state is added to the original state (ChaCha20's
 /// feed-forward addition -- *not* the Davies-Meyer construction, which is a
 /// block-cipher compression function) and serialized as a 64-byte keystream block.
+// Scalar reference: used by `chacha20_block_tail` on non-x86_64 targets and under Kani,
+// and by the test-only `chacha20_block` wrapper; the x86_64 release lib calls `block1`.
+#[allow(dead_code)]
 fn chacha20_block_into(key: &[u8; 32], counter: u32, nonce: &[u8; 12], out: &mut [u8; 64]) {
     const CHACHA_CONST: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
 
@@ -3668,6 +3671,21 @@ fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
     let mut out = [0u8; 64];
     chacha20_block_into(key, counter, nonce, &mut out);
     out
+}
+
+/// One keystream block for the dispatch tail: the single-block SSE2 kernel on x86_64,
+/// the scalar [`chacha20_block_into`] everywhere else and under Kani (which cannot model
+/// the intrinsics).
+fn chacha20_block_tail(key: &[u8; 32], ctr: u32, nonce: &[u8; 12], out: &mut [u8; 64]) {
+    #[cfg(all(target_arch = "x86_64", not(kani)))]
+    {
+        // SAFETY: SSE2 is part of the x86_64 baseline.
+        unsafe { x86_simd::block1(key, ctr, nonce, out) };
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(kani))))]
+    {
+        chacha20_block_into(key, ctr, nonce, out);
+    }
 }
 
 // ── SIMD backends (x86_64 / aarch64) ──────────────────────────────────
@@ -3821,6 +3839,54 @@ mod x86_simd {
         crate::zeroize_array(&mut s);
     }
 
+    /// One ChaCha20 block, row-wise (SSE2, 128-bit lanes): the small-message tail.
+    ///
+    /// Unlike `blocks4`/`blocks8` (one block per SIMD lane, sixteen vectors), this keeps
+    /// the four state rows in four `__m128i` and turns the diagonal round by rotating
+    /// lanes of rows 1..3, so one block is one vector pass instead of the scalar core's
+    /// ten scalar double rounds, and needs only a 64-byte output. Baseline on x86_64.
+    ///
+    /// Writes exactly 64 bytes of raw keystream to `out`.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn block1(
+        key: &[u8; 32],
+        counter: u32,
+        nonce: &[u8; 12],
+        out: &mut [u8; 64],
+    ) {
+        let mut x: [__m128i; 4] = [
+            _mm_set_epi32(0x6b206574, 0x79622d32, 0x3320646e, 0x61707865),
+            _mm_loadu_si128(key.as_ptr() as *const __m128i),
+            _mm_loadu_si128(key.as_ptr().add(16) as *const __m128i),
+            _mm_set_epi32(
+                u32::from_le_bytes(nonce[8..12].try_into().unwrap()) as i32,
+                u32::from_le_bytes(nonce[4..8].try_into().unwrap()) as i32,
+                u32::from_le_bytes(nonce[0..4].try_into().unwrap()) as i32,
+                counter as i32,
+            ),
+        ];
+        let mut orig = x;
+        for _ in 0..10 {
+            qr128!(x, 0, 1, 2, 3);
+            // Diagonal round: bring each diagonal into lanes 0..3 of rows 1..3
+            // (rotate row r left by r lanes), run the lane-wise QR, undo.
+            x[1] = _mm_shuffle_epi32::<0x39>(x[1]);
+            x[2] = _mm_shuffle_epi32::<0x4E>(x[2]);
+            x[3] = _mm_shuffle_epi32::<0x93>(x[3]);
+            qr128!(x, 0, 1, 2, 3);
+            x[1] = _mm_shuffle_epi32::<0x93>(x[1]);
+            x[2] = _mm_shuffle_epi32::<0x4E>(x[2]);
+            x[3] = _mm_shuffle_epi32::<0x39>(x[3]);
+        }
+        let p = out.as_mut_ptr();
+        _mm_storeu_si128(p as *mut __m128i, _mm_add_epi32(x[0], orig[0]));
+        _mm_storeu_si128(p.add(16) as *mut __m128i, _mm_add_epi32(x[1], orig[1]));
+        _mm_storeu_si128(p.add(32) as *mut __m128i, _mm_add_epi32(x[2], orig[2]));
+        _mm_storeu_si128(p.add(48) as *mut __m128i, _mm_add_epi32(x[3], orig[3]));
+        zeroize_xmm(&mut x);
+        zeroize_xmm(&mut orig);
+    }
+
     /// Transpose a 4x4 matrix of 32-bit words held in four `__m128i`.
     #[target_feature(enable = "sse2")]
     unsafe fn transpose4x4(m: &mut [__m128i]) {
@@ -3837,8 +3903,8 @@ mod x86_simd {
 
     /// Volatile-zero an array of 128-bit vectors with full-width stores.
     ///
-    /// Same rationale as [`zeroize_ymm`]: 16-byte volatile stores instead of one
-    /// 8-byte `write_volatile` per `usize`.
+    /// Same rationale as [`zeroize_ymm`]: 16-byte volatile stores from a zero
+    /// register instead of `zeroize_array`'s loads from a constant bank.
     #[target_feature(enable = "sse2")]
     unsafe fn zeroize_xmm(v: &mut [__m128i]) {
         let zero = _mm_setzero_si128();
@@ -3959,11 +4025,10 @@ mod x86_simd {
 
     /// Volatile-zero an array of 256-bit vectors with full-width stores.
     ///
-    /// `zeroize_array` issues one `write_volatile` per `usize` (8 bytes), so
-    /// wiping the AVX2 state cost 64 volatile stores per 512 bytes of keystream
-    /// — measured at ~24% of total throughput at 1 MiB.  A 32-byte volatile
-    /// store cuts that 4x with the same guarantee: every byte is written and the
-    /// store cannot be elided.
+    /// `zeroize_array` issues 16-byte volatile stores, so wiping the AVX2 state
+    /// costs 32 volatile stores per 512 bytes of keystream; a 32-byte volatile
+    /// store halves that again with the same guarantee: every byte is written and
+    /// the store cannot be elided.
     #[target_feature(enable = "avx2")]
     unsafe fn zeroize_ymm(v: &mut [__m256i]) {
         let zero = _mm256_setzero_si256();
@@ -4185,7 +4250,7 @@ mod aarch64_simd {
     /// Volatile-zero an array of NEON vectors with full-width stores.
     ///
     /// Same rationale as the x86 `zeroize_ymm`/`zeroize_xmm`: 16-byte volatile
-    /// stores instead of one 8-byte `write_volatile` per `usize`.  Unlike the
+    /// stores instead of the narrower stores of `zeroize_array`.  Unlike the
     /// transpose, this cannot change any output byte — it only writes zeros — so
     /// it needs no execution to be trusted.
     #[target_feature(enable = "neon")]
@@ -4282,7 +4347,10 @@ fn chacha20_apply(
     // `*_matches_scalar` differential tests.
     #[cfg(all(target_arch = "x86_64", not(kani)))]
     {
-        if x86_simd::has_avx2() {
+        // The range gates keep a short message from paying for a 512- or 256-byte
+        // keystream scratch's zero-fill and volatile wipe when the loop below it can
+        // never run.
+        if n >= 512 && x86_simd::has_avx2() {
             let mut ks = [0u8; 512];
             while off + 512 <= n {
                 // SAFETY: AVX2 support was checked at runtime above.
@@ -4294,7 +4362,7 @@ fn chacha20_apply(
             // Keystream equals plaintext XOR ciphertext; treat it as secret.
             crate::zeroize_array(&mut ks);
         }
-        {
+        if n - off >= 256 {
             let mut ks = [0u8; 256];
             while off + 256 <= n {
                 // SAFETY: SSE2 is part of the x86_64 baseline.
@@ -4320,21 +4388,23 @@ fn chacha20_apply(
         crate::zeroize_array(&mut ks);
     }
 
-    // Scalar tail: remaining full blocks, then a final partial block.
+    // Scalar-size tail: remaining full blocks, then a final partial block. On x86_64
+    // these call the row-wise single-block SSE2 kernel (`block1`), which does one
+    // vector pass per block instead of ten scalar double rounds; other targets and Kani
+    // keep the scalar `chacha20_block_into`.
     //
     // Tried and rejected, so that it is not tried again: routing this through
-    // `blocks4` (four blocks, of which one to three are used) *lowers* the
-    // instruction count -- callgrind put the scalar rounds at 28% of all
+    // `blocks4` (four blocks, of which one to three are used) *lowers* the instruction
+    // count -- callgrind put the scalar rounds at 28% of all
     // instructions in a 64-byte round trip -- and *raises* the wall clock, +22% at
     // 64 bytes and +10% at 100, because the four-lane kernel writes a 256-byte
     // keystream into a scratch that is then zeroized (64 bytes for the scalar
     // block) and does a lane transpose the scalar path does not need. A small
-    // message is latency- and memory-bound, not issue-bound. There is also nothing
-    // for four lanes to win: the wide loops above consume everything from 256 bytes
-    // up, so this tail is at most three blocks plus a partial one.
+    // message is latency- and memory-bound, not issue-bound. `block1` avoids both
+    // the 4x work and the 256-byte scratch: it writes only the one 64-byte block.
     while off + CHACHA20_BLOCK <= n {
         let mut ks = [0u8; 64];
-        chacha20_block_into(key, ctr, nonce, &mut ks);
+        chacha20_block_tail(key, ctr, nonce, &mut ks);
         xor_or_copy(input, output, off, &ks);
         ctr = ctr.wrapping_add(1);
         off += CHACHA20_BLOCK;
@@ -4342,7 +4412,7 @@ fn chacha20_apply(
     }
     if off < n {
         let mut ks = [0u8; 64];
-        chacha20_block_into(key, ctr, nonce, &mut ks);
+        chacha20_block_tail(key, ctr, nonce, &mut ks);
         xor_or_copy(input, output, off, &ks[..n - off]);
         crate::zeroize_array(&mut ks);
     }
@@ -4899,6 +4969,16 @@ mod tests {
             *b = (i as u8).wrapping_mul(13).wrapping_add(7);
         }
         for &ctr in &[0u32, 1, 9, 0xFFFF_FFF0] {
+            // SSE2 single-block tail kernel: 1 block = 64 bytes
+            let mut out1 = [0u8; 64];
+            // SAFETY: SSE2 is part of the x86_64 baseline.
+            unsafe { x86_simd::block1(&key, ctr, &nonce, &mut out1) };
+            assert_eq!(
+                out1.as_slice(),
+                scalar_keystream(&key, ctr, &nonce, 64).as_slice(),
+                "SSE2 single-block mismatch at ctr {ctr:#x}"
+            );
+
             // SSE2: 4 blocks = 256 bytes
             let mut out4 = [0u8; 256];
             // SAFETY: SSE2 is part of the x86_64 baseline.

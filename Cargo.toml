@@ -19,8 +19,11 @@ categories = ["cryptography", "no-std"]
 publish = false
 
 [dependencies]
-# subtle provides constant-time comparison
-subtle = { version = "2.6.1", default-features = false }
+# subtle provides constant-time comparison. `core_hint_black_box` switches
+# `Choice::from`'s optimization barrier from an out-of-line volatile-read call to
+# `core::hint::black_box`; the constant-time contract and API are unchanged, and
+# tools/ctgrind.sh stays clean in all three configurations.
+subtle = { version = "2.6.1", default-features = false, features = ["core_hint_black_box"] }
 
 # Optional OS randomness for `generate_key` / `generate_nonce`.  Off by default
 # so `no_std` users and users who supply their own entropy source pay nothing
@@ -164,7 +167,7 @@ blake3 = { version = "1.8.7", path = "blake3", default-features = false, feature
 # The same edge as `[dependencies]`, for the reason stated there: `tests/ctgrind.rs`
 # compares operands through `subtle::ConstantTimeEq` directly, and the second declaration is
 # pinned with the first.
-subtle = { version = "2.6.1", default-features = false }
+subtle = { version = "2.6.1", default-features = false, features = ["core_hint_black_box"] }
 # The vendored-BLAKE3 guard-page regression test (`hash_many` must not read past a
 # 64-byte block into a PROT_NONE page) needs `mprotect`/`mmap` on Linux.
 libc = "0.2"

@@ -85,6 +85,7 @@ const CALL_SITES: &[(&str, usize)] = &[
     ("chacha20_keystream_raw(", 2),
     ("x86_simd::blocks4(", 1),
     ("x86_simd::blocks8(", 1),
+    ("x86_simd::block1(", 1),
     ("aarch64_simd::blocks4(", 1),
     // Not currently called: the zero is a tripwire, so the day a wide aarch64 path
     // starts using it this test asks for the counter argument to be reviewed.
@@ -94,13 +95,17 @@ const CALL_SITES: &[(&str, usize)] = &[
     // `chacha20_block(key, 7, nonce)` and this test stayed green. Both real call
     // sites advance a `ctr` the caller owns, so it belongs here. The production name
     // is the out-parameter form, which keeps the keystream out of a by-value return
-    // temporary; the test-only wrapper still carries the old name.
-    ("chacha20_block_into(", 2),
+    // temporary; the test-only wrapper still carries the old name. It is now called
+    // once, from the fallback arm of the tail dispatcher.
+    ("chacha20_block_into(", 1),
+    // The tail dispatcher: one-block SIMD (`x86_simd::block1`) on x86_64, scalar
+    // elsewhere; both tails of `chacha20_apply` pass their own `ctr`.
+    ("chacha20_block_tail(", 2),
 ];
 /// How many names [`CALL_SITES`] must enumerate. Deleting a row is otherwise invisible:
 /// the scan simply stops looking for that name, and every assertion about the rows that
 /// remain still holds (measured — see the table's doc).
-const ENUMERATED_NAMES: usize = 8;
+const ENUMERATED_NAMES: usize = 10;
 
 /// The counter *arithmetic* inside the keystream paths, which the call-site census
 /// above cannot see: how far each kernel's caller advances `ctr`, and which counter
@@ -392,9 +397,11 @@ fn every_keystream_call_site_starts_the_counter_at_zero() {
     let mut expected: Vec<String> = [
         "chacha20_apply(key, counter, nonce, &Input::Keystream, out);",
         "chacha20_apply(key, counter, nonce, &Input::Separate(input), output);",
-        "chacha20_block_into(key, ctr, nonce, &mut ks);",
-        "chacha20_block_into(key, ctr, nonce, &mut ks);",
+        "chacha20_block_into(key, ctr, nonce, out);",
+        "chacha20_block_tail(key, ctr, nonce, &mut ks);",
+        "chacha20_block_tail(key, ctr, nonce, &mut ks);",
         "unsafe { aarch64_simd::blocks4(key, ctr, nonce, &mut ks) };",
+        "unsafe { x86_simd::block1(key, ctr, nonce, out) };",
         "unsafe { x86_simd::blocks4(key, ctr, nonce, &mut ks) };",
         "unsafe { x86_simd::blocks8(key, ctr, nonce, &mut ks) };",
     ]

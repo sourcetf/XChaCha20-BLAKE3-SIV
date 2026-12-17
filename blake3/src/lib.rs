@@ -348,7 +348,8 @@ impl Zeroize for Hash {
     fn zeroize(&mut self) {
         // Destructuring to trigger compile error as a reminder to update this impl.
         let Self(bytes) = self;
-        bytes.zeroize();
+        // SAFETY: `bytes` is a live `[u8; OUT_LEN]` field of `self`.
+        unsafe { wipe_bytes_volatile(bytes.as_mut_ptr(), OUT_LEN) };
     }
 }
 
@@ -476,16 +477,18 @@ impl PartialEq<[u8; BLOCK_LEN]> for Aligned64 {
 #[cfg(feature = "zeroize")]
 impl Zeroize for Aligned64 {
     fn zeroize(&mut self) {
-        self.0.zeroize();
+        // SAFETY: `self.0` is a live `[u8; BLOCK_LEN]`; the helper writes exactly its
+        // bytes through volatile stores.
+        unsafe { wipe_bytes_volatile(self.0.as_mut_ptr(), BLOCK_LEN) };
     }
 }
 
-/// A 16-byte zero for `Hasher::zeroize`'s CV-stack wipe.
+/// A 16-byte zero for the wide loop of [`wipe_bytes_volatile`].
 ///
 /// `#[repr(align(16))]` turns each chunk into one 16-byte volatile store (`movaps` on
-/// x86-64) instead of the memset-plus-memcpy a single 1760-byte volatile store lowered
-/// to. The CV stack is over-aligned by at most 15 bytes first; its 1760-byte length is a
-/// multiple of 16.
+/// x86-64) instead of the memset-plus-memcpy a single large aggregate volatile store
+/// lowered to, or the byte-at-a-time loop `zeroize`'s array impl uses. The field is a
+/// write-only source of zeros, so nothing reads it.
 #[cfg(feature = "zeroize")]
 #[repr(align(16))]
 #[derive(Clone, Copy)]
@@ -494,6 +497,41 @@ struct AlignedZero16([u8; 16]);
 
 #[cfg(feature = "zeroize")]
 const ALIGNED_ZERO16: AlignedZero16 = AlignedZero16([0; 16]);
+
+/// Overwrite `len` bytes at `ptr` with volatile zero stores, in 16-byte chunks where
+/// alignment permits, and end with a compiler fence.
+///
+/// The shared wipe behind the `Zeroize` impls for `Hash`, `Aligned64`, `Output`,
+/// `ChunkState` and `Hasher`: leading bytes up to 16-byte alignment are written singly,
+/// then 16-byte `AlignedZero16` chunks, then any trailing bytes. Every byte in the range
+/// is covered by a volatile store, so the optimizer cannot elide it; a large aggregate
+/// `write_volatile` lowered to a stack `memset` plus a libc `memcpy` (neither volatile),
+/// and `zeroize`'s byte-at-a-time array impl cost one store per byte.
+///
+/// # Safety
+///
+/// `ptr` must be valid for writes of `len` bytes, and the caller must ensure no other
+/// reference to those bytes is used while the wipe runs.
+#[cfg(feature = "zeroize")]
+#[inline]
+unsafe fn wipe_bytes_volatile(ptr: *mut u8, len: usize) {
+    unsafe {
+        let mut i = 0usize;
+        while i < len && (ptr as usize).wrapping_add(i) % 16 != 0 {
+            core::ptr::write_volatile(ptr.add(i), 0);
+            i += 1;
+        }
+        while len - i >= 16 {
+            core::ptr::write_volatile(ptr.add(i) as *mut AlignedZero16, ALIGNED_ZERO16);
+            i += 16;
+        }
+        while i < len {
+            core::ptr::write_volatile(ptr.add(i), 0);
+            i += 1;
+        }
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
 
 // Each chunk or parent node can produce either a 32-byte chaining value or, by
 // setting the ROOT flag, any number of final output bytes. The Output struct
@@ -546,7 +584,10 @@ impl Output {
         #[cfg(feature = "zeroize")]
         {
             use zeroize::Zeroize;
-            cv.zeroize();
+            // SAFETY: `cv` is a live `CVWords` (eight u32s) in this frame.
+            unsafe {
+                wipe_bytes_volatile(cv.as_mut_ptr() as *mut u8, core::mem::size_of::<CVWords>())
+            };
             self.zeroize();
         }
         hash
@@ -576,7 +617,13 @@ impl Zeroize for Output {
             platform: _,
         } = self;
 
-        input_chaining_value.zeroize();
+        // SAFETY: `input_chaining_value` is a live `CVWords` field of `self`.
+        unsafe {
+            wipe_bytes_volatile(
+                input_chaining_value.as_mut_ptr() as *mut u8,
+                core::mem::size_of::<CVWords>(),
+            )
+        };
         block.zeroize();
         block_len.zeroize();
         counter.zeroize();
@@ -716,7 +763,8 @@ impl Zeroize for ChunkState {
             platform: _,
         } = self;
 
-        cv.zeroize();
+        // SAFETY: `cv` is a live `CVWords` field of `self`.
+        unsafe { wipe_bytes_volatile(cv.as_mut_ptr() as *mut u8, core::mem::size_of::<CVWords>()) };
         chunk_counter.zeroize();
         buf.zeroize();
         buf_len.zeroize();
@@ -1780,7 +1828,10 @@ impl Zeroize for Hasher {
             zeroized,
         } = self;
 
-        key.zeroize();
+        // SAFETY: `key` is a live `CVWords` field of `self`.
+        unsafe {
+            wipe_bytes_volatile(key.as_mut_ptr() as *mut u8, core::mem::size_of::<CVWords>())
+        };
         chunk_state.zeroize();
         initial_chunk_counter.zeroize();
         // The whole backing array has to go, not just the live prefix: `ArrayVec`
@@ -1792,32 +1843,13 @@ impl Zeroize for Hasher {
         const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
         // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
         // exactly `STACK_BYTES` bytes at alignment 1, and every byte of that range is
-        // written through volatile stores below (leading bytes up to 16-byte
-        // alignment singly, then 16-byte chunks, then any trailing bytes). A volatile
-        // store is never elided, so the whole array is covered -- including the spare
-        // slots above the current length, which `clear`/`reset` leave holding stale
-        // chaining values and which a fresh `ArrayVec::new()` has uninitialized. One
-        // 16-byte volatile store per chunk instead of a single `write_volatile` of a
-        // 1760-byte aggregate: LLVM lowered that aggregate write to a stack memset plus
-        // a libc memcpy (neither volatile) and spent ~300 instructions on a wipe that
-        // runs on every keyed call in the parent crate.
-        unsafe {
-            let base = cv_stack.as_mut_ptr() as *mut u8;
-            let mut i = 0usize;
-            while i < STACK_BYTES && (base as usize).wrapping_add(i) % 16 != 0 {
-                core::ptr::write_volatile(base.add(i), 0);
-                i += 1;
-            }
-            while STACK_BYTES - i >= 16 {
-                core::ptr::write_volatile(base.add(i) as *mut AlignedZero16, ALIGNED_ZERO16);
-                i += 16;
-            }
-            while i < STACK_BYTES {
-                core::ptr::write_volatile(base.add(i), 0);
-                i += 1;
-            }
-        }
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        // written through volatile stores by the helper -- including the spare slots
+        // above the current length, which `clear`/`reset` leave holding stale chaining
+        // values and which a fresh `ArrayVec::new()` has uninitialized. A single
+        // `write_volatile` of a 1760-byte aggregate lowered to a stack memset plus a libc
+        // memcpy (neither volatile) and spent ~300 instructions on a wipe that runs on
+        // every keyed call in the parent crate.
+        unsafe { wipe_bytes_volatile(cv_stack.as_mut_ptr() as *mut u8, STACK_BYTES) };
         cv_stack.clear();
         // Not secret, and must survive the wipe: it is what makes a later
         // `update`/`reset`/`finalize` panic instead of hashing with the zero key.

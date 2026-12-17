@@ -5239,8 +5239,8 @@ fn simd_kernels_wipe_their_key_state() {
         (
             "mod x86_simd {",
             &[
-                ("zeroize_xmm(&mut x);", 1usize),
-                ("zeroize_xmm(&mut orig);", 1),
+                ("zeroize_xmm(&mut x);", 2usize),
+                ("zeroize_xmm(&mut orig);", 2),
                 ("zeroize_ymm(&mut x);", 1),
                 ("crate::zeroize_array(&mut s);", 2),
             ][..],
@@ -5874,6 +5874,7 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "chacha20_rounds",
         "chacha20_state_words",
         "chacha20_block_into",
+        "chacha20_block_tail",
         "chacha20_keystream",
         "chacha20_keystream_raw",
         // `src/v03.rs` calls the two keystream primitives through `crate::` (an import
@@ -5885,6 +5886,7 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "blake3_keyed_multi",
         "blake3_keyed_xof",
         "integrity_tag",
+        "x86_simd::block1",
         "x86_simd::blocks4",
         "x86_simd::blocks8",
         "aarch64_simd::blocks4",

@@ -8,6 +8,56 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
+
+Small-message fixed costs were profiled and attacked at the remaining hot spots without
+changing any wire bytes, wipe coverage, or constant-time property:
+
+* **SSE2 single-block ChaCha20 tail (`x86_simd::block1`)**. On x86_64, messages below the
+  256-byte SSE2 width (and the leftover blocks/tail of larger messages) used the scalar
+  20-round block function. `block1` keeps the four 128-bit state rows in XMM registers and
+  runs the ten double rounds with diagonal lane shuffles (`0x39`/`0x4E`/`0x93`), writing
+  one 64-byte block into the existing scratch; the scalar `chacha20_block_into` remains
+  the reference and the path for non-x86_64 and Kani. The differential kernel test covers
+  `block1` at counters `0`, `1`, `9`, and `0xFFFF_FFF0`; `tests/counter_range.rs` and
+  `tests/security.rs` pins follow the new call sites and wipe counts. The earlier rejected
+  idea of routing the tail through `blocks4` is still recorded beside the dispatch.
+* **BLAKE3 fork: one wide volatile wipe for every `Zeroize` impl**. The 16-byte aligned
+  volatile-store loop introduced for `Hasher`'s 1760-byte CV stack is now the shared
+  `wipe_bytes_volatile`, and it is used for `Hash`, `Aligned64`, `Output` and its
+  `root_hash` local `cv`, `ChunkState`'s `cv`, and `Hasher`'s `key` and CV stack instead
+  of `zeroize`'s byte-at-a-time array impl on the short fields. `Hash`/`Output`/`ChunkState`
+  zeroization still covers the same bytes; `blake3/PATCHES.md` records the extension.
+* **`subtle`'s `core_hint_black_box` feature** is enabled in both the dependency and
+  dev-dependency declarations (`subtle 2.6.1`). It switches `Choice::from`'s optimization
+  barrier from an out-of-line volatile-read `black_box` call (hundreds of calls per
+  decrypt) to `core::hint::black_box`, with no change to the `Choice` API or the crate's
+  own constant-time guard; all three `tools/ctgrind.sh` configurations remain clean.
+* **Range gates on `chacha20_apply`'s wide keystream scratch**. The AVX2 512-byte and SSE2
+  256-byte scratch blocks are now entered only when the message can actually fill a block
+  (`n >= 512 && has_avx2()`, and `n - off >= 256`), so a short message no longer pays for
+  zero-initializing and volatile-wiping a scratch its loop never writes.
+* **`tools/ctgrind.sh` self-test planted the wrong copy**. `src/v03.rs` is always compiled
+  (as `v03::`) and also carries the two `auth_ok` lines, so the self-test's "first file
+  with two anchors" search planted there even when the crate root re-exports `v06`; the
+  planted branch never ran and the control could not fail. It now plants every module
+  carrying both sites, and all three configurations (default, `--no-default-features`,
+  `--features ultra`) report the planted leak on the NAT host (clean valgrind pass
+  unchanged; the inline-frame control remains a host valgrind limitation documented by
+  the script).
+
+Measured on the NAT host against commit `69c4deb`, with the committed
+`examples/profile_probe` (`taskset -c 3`, interleaved A/B, 20,000-iteration runs, ten
+pairs): at 64 bytes the allocating round trip's median fell 12.57 -> 8.80 µs (-30%) and
+the in-place round trip 11.31 -> 8.85 µs (-22%); at 256 bytes 14.03 -> 10.52 µs (-25%)
+and 14.01 -> 10.36 µs (-26%); at 1024 bytes 18.02 -> 15.11 µs (-16%) and
+18.07 -> 14.99 µs (-17%). Callgrind on the 10,000-iteration 64-byte probe fell
+690.6M -> 589.5M instructions (-14.6%); the remaining top entries are `scrub_stack`
+(126.8M, 21.5%), BLAKE3's C `compress_in_place` (116.7M, 19.8%), and
+`_blake3_compress_xof_sse41` (57.1M, 9.7%). Guard tables and prose updated:
+`tests/counter_range.rs`, `tests/security.rs`, `tests/variable_latency.rs`,
+`tests/README.md`.
+
 ### Fixed-cost wipe paths: single pass, 16-byte volatile stores
 
 The two wipes that dominate a small-message round trip are now cheaper without

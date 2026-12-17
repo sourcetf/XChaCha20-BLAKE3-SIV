@@ -238,6 +238,13 @@ const DIVISION_METHODS: &[&str] = &[
 /// length fixed by the construction (32 for the inner digest and the direct-derivation
 /// material, 44 for the KDF, 65 for the tag), never anything derived from a key, nonce,
 /// AAD or message. ctgrind checks that mechanically.
+/// `for` 25 -> 26 when the x86_64 single-block ChaCha20 tail kernel (`x86_simd::block1`)
+/// was added: its one loop is the fixed ten double rounds of ChaCha20, the same
+/// public-constant trip count as the scalar and wide kernels' round loops.
+/// `if` 45 -> 46 when `chacha20_apply`'s SSE2 256-byte block gained its `n - off >= 256` gate
+/// so a short message does not zero-fill and wipe a scratch the loop never writes: a
+/// test on the message length, the same public-length class as the loop condition it
+/// mirrors.
 const CONTROL_FLOW: &[(&str, usize)] = &[
     // 45 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
     // that hold them (the table above counted them when the six entry points lived in this
@@ -246,11 +253,11 @@ const CONTROL_FLOW: &[(&str, usize)] = &[
     // `LockedKey::new` gained when its `lock_range` failure path began releasing the page
     // explicitly. That branch is on a syscall's return value, not on key, nonce, AAD or
     // message content; none of the others branch on those either.
-    ("if", 45),
+    ("if", 46),
     // 16 `while`: the two added since the 14 are the word and tail loops of
     // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
     ("while", 16),
-    ("for", 25),
+    ("for", 26),
     ("loop", 3),
     ("match", 7),
 ];
