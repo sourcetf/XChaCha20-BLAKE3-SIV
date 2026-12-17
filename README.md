@@ -1359,9 +1359,10 @@ bundles are binaries built from that tree, and no `.crate` is produced or attach
 
 ## Vendored subtle (security fixes)
 
-`subtle/` is the released **`subtle 2.6.1`** source, vendored for two defects in
-the shipped constant-time primitive library; `subtle/PATCHES.md` has the full
-ledger and negative controls:
+`subtle/` is the released **`subtle 2.6.1`** source, vendored for two upstream
+defects in the shipped constant-time primitive library plus three issues found by
+an independent audit of the fork; `subtle/PATCHES.md` has the full ledger and
+negative controls:
 
 - **Upstream #155 (soundness/UB).** `Choice`'s 0/1 invariant was enforced only by
   `debug_assert!`; in release builds `Choice::from(x)` accepted any `u8` through
@@ -1384,6 +1385,18 @@ ledger and negative controls:
   crates.io. `build.rs` and `tests/blake3_fork_equivalence.rs` fail the build/test
   if any edge loses its path, if `[patch.crates-io]` disappears, or if the fork
   manifest stops declaring `publish = false`.
+- **Independent audit A1 (`CtOption` Debug).** The derived `Debug` printed the
+  stored payload even for `None`, contrary to the type's "never exposed" contract;
+  `Debug` is manual now and renders the value field as `None` unless `is_some`.
+- **Independent audit A2 (equality path).** Primitive equality/comparison and
+  `Choice::ct_eq` use the canonical constructor instead of re-normalizing known
+  0/1 results; `ct_lt` folds to one barrier; and a hidden defaulted
+  `ConstantTimeEq::ct_eq_slice_equal` hook lets `[u8]::ct_eq` keep its per-byte
+  shape (deliberately distinct from this crate's 8-byte `ct_eq_independent` fold
+  used by the hardened second gate) while halving its per-byte barriers.
+- **Independent audit A3 (hardening).** `BlackBox` Debug reads through its
+  barrier and `Ordering` conditional selection asserts the valid discriminant in
+  debug builds.
 
 The parent keeps the structural guard in `tests/security.rs` that forbids
 `conditional_select`/`ConditionallySelectable`/`CtOption` in its own sources and
@@ -1403,8 +1416,9 @@ blake3/                     vendored BLAKE3 1.8.7 with the D-01/D-02/D-04/D-05/D
                             fixes, an opaque (feature-checked) Platform API, and the
                             vendored reference implementation/vectors for its own suite
 subtle/                     vendored subtle 2.6.1 with the Choice::from normalization
-                            (upstream #155) and per-iteration ct_eq accumulator barrier
-                            (upstream #156)
+                            (upstream #155), per-iteration ct_eq accumulator barrier
+                            (upstream #156), redacted CtOption Debug and the
+                            shape-preserving single-barrier per-byte equality path
 tests/                      differential vectors and their replay
 tools/ref_impl.py           independent Python reference implementation
 tools/gen_test_vectors.py   fixture generator for the differential vectors

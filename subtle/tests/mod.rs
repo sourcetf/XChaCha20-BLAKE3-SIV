@@ -571,3 +571,78 @@ fn slice_ct_eq_checks_every_position() {
         );
     }
 }
+
+#[test]
+fn u8_slice_ct_eq_covers_lengths_and_alignments() {
+    let base: Vec<u8> = (0..130).map(|i| (i * 53 + 11) as u8).collect();
+    for len in 0..=100usize {
+        let a = &base[1..1 + len];
+        let b = &base[20..20 + len];
+        // Make an equal second slice at a different alignment.
+        let mut same = vec![0u8; len];
+        same.copy_from_slice(a);
+        assert_eq!(a.ct_eq(&same[..]).unwrap_u8(), 1, "len {len}");
+        if len > 0 {
+            assert_eq!(a.ct_eq(&b[..len - 1]).unwrap_u8(), 0, "len {len}");
+            for index in [0, len / 2, len - 1] {
+                let mut flipped = same.clone();
+                flipped[index] ^= 0x80;
+                assert_eq!(
+                    a.ct_eq(&flipped[..]).unwrap_u8(),
+                    0,
+                    "len {len} mismatch at byte {index} missed"
+                );
+            }
+        }
+    }
+    // Explicitly compare an unaligned source slice against an aligned one.
+    let bytes: Vec<u8> = (0..80).map(|i| i as u8).collect();
+    let offset = &bytes[1..78];
+    let mut aligned = vec![0u8; offset.len()];
+    aligned.copy_from_slice(offset);
+    assert_eq!(offset.ct_eq(&aligned[..]).unwrap_u8(), 1);
+    let last = aligned.len() - 1;
+    aligned[last] ^= 1;
+    assert_eq!(offset.ct_eq(&aligned[..]).unwrap_u8(), 0);
+    aligned[last] ^= 1;
+    aligned[0] ^= 1;
+    assert_eq!(offset.ct_eq(&aligned[..]).unwrap_u8(), 0);
+}
+
+#[test]
+fn ct_option_debug_hides_none_payload() {
+    let secret = "do-not-print-this-value";
+    let none = CtOption::new(secret, Choice::from(0));
+    let rendered = format!("{:?}", none);
+    assert!(
+        !rendered.contains(secret),
+        "None payload leaked: {rendered}"
+    );
+    assert!(rendered.contains("None"));
+
+    let some = CtOption::new(secret, Choice::from(1));
+    let rendered = format!("{:?}", some);
+    assert!(
+        rendered.contains(secret),
+        "Some payload missing: {rendered}"
+    );
+}
+
+#[test]
+fn black_box_debug_preserves_value() {
+    let rendered = format!("{:?}", BlackBox::new(41u8));
+    assert!(
+        rendered.contains("41"),
+        "unexpected Debug output: {rendered}"
+    );
+}
+
+#[test]
+fn choice_ct_eq_returns_canonical_choices() {
+    for a in 0u8..=1 {
+        for b in 0u8..=1 {
+            let choice = Choice::from(a).ct_eq(&Choice::from(b));
+            assert_eq!(choice.unwrap_u8(), u8::from(a == b));
+        }
+    }
+}

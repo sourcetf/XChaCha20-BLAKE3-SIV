@@ -882,7 +882,7 @@ fn inline_value(table: &str, key: &str) -> Option<String> {
 /// own code and the ctgrind suite).
 #[test]
 fn vendored_subtle_normalizes_choice_from_and_compares_slices() {
-    use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+    use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption};
 
     for byte in 0u8..=255 {
         assert_eq!(Choice::from(byte).unwrap_u8(), u8::from(byte != 0));
@@ -902,6 +902,8 @@ fn vendored_subtle_normalizes_choice_from_and_compares_slices() {
     let mut other = base;
     other[64] ^= 1;
     assert_eq!(base.ct_eq(&other).unwrap_u8(), 0);
+    let none = CtOption::new("fork-secret-payload", Choice::from(0));
+    assert!(!format!("{none:?}").contains("fork-secret-payload"));
 }
 
 /// `dependency_entries` must read `[patch.crates-io]` and still ignore metadata

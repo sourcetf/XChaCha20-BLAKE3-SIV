@@ -56,13 +56,40 @@ vendored as `subtle/` with a patch ledger (`subtle/PATCHES.md`):
   path or whose fork tree is absent; `tests/blake3_fork_equivalence.rs` checks
   both forks through `cargo metadata`, the manifest parser (including
   `[patch.crates-io]`) and `publish = false`, plus a runtime regression for
-  `Choice::from(2)` and slice `ct_eq`; `subtle/` is excluded from the root
-  workspace, has its own committed `Cargo.lock`, and is audited/denied/formatted
-  in `ci.yml`, `deep.yml`, `verify.sh` and the mutator/cache/ctgrind copy lists.
-  `tests/security.rs`'s structural `Choice` guard is unchanged and remains as
-  defense in depth, with its rationale updated to the fixed fork.
+  `Choice::from(2)`, slice `ct_eq` and `CtOption` Debug redaction; `subtle/` is
+  excluded from the root workspace, has its own committed `Cargo.lock`, and is
+  audited/denied/formatted in `ci.yml`, `deep.yml`, `verify.sh` and the
+  mutator/cache/ctgrind copy lists. `tests/security.rs`'s structural `Choice`
+  guard is unchanged and remains as defense in depth, with its rationale updated
+  to the fixed fork.
 
-Validation on the NAT host: `subtle`'s own suite 32/32 plus 7 doctests in debug
+An independent second-pass audit of the vendored fork then found and fixed three
+issues that were not upstream tracker entries (`subtle/PATCHES.md` A1-A3):
+
+* **`CtOption<T>` Debug leak.** The derived `Debug` printed the stored `value`
+  even when `is_some` was false, contradicting the type's own "never exposed"
+  contract for dummy or secret-derived payloads left in a failed operation.
+  `Debug` is now manual and redacts the value field to `None` unless `is_some`
+  is true; covered in both the fork suite and the root fork-wiring test.
+* **Equality-path barriers and canonicalization.** Primitive `ct_eq`/`ct_gt`/
+  `ct_lt` and `Choice::ct_eq` paid `Choice::from` byte canonicalization on
+  results already known to be 0/1, `ct_lt` used four barriers instead of one,
+  and `[u8]::ct_eq` paid two barriers per byte (inside `u8::ct_eq` and on the
+  accumulator). Added a defaulted `#[doc(hidden)]` `ConstantTimeEq::
+  ct_eq_slice_equal` hook (source-compatible for existing implementors) whose
+  `u8` override keeps the byte-at-a-time loop shape — deliberately not a word
+  fold, because the parent's `hardened` fault-diversity design pairs `subtle`'s
+  per-byte comparison with the crate's independently written 8-byte
+  `ct_eq_independent` fold — while computing each byte test inline and hiding
+  the accumulator once per byte. The default hook still hides the accumulator
+  every iteration for upstream #156. Added length/alignment/mismatch coverage
+  for lengths 0..=100.
+* **Low-cost hardening.** `BlackBox<T>` now implements `Debug` through its
+  barrier instead of a derived unbarriered field read; `ConditionallySelectable
+  for Ordering` gained a debug-only discriminant assertion before its existing
+  `repr(i8)` cast.
+
+Validation on the NAT host: `subtle`'s own suite 36/36 plus 7 doctests in debug
 and in release with `core_hint_black_box`; root
 `cargo test --locked --release --all-features` green (all 21 test binaries and
 the doc-tests, including `blake3_fork_equivalence` 12/12 and `security` 48/48);
@@ -71,17 +98,19 @@ including both forks and the fuzz crate; `cargo doc --no-deps --all-features`
 with `-D warnings` clean; `cargo deny --locked check` and
 `cargo audit --deny warnings` clean on all four graphs (root with 85 packages,
 `fuzz/` 19, `blake3/` 67, `subtle/` 15) with the advisory cache offline;
-`tools/ctgrind.sh --no-selftest` clean (exit 0, 147 outside-crate startup
+`tools/ctgrind.sh --no-selftest` clean (exit 0, 147/148 outside-crate startup
 reports ignored and no crate-frame report) in the default,
 `--no-default-features` and `--features ultra` configurations;
 `tools/stack_residue.sh` PASS in the default and `--ultra` configurations; and
 the fork wiring tests in `tests/blake3_fork_equivalence.rs` pass with
 `cargo metadata --locked --offline`. Performance: callgrind on the
 10,000-iteration 64-byte `examples/profile_probe` moves 589,534,245 ->
-594,884,862 instructions (+0.91%) for the per-iteration accumulator barrier.
-Wall-clock runs of the same probe on the NAT host were noise-dominated (values
-for the same binary ranged ~5.4-9.7 us/message), so they do not resolve a <1%
-difference; the instruction count is the stable measurement.
+589,644,934 instructions (+0.02% net versus the pre-barrier audit baseline) and
+594,884,862 -> 589,644,934 (-0.88%) versus the first #156-only fork: the
+single-barrier per-byte path recovers essentially all of the barrier-hardening
+cost. Wall-clock runs of the same probe on the NAT host were noise-dominated
+(values for the same binary ranged ~5.4-9.7 us/message), so they do not resolve
+a <1% difference; the instruction count is the stable measurement.
 
 ### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
 

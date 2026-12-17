@@ -94,6 +94,7 @@
 extern crate std;
 
 use core::cmp;
+use core::fmt;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Neg, Not};
 use core::option::Option;
 
@@ -313,6 +314,34 @@ pub trait ConstantTimeEq {
     fn ct_ne(&self, other: &Self) -> Choice {
         !self.ct_eq(other)
     }
+
+    /// Compare two equal-length slices of `Self` in constant time.
+    ///
+    /// This is an internal hook used by the `[T]` implementation so that
+    /// primitive types can use a faster, still constant-time comparison
+    /// without going through an extra per-element barrier. Do not call it
+    /// directly; use `<[T]>::ct_eq` instead.
+    #[doc(hidden)]
+    #[inline]
+    fn ct_eq_slice_equal(a: &[Self], b: &[Self]) -> Choice
+    where
+        Self: Sized,
+    {
+        if a.len() != b.len() {
+            return Choice::from(0);
+        }
+
+        // Hide the accumulator after every step, not only the per-element
+        // `Choice::from` result: otherwise the compiler may reason that
+        // `x &= y` can never become nonzero again once `x == 0` and turn the
+        // loop into an early-exit branch on a secret-dependent condition
+        // (upstream issue #156).
+        let mut x = 1u8;
+        for (ai, bi) in a.iter().zip(b.iter()) {
+            x = black_box(x & ai.ct_eq(bi).unwrap_u8());
+        }
+        Choice::from_canonical(x)
+    }
 }
 
 impl<T: ConstantTimeEq> ConstantTimeEq for [T] {
@@ -339,33 +368,17 @@ impl<T: ConstantTimeEq> ConstantTimeEq for [T] {
     /// assert_eq!(a_eq_b.unwrap_u8(), 0);
     /// ```
     #[inline]
-    fn ct_eq(&self, _rhs: &[T]) -> Choice {
-        let len = self.len();
-
-        // Short-circuit on the *lengths* of the slices, not their
-        // contents.
-        if len != _rhs.len() {
-            return Choice::from(0);
-        }
-
-        // Hide the accumulator after every step, not only the per-element
-        // `Choice::from` result: otherwise the compiler may reason that
-        // `x &= y` can never become nonzero again once `x == 0` and turn the
-        // loop into an early-exit branch on a secret-dependent condition
-        // (upstream issue #156).
-        let mut x = 1u8;
-        for (ai, bi) in self.iter().zip(_rhs.iter()) {
-            x = black_box(x & ai.ct_eq(bi).unwrap_u8());
-        }
-
-        Choice::from_canonical(x)
+    fn ct_eq(&self, rhs: &[T]) -> Choice {
+        // The helper short-circuits on the *lengths* of the slices, not
+        // their contents.
+        T::ct_eq_slice_equal(self, rhs)
     }
 }
 
 impl ConstantTimeEq for Choice {
     #[inline]
     fn ct_eq(&self, rhs: &Choice) -> Choice {
-        !(*self ^ *rhs)
+        Choice::from_canonical(1 ^ (self.0 ^ rhs.0))
     }
 }
 
@@ -385,7 +398,7 @@ macro_rules! generate_integer_equal {
                 let y: $t_u = (x | x.wrapping_neg()) >> ($bit_width - 1);
 
                 // Result is the opposite of the high bit (now shifted to low).
-                ((y ^ (1 as $t_u)) as u8).into()
+                Choice::from_canonical((y ^ (1 as $t_u)) as u8)
             }
         }
         impl ConstantTimeEq for $t_i {
@@ -398,7 +411,42 @@ macro_rules! generate_integer_equal {
     };
 }
 
-generate_integer_equal!(u8, i8, 8);
+impl ConstantTimeEq for u8 {
+    #[inline]
+    fn ct_eq(&self, other: &u8) -> Choice {
+        let x: u8 = self ^ other;
+        let y: u8 = (x | x.wrapping_neg()) >> 7;
+        Choice::from_canonical(y ^ 1)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn ct_eq_slice_equal(a: &[u8], b: &[u8]) -> Choice {
+        if a.len() != b.len() {
+            return Choice::from(0);
+        }
+
+        // Keep the byte-at-a-time shape (the parent pairs it with a separate
+        // 8-byte word fold as a differently written second gate) while
+        // avoiding the old double barrier: each byte's zero test is computed
+        // inline, and the accumulator is hidden once per iteration (#156).
+        let mut x = 1u8;
+        for (ai, bi) in a.iter().zip(b.iter()) {
+            let diff = ai ^ bi;
+            let equal = ((diff | diff.wrapping_neg()) >> 7) ^ 1;
+            x = black_box(x & equal);
+        }
+        Choice::from_canonical(x)
+    }
+}
+
+impl ConstantTimeEq for i8 {
+    #[inline]
+    fn ct_eq(&self, other: &i8) -> Choice {
+        (*self as u8).ct_eq(&(*other as u8))
+    }
+}
+
 generate_integer_equal!(u16, i16, 16);
 generate_integer_equal!(u32, i32, 32);
 generate_integer_equal!(u64, i64, 64);
@@ -589,9 +637,11 @@ impl ConditionallySelectable for cmp::Ordering {
         let a = *a as i8;
         let b = *b as i8;
         let ret = i8::conditional_select(&a, &b, choice);
+        debug_assert!(ret == -1 || ret == 0 || ret == 1);
 
-        // SAFETY: `Ordering` is `#[repr(i8)]` and `ret` has been assigned to
-        // a value which was originally a valid `Ordering` then cast to `i8`
+        // SAFETY: `Ordering` is `#[repr(i8)]`, `a` and `b` are valid
+        // discriminants, and conditional selection is a full-word mask over
+        // canonical choices, so `ret` is one of those discriminants.
         unsafe { *((&ret as *const _) as *const cmp::Ordering) }
     }
 }
@@ -674,10 +724,28 @@ where
 /// from these functions makes it difficult for the caller to reason
 /// about the result in constant time, and returning an incorrect
 /// value burdens the caller and increases the chance of bugs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct CtOption<T> {
     value: T,
     is_some: Choice,
+}
+
+impl<T: fmt::Debug> fmt::Debug for CtOption<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Do not expose the stored value when `is_some` is false: the
+        // documentation guarantees the None payload is never exposed, and a
+        // derived Debug implementation would print dummy or secret-derived
+        // data stored alongside a failed operation.
+        let value = if self.is_some.unwrap_u8() == 1 {
+            Some(&self.value)
+        } else {
+            None
+        };
+        f.debug_struct("CtOption")
+            .field("value", &value)
+            .field("is_some", &self.is_some)
+            .finish()
+    }
 }
 
 impl<T> From<CtOption<T>> for Option<T> {
@@ -936,7 +1004,7 @@ macro_rules! generate_unsigned_integer_greater {
                 }
                 // XXX We should possibly do the above flattening to 0 or 1 in the
                 //     Choice constructor rather than making it a debug error?
-                Choice::from((bit & 1) as u8)
+                Choice::from_canonical((bit & 1) as u8)
             }
         }
     };
@@ -999,7 +1067,9 @@ pub trait ConstantTimeLess: ConstantTimeEq + ConstantTimeGreater {
     /// ```
     #[inline]
     fn ct_lt(&self, other: &Self) -> Choice {
-        !self.ct_gt(other) & !self.ct_eq(other)
+        let gt = self.ct_gt(other).0;
+        let eq = self.ct_eq(other).0;
+        Choice::from_canonical(1 ^ (gt | eq))
     }
 }
 
@@ -1021,8 +1091,14 @@ impl ConstantTimeLess for cmp::Ordering {
 }
 
 /// Wrapper type which implements an optimization barrier for all accesses.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct BlackBox<T: Copy>(T);
+
+impl<T: Copy + fmt::Debug> fmt::Debug for BlackBox<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("BlackBox").field(&black_box(self.0)).finish()
+    }
+}
 
 impl<T: Copy> BlackBox<T> {
     /// Constructs a new instance of `BlackBox` which will wrap the specified value.
