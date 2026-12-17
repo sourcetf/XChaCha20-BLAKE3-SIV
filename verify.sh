@@ -420,11 +420,17 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   cargo fmt --manifest-path fuzz/Cargo.toml -- --check
   # build.rs carries the manifest-parser regressions (aliases, dotted keys,
   # quoted/spaced headers, literal and multi-line strings); cargo builds it as a
-  # build script without `#[cfg(test)]`, so run its unit tests directly.
-  build_rs_tests="$(mktemp "${TMPDIR:-/tmp}/xsiv_build_rs_tests.XXXXXX")"
-  rustc --edition 2021 --test build.rs -o "$build_rs_tests"
-  "$build_rs_tests"
-  rm -f "$build_rs_tests"
+  # build script without `#[cfg(test)]`, so run its unit tests directly. Probe
+  # the toolchain first so a stub or missing rustc is a recorded skip, not a
+  # shell abort before the stage's own skip/verdict logic (gate_selftest.sh).
+  if rustc --version >/dev/null 2>&1; then
+    build_rs_tests="$(mktemp "${TMPDIR:-/tmp}/xsiv_build_rs_tests.XXXXXX")"
+    rustc --edition 2021 --test build.rs -o "$build_rs_tests"
+    "$build_rs_tests"
+    rm -f "$build_rs_tests"
+  else
+    skip "build.rs manifest parser tests" "rustc is not available; build.rs unit tests did not run."
+  fi
   cargo clippy --locked --all-targets -- -D warnings
   # The `rng` feature adds a public module and a dependency; lint it too, or a
   # warning there would only surface once someone enabled the feature.
