@@ -1,0 +1,55 @@
+[package]
+name = "subtle"
+version = "2.6.1"
+edition = "2018"
+authors = [
+    "Isis Lovecruft <isis@patternsinthevoid.net>",
+    "Henry de Valence <hdevalence@hdevalence.ca>",
+]
+autotests = false
+description = "Pure-Rust traits and utilities for constant-time cryptographic implementations."
+readme = "README.md"
+license = "BSD-3-Clause"
+documentation = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV/blob/main/subtle/PATCHES.md"
+repository = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV"
+keywords = [
+    "cryptography",
+    "crypto",
+    "constant-time",
+    "utilities",
+]
+categories = [
+    "cryptography",
+    "no-std",
+]
+# Patched fork distributed only as source with the parent repository. Publishing
+# it under upstream's name and version would present local fixes as pristine
+# `subtle 2.6.1`.
+publish = false
+rust-version = "1.85"
+
+[lib]
+name = "subtle"
+path = "src/lib.rs"
+
+[[test]]
+name = "mod"
+path = "tests/mod.rs"
+
+[dev-dependencies]
+rand = "0.8"
+
+[features]
+const-generics = []
+# Selects `core::hint::black_box` as the optimization barrier instead of the
+# out-of-line volatile read. Both paths now also carry the per-iteration
+# accumulator barrier in `[T]::ct_eq` and canonicalize `Choice::from` inputs.
+core_hint_black_box = []
+default = [
+    "std",
+    "i128",
+]
+i128 = []
+# Retained for feature compatibility with upstream; does nothing.
+nightly = []
+std = []

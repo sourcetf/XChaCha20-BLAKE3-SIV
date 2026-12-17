@@ -23,10 +23,12 @@ libfuzzer-sys = "0.4"
 version = "0.1.0"
 path = ".."
 
-# The parent uses the maintained BLAKE3 fork under `../blake3` as a direct path
-# dependency. No `[patch]` is needed here: that dependency resolves from the
-# parent's manifest, so the fuzz targets exercise the same fork the library does.
-# `cargo tree --manifest-path fuzz/Cargo.toml -i blake3` must show the path package.
+# The parent uses the maintained BLAKE3 and subtle forks under `../blake3` and
+# `../subtle` as direct path dependencies. No `[patch]` is needed here: those
+# dependencies resolve from the parent's manifest (the fuzz workspace has no dev
+# edge to crates.io `subtle`), so the fuzz targets exercise the same forks the
+# library does. `cargo tree --manifest-path fuzz/Cargo.toml -i blake3` and
+# `... -i subtle` must show the path packages.
 
 [[bin]]
 name = "roundtrip"

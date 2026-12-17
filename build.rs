@@ -1,24 +1,30 @@
-//! Refuse to be packaged as a crates.io-style `.crate`, or to be built against a
-//! `blake3` dependency edge that no longer points at the vendored tree.
+//! Refuse to be packaged as a crates.io-style `.crate`, or to be built against
+//! a `blake3` or `subtle` dependency edge that no longer points at its vendored
+//! tree.
 //!
 //! `publish = false` stops `cargo publish`, but `cargo package` rewrites the
-//! `blake3 = { version = ..., path = "blake3" }` dependency to a registry
-//! requirement. The resulting package would silently build against unpatched
-//! crates.io BLAKE3, so this build script requires the vendored tree itself: a
-//! normative path in the manifest is not a dependency edge, and a comment or a
-//! reformatted `path  =  "blake3"` can satisfy a substring check without the
-//! vendored code being present.
+//! `blake3 = { version = ..., path = "blake3" }` and
+//! `subtle = { version = ..., path = "subtle" }` dependencies to registry
+//! requirements. The resulting package would silently build against unpatched
+//! crates.io BLAKE3 and subtle, so this build script requires both vendored trees
+//! themselves: a normative path in the manifest is not a dependency edge, and a
+//! comment or a reformatted `path  =  "blake3"` can satisfy a substring check
+//! without the vendored code being present.
 //!
-//! Two checks, because they fail on different mutations and the *combination* is what
-//! covers the case that was measured:
+//! Two checks per fork, because they fail on different mutations and the
+//! *combination* is what covers the case that was measured:
 //!
-//! * `blake3/Cargo.toml` must exist. `cargo package` strips the path dependency and does
-//!   not ship `blake3/`, so an extracted `.crate` fails here.
-//! * each `blake3` entry in a dependency section of this manifest must carry
-//!   `path = "blake3"`. Existence alone does not cover a manifest edit that drops the
-//!   `path` key while leaving the directory in place -- measured: `cargo build --offline`
-//!   succeeds against crates.io BLAKE3 1.8.7 and only the `blake3_fork_equivalence` tests
-//!   notice, which a run selecting other targets would miss.
+//! * `blake3/Cargo.toml` and `subtle/Cargo.toml` must exist. `cargo package`
+//!   strips the path dependency and does not ship either directory, so an
+//!   extracted `.crate` fails here.
+//! * each `blake3`/`subtle` entry in a dependency or `[patch.crates-io]` section
+//!   of this manifest must carry a matching `path`. Existence alone does not
+//!   cover a manifest edit that drops the `path` key while leaving the directory
+//!   in place -- measured: `cargo build --offline` succeeds against crates.io
+//!   BLAKE3 1.8.7 and only the `blake3_fork_equivalence` tests notice, which a
+//!   run selecting other targets would miss. For `subtle`, dropping
+//!   `[patch.crates-io]` would resolve the dev graph's `universal-hash -> subtle`
+//!   edge from crates.io instead of the fork.
 //!
 //! The second check parses the manifest rather than substring-matching it -- comments are
 //! stripped, *including trailing ones* (which is what `# path = "blake3"` on a dependency
@@ -27,10 +33,16 @@
 //!
 //! `cargo package --no-verify` writes the archive without running this script.
 //! Nothing can prevent that locally; such an archive is untrusted, is never
-//! published or attached by CI, and does not contain the vendored fix set.
+//! published or attached by CI, and does not contain the vendored fix sets.
 
 use std::env;
 use std::path::PathBuf;
+
+/// `(dependency name, vendored directory, upstream version label, patch ledger)`.
+const VENDORED_FORKS: [(&str, &str, &str, &str); 2] = [
+    ("blake3", "blake3", "BLAKE3 1.8.7", "blake3/PATCHES.md"),
+    ("subtle", "subtle", "subtle 2.6.1", "subtle/PATCHES.md"),
+];
 
 fn main() {
     // Read the manifest directory at *run* time, not through `env!`: cargo may reuse a
@@ -48,30 +60,37 @@ fn main() {
              patches before using this tree."
         );
     }
-    // The vendored fork's own manifest, checked by existence rather than by a substring of
-    // the parent manifest: `cargo package` strips the path dependency and does not ship
-    // `blake3/`, so an extracted `.crate` fails here; the git checkout has it and passes.
-    if !manifest_dir.join("blake3/Cargo.toml").exists() {
-        panic!(
-            "this crate is source-only and requires the vendored `blake3/` tree; \
-             `cargo package` would rewrite the path dependency to unpatched crates.io \
-             BLAKE3. Use the git checkout (or a repository archive) instead."
-        );
+    // Each vendored fork's own manifest, checked by existence rather than by a substring
+    // of the parent manifest: `cargo package` strips the path dependency and does not ship
+    // the directory, so an extracted `.crate` fails here; the git checkout has it and passes.
+    for (_, dir, upstream, _) in VENDORED_FORKS {
+        if !manifest_dir.join(dir).join("Cargo.toml").exists() {
+            panic!(
+                "this crate is source-only and requires the vendored `{dir}/` tree; \
+                 `cargo package` would rewrite the path dependency to unpatched crates.io \
+                 {upstream}. Use the git checkout (or a repository archive) instead."
+            );
+        }
     }
-    // The dependency edge itself. `cargo package` is caught by the existence check above;
-    // this catches a source-tree manifest whose `path` key was dropped, which would compile
-    // and resolve crates.io BLAKE3 while `blake3/` sits unused beside it.
+    // The dependency edges themselves. `cargo package` is caught by the existence check
+    // above; this catches a source-tree manifest whose `path` key was dropped, which would
+    // compile and resolve crates.io crates while the vendored trees sit unused beside it.
     let manifest = std::fs::read_to_string(manifest_dir.join("Cargo.toml"))
         .expect("the parent manifest must be readable");
-    check_blake3_is_a_path_dependency(&manifest);
+    for (name, dir, upstream, ledger) in VENDORED_FORKS {
+        check_is_a_path_dependency(&manifest, name, dir, upstream, ledger);
+    }
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=blake3/Cargo.toml");
+    println!("cargo:rerun-if-changed=subtle/Cargo.toml");
+    println!("cargo:rerun-if-changed=build.rs");
 }
 
-/// Every `blake3` entry in a dependency section of `manifest` must read `path = "blake3"`.
+/// Every `name` entry in a dependency or `[patch.crates-io]` section of `manifest` must
+/// read `path = "dir"`.
 ///
 /// Panics otherwise, so a build fails rather than silently linking unpatched registry
-/// BLAKE3. Mirrors `the_vendored_fork_is_wired_in_by_path` in
+/// crates. Mirrors `the_vendored_fork_is_wired_in_by_path` in
 /// `tests/blake3_fork_equivalence.rs`, which asserts the same property from the test side;
 /// the duplication is deliberate -- the test needs a test run to fire, and this fires on the
 /// first `cargo build`.
@@ -84,30 +103,39 @@ fn main() {
 /// is not a security hole -- it fails the build -- but "the manifest must be written one
 /// specific way" is not what this check is for, and the earlier fix for
 /// `[dependencies."blake3"]` was the same class.
-fn path_is_the_vendored_fork(value: &str) -> bool {
+fn path_is_the_vendored_fork(value: &str, fork_dir: &str) -> bool {
     let mut v = unquote(value.trim());
     // Every leading `./`, not one: `././blake3` is the same path to cargo (measured; the
     // first version stripped a single prefix and refused it).
     while let Some(rest) = v.strip_prefix("./") {
         v = rest;
     }
-    v.trim_end_matches('/') == "blake3"
+    v.trim_end_matches('/') == fork_dir
 }
 
 /// A sentence appended when the entry inherits its `path` from a workspace table this check
 /// cannot see, so the failure names the real problem instead of a missing key that is not
 /// missing in the manifest being read.
-fn workspace_hint(value: &str) -> &'static str {
+fn workspace_hint(value: &str, fork_dir: &str) -> String {
     let normalized: String = value.chars().filter(|c| !c.is_whitespace()).collect();
     if normalized.contains("workspace=true") {
-        " (`workspace = true` moves the edge into a `[workspace.dependencies]` table outside \
-         this manifest, which this check cannot read; keep `path = \"blake3\"` here.)"
+        format!(
+            " (`workspace = true` moves the edge into a `[workspace.dependencies]` table \
+             outside this manifest, which this check cannot read; keep `path = \"{fork_dir}\"` \
+             here.)"
+        )
     } else {
-        ""
+        String::new()
     }
 }
 
-fn check_blake3_is_a_path_dependency(manifest: &str) {
+fn check_is_a_path_dependency(
+    manifest: &str,
+    crate_name: &str,
+    fork_dir: &str,
+    upstream: &str,
+    ledger: &str,
+) {
     let mut section = String::new();
     let mut checked = 0usize;
     // A `key = value` entry, with continuation lines while an inline table is open.
@@ -115,19 +143,19 @@ fn check_blake3_is_a_path_dependency(manifest: &str) {
     let mut depth = 0i32;
 
     let finish = |section: &str, key: &str, value: &str, checked: &mut usize| {
-        if unquote(key) == "blake3" && is_dependency_section(section) {
+        if unquote(key) == crate_name && is_dependency_section(section) {
             *checked += 1;
             if !inline_value(value, "path")
                 .as_deref()
-                .is_some_and(path_is_the_vendored_fork)
+                .is_some_and(|p| path_is_the_vendored_fork(p, fork_dir))
             {
                 panic!(
-                    "the `blake3` entry in [{section}] does not carry a `path` pointing at \
-                     the vendored fork (it is `{value}`). Without the path edge the build \
-                     resolves crates.io BLAKE3 1.8.7 and none of the fixes in blake3/PATCHES.md \
-                     are present. Restore the `path` key (see the distribution policy in \
+                    "the `{crate_name}` entry in [{section}] does not carry a `path` pointing \
+                     at the vendored fork (it is `{value}`). Without the path edge the build \
+                     resolves crates.io {upstream} and none of the fixes in {ledger} are \
+                     present. Restore the `path` key (see the distribution policy in \
                      PATCHES.md).{}",
-                    workspace_hint(value)
+                    workspace_hint(value, fork_dir)
                 );
             }
         }
@@ -142,14 +170,17 @@ fn check_blake3_is_a_path_dependency(manifest: &str) {
     let mut table_depth = 0i32;
     let finalize_table = |table_dep: &mut Option<(String, Option<String>)>, checked: &mut usize| {
         if let Some((krate, path)) = table_dep.take() {
-            if krate == "blake3" {
+            if krate == crate_name {
                 *checked += 1;
-                if !path.as_deref().is_some_and(path_is_the_vendored_fork) {
+                if !path
+                    .as_deref()
+                    .is_some_and(|p| path_is_the_vendored_fork(p, fork_dir))
+                {
                     panic!(
-                        "the `blake3` dependency table `[*.{krate}]` does not carry a `path` \
-                         pointing at the vendored fork (path is {path:?}). Without the path \
-                         edge the build resolves crates.io BLAKE3 1.8.7 and none of the fixes \
-                         in blake3/PATCHES.md are present. Restore the `path` key (see the \
+                        "the `{crate_name}` dependency table `[*.{krate}]` does not carry a \
+                         `path` pointing at the vendored fork (path is {path:?}). Without the \
+                         path edge the build resolves crates.io {upstream} and none of the \
+                         fixes in {ledger} are present. Restore the `path` key (see the \
                          distribution policy in PATCHES.md)."
                     );
                 }
@@ -230,14 +261,15 @@ fn check_blake3_is_a_path_dependency(manifest: &str) {
     }
     finalize_table(&mut table_dep, &mut checked);
     if checked == 0 {
-        // `cargo` itself rejects a manifest with no `blake3` dependency at all (it is
-        // imported by `src/lib.rs`), so reaching here means the parser above stopped
+        // `cargo` itself rejects a manifest with no `{crate_name}` dependency at all (it
+        // is imported by `src/lib.rs`), so reaching here means the parser above stopped
         // recognising dependency entries -- which would make the check vacuous rather than
         // failing it. Refuse to build instead of pretending it passed.
         panic!(
-            "no `blake3` dependency entry was found in this manifest; the dependency-edge \
-             check cannot have run, so the vendored fork is unverified. This means the \
-             manifest parser in build.rs no longer matches the manifest's shape."
+            "no `{crate_name}` dependency entry was found in this manifest; the \
+             dependency-edge check cannot have run, so the vendored fork is unverified. \
+             This means the manifest parser in build.rs no longer matches the manifest's \
+             shape."
         );
     }
 }
@@ -295,6 +327,9 @@ fn strip_comment(line: &str) -> String {
 /// recognise (measured: `cargo build` linked crates.io BLAKE3). Only the three dependency
 /// kinds, bare or under `target.<cfg>` / `workspace`, are real edges.
 fn is_dependency_section(name: &str) -> bool {
+    if name == "patch.crates-io" {
+        return true;
+    }
     let (prefix, last) = match name.rsplit_once('.') {
         Some((p, l)) => (Some(p), l),
         None => (None, name),

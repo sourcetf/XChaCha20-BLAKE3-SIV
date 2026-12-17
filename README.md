@@ -164,17 +164,19 @@ Frozen does not mean finished, or standard: the format is this project's own, it
 so a consumer should pin an exact version rather than a range. A format change
 before 1.0 would be a revision bump, not a silent one.
 
-**This crate is source-only.** It is not on crates.io, and its BLAKE3 dependency is
-the maintained fork in `blake3/` (a direct path dependency), not a registry package.
-Use the repository at a `sha-<short>` tag:
+**This crate is source-only.** It is not on crates.io, and its BLAKE3 and `subtle`
+dependencies are the maintained forks in `blake3/` and `subtle/` (direct path
+dependencies, with `[patch.crates-io]` redirecting the dev graph's transitive
+`subtle` edge to the fork), not registry packages. Use the repository at a
+`sha-<short>` tag:
 
 ```toml
 xchacha20-blake3-siv = { git = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV", rev = "sha-<short>", features = ["ultra"] }
 ```
 
-The checkout carries `blake3/`, which Cargo resolves by path. Pin a `rev` rather than
-letting a branch float: the release job cuts a `sha-<short>` tag on every green push
-to `main`, so there is always a stable revision to name.
+The checkout carries `blake3/` and `subtle/`, which Cargo resolves by path. Pin a `rev`
+rather than letting a branch float: the release job cuts a `sha-<short>` tag on every
+green push to `main`, so there is always a stable revision to name.
 
 ## Properties
 
@@ -197,7 +199,9 @@ to `main`, so there is always a stable revision to name.
   file claimed `2^260` for a while and that was wrong — see
   "Security level" below, which also separates this *target* bound from the tag's `2^128`
   *collision* bound.
-- **Constant-time** — the tag is compared with `subtle::ConstantTimeEq`;
+- **Constant-time** — the tag is compared with the vendored fork's
+  `subtle::ConstantTimeEq` (see "Vendored subtle" below: `Choice::from` normalizes
+  any byte in release builds and the slice accumulator is barred every iteration);
   `Plaintext` compares in constant time too. Decryption is decrypt-then-verify
   (SIV requires the plaintext to recompute the tag), and the unverified
   plaintext is wiped, never returned. These are release-build properties: debug
@@ -723,7 +727,7 @@ xchacha20-blake3-siv = { git = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV
 ```
 
 (Source-only distribution: depend on the repository at a pinned `sha-<short>` tag;
-the checkout carries the maintained `blake3/` fork.)
+the checkout carries the maintained `blake3/` and `subtle/` forks.)
 
 `ultra` includes `rng`, which pulls in `getrandom` and therefore needs an OS entropy
 source. It **does not build on bare-metal `no_std` targets** (e.g. `--features ultra
@@ -1346,12 +1350,45 @@ the C intrinsics and assembly in CI. The C API therefore has neither the 2/4-wid
 over-read nor the D-03 ABI hazard; see `blake3/PATCHES.md`.
 
 The parent depends on this directory **directly by path**: there is no
-`[patch.crates-io]` and no crates.io `blake3` dependency in either the library,
-the tests, or the fuzz workspace. The package is `publish = false` and distributed as
-source; a git checkout (or the repository tarball) carries `blake3/` with it. Consumers
-must not substitute a registry `blake3`; doing so removes the fixes above. The git tag
-is the supported source distribution; the CI release bundles are binaries built from
-that tree, and no `.crate` is produced or attached.
+`[patch.crates-io]` entry for `blake3` and no crates.io `blake3` dependency in either
+the library, the tests, or the fuzz workspace. The package is `publish = false` and
+distributed as source; a git checkout (or the repository tarball) carries `blake3/`
+with it. Consumers must not substitute a registry `blake3`; doing so removes the
+fixes above. The git tag is the supported source distribution; the CI release
+bundles are binaries built from that tree, and no `.crate` is produced or attached.
+
+## Vendored subtle (security fixes)
+
+`subtle/` is the released **`subtle 2.6.1`** source, vendored for two defects in
+the shipped constant-time primitive library; `subtle/PATCHES.md` has the full
+ledger and negative controls:
+
+- **Upstream #155 (soundness/UB).** `Choice`'s 0/1 invariant was enforced only by
+  `debug_assert!`; in release builds `Choice::from(x)` accepted any `u8` through
+  the barrier, so safe code could build `Choice(2)` and
+  `ConditionallySelectable` returned a bit mixture of both operands (measured
+  `u8::conditional_select(1, 2, Choice::from(2)) == 3`); for `Ordering` the cast
+  back from `i8` materialized an invalid enum discriminant. The fork normalizes
+  every `u8` branchlessly (`(x | x.wrapping_neg()) >> 7`) before the optimization
+  barrier in debug and release builds, while internal canonical constructions keep
+  the single upstream barrier.
+- **Upstream #156 (constant-time hardening).** `impl ConstantTimeEq for [T]`
+  accumulated `x &= per-element-choice`; the optimizer is allowed to observe
+  that once `x == 0` a bitwise AND can never make it nonzero again and may emit a
+  secret-dependent early exit. The fork passes the accumulator through the
+  optimization barrier every iteration, and `core_hint_black_box` selects
+  `core::hint::black_box` as that barrier (the parent enables the feature).
+- **Wiring.** Direct path edges in `[dependencies]` and `[dev-dependencies]`, plus
+  `[patch.crates-io] subtle = { path = "subtle" }` so the dev graph's
+  `chacha20poly1305 -> universal-hash -> subtle` edge resolves the fork rather than
+  crates.io. `build.rs` and `tests/blake3_fork_equivalence.rs` fail the build/test
+  if any edge loses its path, if `[patch.crates-io]` disappears, or if the fork
+  manifest stops declaring `publish = false`.
+
+The parent keeps the structural guard in `tests/security.rs` that forbids
+`conditional_select`/`ConditionallySelectable`/`CtOption` in its own sources and
+pins every `Choice::from` there to a literal `0`/`1`; the fork fixes make that
+defense in depth, not the sole barrier.
 
 ## Layout
 
@@ -1365,6 +1402,9 @@ src/v06.rs                  the opt-in `v06` one-block seed-bound RFC candidate 
 blake3/                     vendored BLAKE3 1.8.7 with the D-01/D-02/D-04/D-05/D-06/V-03
                             fixes, an opaque (feature-checked) Platform API, and the
                             vendored reference implementation/vectors for its own suite
+subtle/                     vendored subtle 2.6.1 with the Choice::from normalization
+                            (upstream #155) and per-iteration ct_eq accumulator barrier
+                            (upstream #156)
 tests/                      differential vectors and their replay
 tools/ref_impl.py           independent Python reference implementation
 tools/gen_test_vectors.py   fixture generator for the differential vectors

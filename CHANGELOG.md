@@ -8,6 +8,81 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Proactive dependency audit: vendored `subtle` fork (upstream #155 and #156)
+
+The dependency closure was audited proactively rather than waiting for upstream
+syncs, recursively across the root runtime/build graph, the dev graph, the fuzz
+graph and the vendored BLAKE3 fork. Every runtime direct dependency is at its
+current crates.io release (`arrayvec 0.7.9`, `cc 1.14.0`, `cfg-if 1.0.5`,
+`constant_time_eq 0.6.2`, `cpufeatures 0.3.2`, `getrandom 0.4.4`,
+`rustversion 1.0.23`, `subtle 2.6.1`, `zeroize 1.9.2`) and the open issues /
+recent fixes for each were read against the surfaces this crate and its fork
+use: no applicable defect was found in `constant_time_eq` (its x86/ARM inline-asm
+BARRIER path is the one taken on all shipped targets; issue #12 is its
+documented `black_box` fallback), `zeroize` (#1616 short-`String` performance and
+#653 `Option` are in surfaces not used), `getrandom`, `arrayvec`, `cpufeatures`
+(#1598 `vpclmulqdq` is not a feature queried anywhere in the graphs) or `cc`.
+Dev dependencies behind latest are intentional (reference/benchmark-only under
+the MSRV, or next-major APIs). `blake3` remains the previously documented fork.
+
+`subtle` is in the shipped closure and had two concrete defects, so it is now
+vendored as `subtle/` with a patch ledger (`subtle/PATCHES.md`):
+
+* **Upstream #155 (soundness/UB):** `Choice`'s 0/1 invariant was enforced only by
+  a `debug_assert!`. In release builds `Choice::from(x)` stored any `u8` through
+  the barrier, so safe code could build a non-boolean `Choice`;
+  `u8::conditional_select(1, 2, Choice::from(2))` returned `3` (measured) and
+  `Ordering::conditional_select` cast an invalid enum discriminant back to
+  `Ordering`. `Choice::from` now branchlessly normalizes any nonzero byte to 1
+  (`(x | x.wrapping_neg()) >> 7`) before the barrier in every build. Internal
+  canonical paths use a private `from_canonical` that keeps the single upstream
+  barrier, and `BitAnd`/`BitOr`/`BitXor`/`Not` and
+  `ConditionallySelectable for Choice` route through it, so every safe
+  constructor preserves 0/1.
+* **Upstream #156 (timing hardening):** the `[T]::ct_eq` slice loop accumulated
+  `x &= ai.ct_eq(bi).unwrap_u8()` with no barrier on the accumulator; the
+  optimizer may use the fact that `x & y` cannot become nonzero after `x == 0`
+  to emit a secret-dependent early exit. The accumulator now passes through the
+  barrier every iteration (`x = black_box(x & ...)`) and is finalized with
+  `Choice::from_canonical`. The parent already enabled the
+  `core_hint_black_box` feature; that path now names a `black_box` wrapper over
+  `core::hint::black_box`. Upstream PR #147's extra `#[inline(never)] const fn`
+  wrapper was evaluated and not adopted: `core::hint::black_box` is the stronger
+  barrier and the direct call avoids the out-of-line stack traffic.
+* **Wiring and guards:** `[dependencies]` and `[dev-dependencies]` carry direct
+  `path = "subtle"` edges and `[patch.crates-io]` redirects the dev graph's
+  `chacha20poly1305 -> universal-hash -> subtle` edge to the fork. `build.rs`
+  rejects a manifest whose `blake3`/`subtle` dependency or patch edge loses its
+  path or whose fork tree is absent; `tests/blake3_fork_equivalence.rs` checks
+  both forks through `cargo metadata`, the manifest parser (including
+  `[patch.crates-io]`) and `publish = false`, plus a runtime regression for
+  `Choice::from(2)` and slice `ct_eq`; `subtle/` is excluded from the root
+  workspace, has its own committed `Cargo.lock`, and is audited/denied/formatted
+  in `ci.yml`, `deep.yml`, `verify.sh` and the mutator/cache/ctgrind copy lists.
+  `tests/security.rs`'s structural `Choice` guard is unchanged and remains as
+  defense in depth, with its rationale updated to the fixed fork.
+
+Validation on the NAT host: `subtle`'s own suite 32/32 plus 7 doctests in debug
+and in release with `core_hint_black_box`; root
+`cargo test --locked --release --all-features` green (all 21 test binaries and
+the doc-tests, including `blake3_fork_equivalence` 12/12 and `security` 48/48);
+root clippy (`-D warnings`, default and `--all-features`) clean; fmt clean
+including both forks and the fuzz crate; `cargo doc --no-deps --all-features`
+with `-D warnings` clean; `cargo deny --locked check` and
+`cargo audit --deny warnings` clean on all four graphs (root with 85 packages,
+`fuzz/` 19, `blake3/` 67, `subtle/` 15) with the advisory cache offline;
+`tools/ctgrind.sh --no-selftest` clean (exit 0, 147 outside-crate startup
+reports ignored and no crate-frame report) in the default,
+`--no-default-features` and `--features ultra` configurations;
+`tools/stack_residue.sh` PASS in the default and `--ultra` configurations; and
+the fork wiring tests in `tests/blake3_fork_equivalence.rs` pass with
+`cargo metadata --locked --offline`. Performance: callgrind on the
+10,000-iteration 64-byte `examples/profile_probe` moves 589,534,245 ->
+594,884,862 instructions (+0.91%) for the per-iteration accumulator barrier.
+Wall-clock runs of the same probe on the NAT host were noise-dominated (values
+for the same binary ranged ~5.4-9.7 us/message), so they do not resolve a <1%
+difference; the instruction count is the stable measurement.
+
 ### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
 
 Small-message fixed costs were profiled and attacked at the remaining hot spots without

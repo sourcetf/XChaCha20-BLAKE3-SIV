@@ -34,13 +34,13 @@ trap 'rm -rf "$WORK"' EXIT
 copy_tree() {
   local dest="$1"
   mkdir -p "$dest"
-  cp -r src tests tools blake3 Cargo.toml Cargo.lock build.rs benches "$dest/"
+  cp -r src tests tools blake3 subtle Cargo.toml Cargo.lock build.rs benches "$dest/"
   # The vendored fork can carry its own `target/` from a local
   # `cargo test --manifest-path blake3/Cargo.toml` (463 MiB on this host); copying it into
   # every row's tree is pure ballast and filled the /tmp tmpfs once four rows ran
   # (measured: "No space left on device" mid-copy, which read as an unbuildable mutated
   # tree). The rows rebuild what they need.
-  rm -rf "$dest/blake3/target"
+  rm -rf "$dest/blake3/target" "$dest/subtle/target"
 }
 
 # 1. Secret-dependent comparison in both decrypt paths. `ctgrind` must report it.

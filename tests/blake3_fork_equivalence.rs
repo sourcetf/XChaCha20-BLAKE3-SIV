@@ -507,35 +507,23 @@ fn the_vendored_fork_is_wired_in_by_path() {
         String::from_utf8_lossy(&metadata.stderr)
     );
     let json = String::from_utf8(metadata.stdout).expect("metadata is UTF-8");
-    // A dependency object is `{"name":"blake3","source":…}`. The vendored fork is excluded
+    // A dependency object is `{"name":"blake3","source":…}`. A vendored fork is excluded
     // from the workspace, so a *package* object for it (`"name":"blake3","version"`) does
     // not appear under `--no-deps` at all: every match below is one of this crate's own
     // edges, and there are exactly two of them (normal + dev).
-    let mut blake3_sources: Vec<String> = Vec::new();
-    for part in json.split("\"name\":\"blake3\",\"source\":").skip(1) {
-        let value = part.trim_start();
-        if value.starts_with("null") {
-            blake3_sources.push("<path>".to_string());
-        } else {
-            let end = value.find(',').unwrap_or(value.len());
-            blake3_sources.push(value[..end].trim().trim_matches('"').to_string());
+    fn dependency_sources(json: &str, name: &str) -> Vec<String> {
+        let needle = format!("\"name\":\"{name}\",\"source\":");
+        let mut sources = Vec::new();
+        for part in json.split(&needle).skip(1) {
+            let value = part.trim_start();
+            if value.starts_with("null") {
+                sources.push("<path>".to_string());
+            } else {
+                let end = value.find(',').unwrap_or(value.len());
+                sources.push(value[..end].trim().trim_matches('"').to_string());
+            }
         }
-    }
-    assert_eq!(
-        blake3_sources.len(),
-        2,
-        "`cargo metadata` reported {} `blake3` edge(s) ({blake3_sources:?}), expected the two \
-         this workspace declares (normal + dev). The fork is excluded from the workspace, so \
-         a *registry* `blake3` pulled in by some other package cannot be what is counted here.",
-        blake3_sources.len()
-    );
-    for src in &blake3_sources {
-        assert_eq!(
-            src, "<path>",
-            "`cargo metadata` resolves `blake3` from {src}, not from the vendored path: the \
-             build would link unpatched crates.io BLAKE3 1.8.7 and every fix in \
-             `blake3/PATCHES.md` would be silently absent. Restore `path = \"blake3\"`."
-        );
+        sources
     }
 
     // Secondary, and cheap: the manifest text, with whole-line comments skipped. It is
@@ -552,47 +540,86 @@ fn the_vendored_fork_is_wired_in_by_path() {
     let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
         .expect("the parent manifest must be readable");
     let entries = dependency_entries(&manifest);
-    let blake3: Vec<&(String, String, String)> = entries
-        .iter()
-        .filter(|(_, key, _)| key == "blake3")
-        .collect();
-    assert_eq!(
-        blake3.len(),
-        2,
-        "expected exactly two `blake3` dependency entries (normal + dev); found {}. All \
-         entries: {entries:?}",
-        blake3.len()
-    );
-    for (section, _, value) in &blake3 {
+
+    for (name, expected_edges, upstream) in [
+        ("blake3", 2usize, "BLAKE3 1.8.7"),
+        ("subtle", 3usize, "subtle 2.6.1"),
+    ] {
+        let sources = dependency_sources(&json, name);
         assert_eq!(
-            inline_value(value, "path").as_deref(),
-            Some("blake3"),
-            "the `blake3` entry in [{section}] is missing `path = \"blake3\"` (value: \
-             `{value}`). Without it the build resolves crates.io BLAKE3 1.8.7 and every fix \
-             in `blake3/PATCHES.md` is silently absent."
+            sources.len(),
+            expected_edges - usize::from(name == "subtle"),
+            "`cargo metadata` reported {} `{name}` edge(s) ({sources:?}), expected the two \
+             this workspace declares directly (normal + dev). The fork is excluded from the \
+             workspace, so a *registry* `{name}` pulled in by some other package cannot be \
+             what is counted here.",
+            sources.len()
+        );
+        for src in &sources {
+            assert_eq!(
+                src, "<path>",
+                "`cargo metadata` resolves `{name}` from {src}, not from the vendored path: \
+                 the build would link unpatched crates.io {upstream} and every fix in \
+                 `{name}/PATCHES.md` would be silently absent. Restore `path = \"{name}\"`."
+            );
+        }
+
+        let matching: Vec<&(String, String, String)> =
+            entries.iter().filter(|(_, key, _)| key == name).collect();
+        assert_eq!(
+            matching.len(),
+            expected_edges,
+            "expected exactly {expected_edges} `{name}` dependency entries (normal + dev{}\
+             ); found {}. All entries: {entries:?}",
+            if name == "subtle" {
+                " + [patch.crates-io]"
+            } else {
+                ""
+            },
+            matching.len()
+        );
+        if name == "subtle" {
+            assert!(
+                matching
+                    .iter()
+                    .any(|(section, _, _)| section == "patch.crates-io"),
+                "the `subtle` fork needs a `[patch.crates-io]` edge so transitive dev \
+                 consumers (`chacha20poly1305 -> universal-hash`) resolve the fork rather \
+                 than crates.io subtle 2.6.1; entries: {matching:?}"
+            );
+        }
+        for (section, _, value) in &matching {
+            assert_eq!(
+                inline_value(value, "path").as_deref(),
+                Some(name),
+                "the `{name}` entry in [{section}] is missing `path = \"{name}\"` (value: \
+                 `{value}`). Without it the build resolves crates.io {upstream} and every \
+                 fix in `{name}/PATCHES.md` is silently absent."
+            );
+        }
+
+        // `publish = false` on the fork, matched as a *key* rather than as a substring: the
+        // previous `contains("publish = false")` was satisfied by `# publish = false`.
+        let fork_manifest = std::fs::read_to_string(root.join(name).join("Cargo.toml"))
+            .expect("the vendored fork manifest must be readable");
+        let publishable = fork_manifest
+            .lines()
+            .map(strip_toml_comment)
+            .map(|l| l.trim().to_string())
+            .find_map(|l| {
+                l.strip_prefix("publish")?
+                    .split_once('=')
+                    .map(|(_, v)| v.trim().to_string())
+            });
+        assert_eq!(
+            publishable.as_deref(),
+            Some("false"),
+            "the vendored `{name}` fork must declare `publish = false` as a key (found \
+             {publishable:?}); a release of this patched tree could otherwise be published \
+             under upstream's name and version. A commented-out `# publish = false` does not \
+             count."
         );
     }
-
-    // `publish = false` on the fork, matched as a *key* rather than as a substring: the
-    // previous `contains("publish = false")` was satisfied by `# publish = false`.
-    let fork_manifest = std::fs::read_to_string(root.join("blake3/Cargo.toml"))
-        .expect("the vendored fork manifest must be readable");
-    let publishable = fork_manifest
-        .lines()
-        .map(strip_toml_comment)
-        .map(|l| l.trim().to_string())
-        .find_map(|l| {
-            l.strip_prefix("publish")?
-                .split_once('=')
-                .map(|(_, v)| v.trim().to_string())
-        });
-    assert_eq!(
-        publishable.as_deref(),
-        Some("false"),
-        "the vendored fork must declare `publish = false` as a key (found {publishable:?}); a \
-         release of this patched tree could otherwise be published under upstream's name and \
-         version. A commented-out `# publish = false` does not count."
-    );
 }
 
 /// Remove a TOML comment (an unquoted `#` to end of line), leaving quoted strings alone.
@@ -646,6 +673,9 @@ fn dependency_entries(manifest: &str) -> Vec<(String, String, String)> {
     // `[package.metadata.<any>.dependencies]`, where a decoy satisfied this parser while
     // the real edge was a registry dependency.
     fn is_dependency_section(name: &str) -> bool {
+        if name == "patch.crates-io" {
+            return true;
+        }
         let (prefix, last) = match name.rsplit_once('.') {
             Some((p, l)) => (Some(p), l),
             None => (None, name),
@@ -842,4 +872,55 @@ fn inline_value(table: &str, key: &str) -> Option<String> {
         from = at + key.len();
     }
     None
+}
+
+/// The root tests link the vendored `subtle/` fork (the path edge plus
+/// `[patch.crates-io]`), so these assertions fail if the fork is not the crate
+/// under test. They exercise the two upstream fixes directly: #155's invalid
+/// `Ordering` discriminant from a non-boolean `Choice`, and #156's slice
+/// accumulation (behaviorally; the timing property is guarded by the fork's
+/// own code and the ctgrind suite).
+#[test]
+fn vendored_subtle_normalizes_choice_from_and_compares_slices() {
+    use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+
+    for byte in 0u8..=255 {
+        assert_eq!(Choice::from(byte).unwrap_u8(), u8::from(byte != 0));
+    }
+    let noncanonical = Choice::from(2);
+    assert_eq!(u8::conditional_select(&7, &9, noncanonical), 9);
+    assert_eq!(
+        core::cmp::Ordering::conditional_select(
+            &core::cmp::Ordering::Less,
+            &core::cmp::Ordering::Greater,
+            noncanonical
+        ),
+        core::cmp::Ordering::Greater
+    );
+    let base: [u8; 65] = core::array::from_fn(|i| (i as u8).wrapping_mul(37));
+    assert_eq!(base.ct_eq(&base).unwrap_u8(), 1);
+    let mut other = base;
+    other[64] ^= 1;
+    assert_eq!(base.ct_eq(&other).unwrap_u8(), 0);
+}
+
+/// `dependency_entries` must read `[patch.crates-io]` and still ignore metadata
+/// decoy dependency tables; the real-manifest assertion above relies on both.
+#[test]
+fn dependency_entries_reads_patch_crates_io_and_only_real_sections() {
+    let manifest = "\
+[patch.crates-io]
+subtle = { path = \"subtle\" }
+
+[package.metadata.note.dependencies]
+subtle = { path = \"subtle\" }
+";
+    let entries = dependency_entries(manifest);
+    assert_eq!(entries.len(), 1, "entries: {entries:?}");
+    assert_eq!(entries[0].0, "patch.crates-io");
+    assert_eq!(entries[0].1, "subtle");
+    assert_eq!(
+        inline_value(&entries[0].2, "path").as_deref(),
+        Some("subtle")
+    );
 }

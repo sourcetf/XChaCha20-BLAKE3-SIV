@@ -19,11 +19,14 @@ categories = ["cryptography", "no-std"]
 publish = false
 
 [dependencies]
-# subtle provides constant-time comparison. `core_hint_black_box` switches
-# `Choice::from`'s optimization barrier from an out-of-line volatile-read call to
-# `core::hint::black_box`; the constant-time contract and API are unchanged, and
-# tools/ctgrind.sh stays clean in all three configurations.
-subtle = { version = "2.6.1", default-features = false, features = ["core_hint_black_box"] }
+# subtle provides constant-time comparison. It is the maintained fork under
+# `subtle/` (see subtle/PATCHES.md): `Choice::from` normalizes any nonzero byte
+# to 1 in release builds as well (upstream #155), `[T]::ct_eq` hides its
+# accumulator after every iteration (upstream #156), and `core_hint_black_box`
+# selects `core::hint::black_box` as the optimization barrier. `[patch.crates-io]`
+# below redirects the dev-only transitive `universal-hash -> subtle` edge to the
+# same fork so no crates.io subtle enters the graph.
+subtle = { version = "2.6.1", path = "subtle", default-features = false, features = ["core_hint_black_box"] }
 
 # Optional OS randomness for `generate_key` / `generate_nonce`.  Off by default
 # so `no_std` users and users who supply their own entropy source pay nothing
@@ -167,7 +170,7 @@ blake3 = { version = "1.8.7", path = "blake3", default-features = false, feature
 # The same edge as `[dependencies]`, for the reason stated there: `tests/ctgrind.rs`
 # compares operands through `subtle::ConstantTimeEq` directly, and the second declaration is
 # pinned with the first.
-subtle = { version = "2.6.1", default-features = false, features = ["core_hint_black_box"] }
+subtle = { version = "2.6.1", path = "subtle", default-features = false, features = ["core_hint_black_box"] }
 # The vendored-BLAKE3 guard-page regression test (`hash_many` must not read past a
 # 64-byte block into a PROT_NONE page) needs `mprotect`/`mmap` on Linux.
 libc = "0.2"
@@ -331,7 +334,17 @@ strip = true
 resolver = "3"
 # `cargo-fuzz` builds its target against the nightly sanitizer runtime, with its
 # own manifest; it must not be part of this workspace or the two disagree about
-# who owns the profile. `blake3` is a direct path dependency on the maintained fork;
-# keeping it out of this workspace lets its own manifest/toolchain and guard-page
-# example run with `--manifest-path blake3/Cargo.toml`.
-exclude = ["fuzz", "blake3"]
+# who owns the profile. `blake3` and `subtle` are direct path dependencies on the
+# maintained forks; keeping them out of this workspace lets their own manifests,
+# toolchains and test suites run with `--manifest-path blake3/Cargo.toml` and
+# `--manifest-path subtle/Cargo.toml`.
+exclude = ["fuzz", "blake3", "subtle"]
+
+# The dev graph's `chacha20poly1305 -> universal-hash -> subtle 2.6.1` edge
+# resolves from the registry by default. Patch it to the vendored fork so tests
+# and benchmarks use the same patched constant-time primitives as the library;
+# the fuzz workspace reaches the fork through the parent's direct path edge. The
+# root `build.rs` and `tests/blake3_fork_equivalence.rs` reject a manifest without
+# this path.
+[patch.crates-io]
+subtle = { path = "subtle" }

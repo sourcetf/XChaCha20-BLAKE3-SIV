@@ -90,9 +90,10 @@ jobs:
       - name: cargo fmt
         run: |
           cargo fmt --all --check
-          # The vendored fork and the fuzz crate are excluded from the root
+          # The vendored forks and the fuzz crate are excluded from the root
           # workspace, so `--all` does not reach them.
           cargo fmt --manifest-path blake3/Cargo.toml -- --check
+          cargo fmt --manifest-path subtle/Cargo.toml -- --check
           cargo fmt --manifest-path fuzz/Cargo.toml -- --check
 
       # Both feature sets: `rng` gates a public module, so a warning there
@@ -102,10 +103,10 @@ jobs:
       - name: clippy (all features)
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-      # The source-only policy depends on two manifests staying in a shape that no
+      # The source-only policy depends on three manifests staying in a shape that no
       # registry dependency can silently replace. Check the resolved graph, not the
-      # source text: exactly one `blake3`, reached by the local path, and the parent's
-      # default feature set still includes `hardened`.
+      # source text: exactly one `blake3` and one `subtle`, each reached by the local
+      # path, and the parent's default feature set still includes `hardened`.
       - name: dependency provenance and default feature set
         run: |
           set -euo pipefail
@@ -124,24 +125,25 @@ jobs:
           fuzz = metadata("--manifest-path", "fuzz/Cargo.toml")
 
           for label, m in (("root", root), ("fuzz", fuzz)):
-              blake3 = [p for p in m["packages"] if p["name"] == "blake3"]
-              assert len(blake3) == 1, f"{label}: expected exactly one blake3 package, found {len(blake3)}"
-              pkg = blake3[0]
-              assert pkg["source"] is None, f"{label}: blake3 is not the path package: {pkg['source']!r}"
-              assert Path(pkg["manifest_path"]).parent.name == "blake3", pkg["manifest_path"]
-              assert pkg["publish"] == [], f"{label}: vendored blake3 must keep publish = false"
+              for name in ("blake3", "subtle"):
+                  pkgs = [p for p in m["packages"] if p["name"] == name]
+                  assert len(pkgs) == 1, f"{label}: expected exactly one {name} package, found {len(pkgs)}"
+                  pkg = pkgs[0]
+                  assert pkg["source"] is None, f"{label}: {name} is not the path package: {pkg['source']!r}"
+                  assert Path(pkg["manifest_path"]).parent.name == name, pkg["manifest_path"]
+                  assert pkg["publish"] == [], f"{label}: vendored {name} must keep publish = false"
 
           root_pkg = next(p for p in root["packages"] if p["name"] == "xchacha20-blake3-siv")
           assert "hardened" in root_pkg["features"].get("default", []), (
               "the default feature set lost hardened; the shipped default would be the "
               "single-gate build"
           )
-          print("dependency graph: one path blake3, publish disabled, default includes hardened")
+          print("dependency graph: one path blake3 and subtle, publish disabled, default includes hardened")
           PY
           # Any lock change here means the build and the audited lock are different
           # dependency sets. `--locked` above should already have refused, so this also
           # catches a tool that rewrote a lock without failing.
-          git diff --exit-code -- Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock
+          git diff --exit-code -- Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock subtle/Cargo.lock
 
       - name: "vendored BLAKE3: own test suite"
         run: |
@@ -149,6 +151,12 @@ jobs:
           cargo test --locked --manifest-path blake3/Cargo.toml
           cargo test --locked --manifest-path blake3/Cargo.toml --features zeroize
           cargo test --locked --release --manifest-path blake3/Cargo.toml --features pure
+
+      - name: "vendored subtle: own test suite"
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path subtle/Cargo.toml
+          cargo test --locked --release --manifest-path subtle/Cargo.toml --features core_hint_black_box
 
       # The tools' contract: "could not run" is exit 3, never 0, and the caller that
       # invokes them reports it as a skipped stage. A gate that regresses to exit 0
@@ -197,10 +205,10 @@ jobs:
           - profile: release, all features
             args: --release --all-features
             cache: release-all
-          # Debug matters here beyond the usual reasons: `subtle`'s constant-time
-          # guarantees are release-only (its Choice runs invariant checks in
-          # debug), and this crate's own assertions and debug paths are only
-          # exercised in a debug build.
+          # Debug matters here beyond the usual reasons: this crate's own assertions
+          # and debug paths are only exercised in a debug build, and the vendored
+          # `subtle` fork's debug_asserts still run only in debug. Its Choice
+          # normalization is active in release builds too (`subtle/PATCHES.md`).
           - profile: debug, all features
             args: --all-features
             cache: debug-all
@@ -1098,18 +1106,24 @@ jobs:
         # outside both graphs above. This scan is what found RUSTSEC-2026-0385
         # (`ctutils` < 0.4.4, non-constant-time mask/u128 comparison).
         run: cargo audit --deny warnings --file blake3/Cargo.lock
+      - name: audit the vendored subtle fork
+        # `subtle/Cargo.lock` carries the fork's own `rand`/`getrandom` dev tree,
+        # which is outside the root graph's lock.
+        run: cargo audit --deny warnings --file subtle/Cargo.lock
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny check
-        # All three crates: the root workspace excludes `fuzz/` and the vendored `blake3/`,
-        # so a bare `cargo deny check` covered only the root graph's licences, bans and
-        # sources. cargo-deny has no `--manifest-path`; running it inside each directory
-        # picks up that graph and the root `deny.toml` (found by walking up).
+        # All four crates: the root workspace excludes `fuzz/`, the vendored `blake3/`
+        # and the vendored `subtle/`, so a bare `cargo deny check` covered only the root
+        # graph's licences, bans and sources. cargo-deny has no `--manifest-path`; running
+        # it inside each directory picks up that graph and the root `deny.toml` (found by
+        # walking up).
         run: |
           cargo deny --locked check
           ( cd fuzz && cargo deny --locked check )
           ( cd blake3 && cargo deny --locked check )
+          ( cd subtle && cargo deny --locked check )
 
   release:
     name: tag the commit and publish a release
@@ -1405,7 +1419,7 @@ jobs:
               echo "| File | What it is |"
               echo "| --- | --- |"
               echo "| \`xsiv_stdin\` | the crate's audit CLI, built for this configuration |"
-              echo "| \`libxchacha20_blake3_siv*.rlib\` | the compiled library for this configuration, **for inspection** — an \`rlib\` is not self-contained: linking it needs the same toolchain and the same dependency \`rlib\`s. The supported way to use this crate is the repository source tree (it carries the maintained \`blake3/\` fork), with the features you want |"
+              echo "| \`libxchacha20_blake3_siv*.rlib\` | the compiled library for this configuration, **for inspection** — an \`rlib\` is not self-contained: linking it needs the same toolchain and the same dependency \`rlib\`s. The supported way to use this crate is the repository source tree (it carries the maintained \`blake3/\` and \`subtle/\` forks), with the features you want |"
               echo "| \`kat.txt\` | the known-answer output for \`vector.txt\` in this configuration |"
               echo "| \`vector.txt\` | the input \`kat.txt\` is the answer for — one line, four space-separated hex fields (\`key nonce aad msg\`), the format \`xsiv_stdin\` reads on stdin |"
               echo

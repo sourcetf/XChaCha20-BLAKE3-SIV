@@ -200,7 +200,7 @@ run_tool() {  # name, tool-path, args...
 # names the file, because the alternative -- silently accepting it -- is the exact
 # "green run against an uncommitted graph" this script's `--locked` calls exist to prevent.
 # The digest is `cksum`, which is in POSIX and needs no Python.
-LOCK_GUARD_FILES="Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock"
+LOCK_GUARD_FILES="Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock subtle/Cargo.lock"
 LOCK_GUARD_BEFORE=""
 lock_guard_begin() {
   # `|| true` inside the loop body's list: the loop's exit status is its last command's, and
@@ -416,6 +416,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # (Cargo.toml), so `--all` does not reach them; CI formats them separately and
   # `--deep` must check the same set.
   cargo fmt --manifest-path blake3/Cargo.toml -- --check
+  cargo fmt --manifest-path subtle/Cargo.toml -- --check
   cargo fmt --manifest-path fuzz/Cargo.toml -- --check
   cargo clippy --locked --all-targets -- -D warnings
   # The `rng` feature adds a public module and a dependency; lint it too, or a
@@ -1073,8 +1074,8 @@ if [ "$RUN_DENY" -eq 1 ]; then
   STAGE_KEY=deny
   step "8. cargo-deny and cargo-audit (advisories, licences, bans, sources)"
   if cargo deny --version >/dev/null 2>&1; then
-    # All three crates in the tree: the root workspace excludes `fuzz/` and the vendored
-    # `blake3/`, so `cargo deny check` at the root saw only the root graph's licences, bans
+    # All four crates in the tree: the root workspace excludes `fuzz/` and the vendored
+    # `blake3/`/`subtle/`, so `cargo deny check` at the root saw only the root graph's licences, bans
     # and sources. The excluded graphs are checked by running the tool inside their
     # directories (cargo-deny has no `--manifest-path`; it finds the root `deny.toml` by
     # walking up). A git or non-allow-listed-licence dependency added to either would
@@ -1139,12 +1140,13 @@ if [ "$RUN_DENY" -eq 1 ]; then
     deny_check .
     deny_check fuzz
     deny_check blake3
+    deny_check subtle
   else
     skip "cargo-deny" "not installed (cargo install cargo-deny)"
     echo "         (cargo install cargo-deny --locked)"
   fi
   # `cargo deny`'s advisory check and `cargo audit` read different databases and different
-  # graphs: the workspace root's lock excludes `fuzz/` and the vendored `blake3/`, so their
+  # graphs: the workspace root's lock excludes `fuzz/` and the vendored `blake3/`/`subtle/`, so their
   # dependencies are audited by the per-lock commands only (CI runs the same three). The
   # `blake3/Cargo.lock` scan found a real advisory the other two cannot see
   # (RUSTSEC-2026-0385 in `ctutils`, pulled by `digest`/`traits-preview` and the fork's dev
@@ -1217,6 +1219,7 @@ if [ "$RUN_DENY" -eq 1 ]; then
     audit_with_fallback ""
     audit_with_fallback fuzz/Cargo.lock
     audit_with_fallback blake3/Cargo.lock
+    audit_with_fallback subtle/Cargo.lock
   else
     skip "cargo-audit" "not installed (cargo install cargo-audit)"
     echo "         (cargo install cargo-audit --locked)"

@@ -5325,15 +5325,17 @@ fn no_local_method_can_shadow_the_constant_time_comparison() {
     }
 }
 
-/// `subtle::Choice`'s 0/1 invariant is a `debug_assert!`, so a release build accepts any
-/// `u8` in `Choice::from(x)` and `conditional_select` then returns neither operand (the
-/// dependency report measured `u8::conditional_select(1, 2, Choice::from(2)) == 3`);
-/// upstream's open soundness issue puts the same hazard on `Ordering::conditional_select`,
-/// where the result is an invalid enum discriminant. This crate compares with `ct_eq` and
-/// folds the result, so it is correct by construction today -- and `subtle` is the one
-/// dependency-report item that *is* in the shipped closure, which is what makes that
-/// construction worth holding: a future `Choice::from(flag as u8)` or a `conditional_select`
-/// call would move a gate onto an operand nothing checks.
+/// Upstream `subtle 2.6.1` enforced `Choice`'s 0/1 invariant only with a `debug_assert!`, so
+/// a release build accepted any `u8` in `Choice::from(x)`, `conditional_select` returned
+/// neither operand (the dependency report measured
+/// `u8::conditional_select(1, 2, Choice::from(2)) == 3`), and
+/// `Ordering::conditional_select` produced an invalid enum discriminant (upstream #155).
+/// This repository now vendors `subtle` as a fork (`subtle/PATCHES.md`) that normalizes
+/// every `Choice::from` input branchlessly in release builds and hides the slice-`ct_eq`
+/// accumulator each iteration (upstream #156). The structural guard below is kept as
+/// defense in depth: this crate compares with `ct_eq` and folds the result, and a future
+/// `Choice::from(flag as u8)` or `conditional_select` call would still move a gate onto an
+/// operand the crate does not review.
 ///
 /// Structural, not textual. The first revision of this guard counted the substring
 /// `Choice::from(` and sliced its argument out of the text, and a dependency report walked
@@ -5358,8 +5360,7 @@ fn the_constant_time_selection_api_is_absent_and_choice_constants_are_literal() 
     let witness = non_test_source_of(include_str!("../src/witness.rs"));
     // The revision modules carry the same two `ultra`-off witness-gate constants as the
     // default path, so they are scanned too: a `Choice::from(x)` with a computed `x` in
-    // `src/v06.rs` -- the default construction -- would otherwise be invisible, and a
-    // release build does not check that argument.
+    // `src/v06.rs` -- the default construction -- would otherwise be invisible.
     let v04 = non_test_source_of(include_str!("../src/v04.rs"));
     let v05 = non_test_source_of(include_str!("../src/v05.rs"));
     let v06 = non_test_source_of(include_str!("../src/v06.rs"));
@@ -5377,12 +5378,11 @@ fn the_constant_time_selection_api_is_absent_and_choice_constants_are_literal() 
         } = choice_guard_findings(src);
         assert!(
             banned.is_empty() && hidden.is_empty(),
-            "`{name}` reaches the constant-time *selection* API the `subtle` 0/1 invariant \
-             cannot protect (idents {banned:?}, renamings {hidden:?}). `Choice`'s invariant \
-             is a `debug_assert!`, so a release build accepts any `u8` and the selection \
-             returns neither operand -- or, through `Ordering`, an invalid enum discriminant \
-             (upstream's open issue). This crate compares with `ct_eq` and folds the result; \
-             it must not select, and it must not rename `Choice` out of this guard's sight.",
+            "`{name}` reaches the constant-time *selection* API this crate does not \
+             review (idents {banned:?}, renamings {hidden:?}). The vendored `subtle` fork \
+             now enforces the 0/1 invariant, but this crate's constant-time argument is \
+             built on `ct_eq` and folding, not on selection; it must not select, and it \
+             must not rename `Choice` out of this guard's sight.",
         );
         assert_eq!(
             froms.len(),
@@ -5402,8 +5402,9 @@ fn the_constant_time_selection_api_is_absent_and_choice_constants_are_literal() 
             assert!(
                 *literal,
                 "`{name}:{line}` calls `Choice::from` with something other than a literal \
-                 `0`/`1`. The release build does not check that argument, and a computed one \
-                 is exactly how `subtle`'s 0/1 invariant stops holding."
+                 `0`/`1`. Every constant `Choice` in this crate is a literal witness gate; a \
+                 computed argument would make the constant-time argument depend on an \
+                 operand outside the reviewed sites."
             );
         }
     }
@@ -5450,7 +5451,7 @@ fn the_choice_guard_sees_every_spelling_measured_against_it() {
             "type C = subtle::Choice;\nfn f() -> u8 { let z: C = C::from(2); z.unwrap_u8() }",
         ),
         (
-            "an argument the release build does not check",
+            "a computed argument",
             "fn f() -> u8 { let z: Choice = Choice::from(u8::from(true)); z.unwrap_u8() }",
         ),
         (
