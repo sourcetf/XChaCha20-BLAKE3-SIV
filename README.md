@@ -62,11 +62,30 @@ a construction of this project's own design:
 
 | Component | Source |
 | --- | --- |
-| Subkey derivation (HChaCha20 nonce extension) | [draft-irtf-cfrg-xchacha-03](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/) |
+| Material derivation | keyed BLAKE3 in `v0.4`–`v0.6`; HChaCha20 nonce extension in `v0.3` ([draft-irtf-cfrg-xchacha-03](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/)) |
 | Session key derivation | ChaCha20 keystream ([RFC 8439](https://www.rfc-editor.org/rfc/rfc8439)) |
 | Authenticated encryption (the MAC) | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) in keyed mode |
 
-The construction in full:
+**The crate-root default is `v0.6`.** Its construction is:
+
+```
+K (256-bit)   N (192-bit)   A (associated data)   M (message)
+
+k_in     = B3(K, "XSIV-KIN" || N)          k_out = B3(K, "XSIV-KOU" || N)
+enc_seed = B3(K, "XSIV-SED" || N)
+X        = B3(k_in,  "XSIV-PRE" || N || le64(|A|) || le64(|M|) || A || M)   32 B
+tag      = B3(k_out, "XSIV-TAG" || enc_seed[0..24] || X)                    65 B
+km       = B3(enc_seed, "XSIV-ENC" || tag)                                  44 B
+enc_key  = km[0..32]          enc_nonce = km[32..44]
+C        = ChaCha20(enc_key, counter 0, enc_nonce, M)
+```
+
+For `v0.6`, target commitment is output-bound at `2^-520` per candidate key
+(`2^-264` expected), CMT-3 is `2^260`, key route `2^384`, and AAD/inner
+`2^128`; see "A third revision" below and `SECURITY-ANALYSIS.md` §4.15.
+
+The original **`v0.3`** construction (frozen, still reachable at `v03::` and
+when `v06` is disabled) is:
 
 ```
 K (256-bit)   N (192-bit)   A (associated data)   M (message)

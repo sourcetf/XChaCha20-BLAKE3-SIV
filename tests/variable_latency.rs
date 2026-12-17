@@ -245,6 +245,13 @@ const DIVISION_METHODS: &[&str] = &[
 /// so a short message does not zero-fill and wipe a scratch the loop never writes: a
 /// test on the message length, the same public-length class as the loop condition it
 /// mirrors.
+/// `if` 46 -> 47 when the aarch64 NEON 256-byte scratch gained the same public-length
+/// `n >= 256` gate, so short messages take the identical tail path without zeroing/wiping
+/// an unused scratch.
+/// `if` 47 -> 48 when `Page::drop` gained its `if self.locked` release guard: the flag is
+/// set only after `lock_range` succeeds and cleared after the normal unlock, so this
+/// branch depends on the page's public lock state, never on key, nonce, AAD or message
+/// content.
 const CONTROL_FLOW: &[(&str, usize)] = &[
     // 45 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
     // that hold them (the table above counted them when the six entry points lived in this
@@ -253,7 +260,7 @@ const CONTROL_FLOW: &[(&str, usize)] = &[
     // `LockedKey::new` gained when its `lock_range` failure path began releasing the page
     // explicitly. That branch is on a syscall's return value, not on key, nonce, AAD or
     // message content; none of the others branch on those either.
-    ("if", 46),
+    ("if", 48),
     // 16 `while`: the two added since the 14 are the word and tail loops of
     // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
     ("while", 16),

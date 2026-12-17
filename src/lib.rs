@@ -4,7 +4,33 @@
 //! with a **keyed BLAKE3** MAC.  There is no published specification for this
 //! construction; it is this crate's own composition of the two primitives.
 //!
-//! # The construction
+//! # Default revision: `v0.6`
+//!
+//! The crate-root entry points ([`encrypt`], [`decrypt`] and the other four)
+//! implement **`v0.6`** (feature `v06`, enabled by default). It derives the three
+//! 256-bit material values directly from the master key with domain-separated
+//! keyed BLAKE3 (`XSIV-KIN`, `XSIV-KOU`, `XSIV-SED`), and binds the first 24 bytes
+//! of `enc_seed` into a one-block 64-byte outer tag input:
+//!
+//! ```text
+//! k_in     = B3(K, "XSIV-KIN"  || N)     k_out = B3(K, "XSIV-KOU" || N)
+//! enc_seed = B3(K, "XSIV-SED"  || N)
+//! X        = B3(k_in,  "XSIV-PRE" || N || le64(|A|) || le64(|M|) || A || M)
+//! tag      = B3(k_out, "XSIV-TAG" || enc_seed[0..24] || X)      65 B
+//! (enc_key, enc_nonce) = B3(enc_seed, "XSIV-ENC" || tag)        32 + 12 B
+//! C        = M XOR ChaCha20(enc_key, 0, enc_nonce)
+//! ```
+//!
+//! For `v0.6`, the target commitment is output-bound at `2^-520` per candidate
+//! key (`2^-264` expected over the key space), CMT-3 is `2^260` (the 520-bit
+//! output birthday), the key route is `2^384`, and AAD/inner is `2^128`; HChaCha20
+//! and assumptions A2/A2′ do not appear. See [`v06`] and
+//! `SECURITY-ANALYSIS.md` §4.15 for the full argument.
+//!
+//! The `v0.3` construction described below is the frozen original revision,
+//! reachable as [`v03`] or as the crate root when the `v06` feature is disabled.
+//!
+//! # The v0.3 construction (frozen original revision)
 //!
 //! ```text
 //! K (256-bit)   N (192-bit)   A (associated data)   M (message)
@@ -134,6 +160,12 @@
 //! - Typed errors via [`Error`]; no stringly-typed failures
 //!
 //! # Security level
+//!
+//! **This section analyses the `v0.3` construction** (the frozen original
+//! revision described above, reachable at [`v03`]); for the crate-root default
+//! `v0.6`, the binding numbers are the ones stated in "Default revision: v0.6"
+//! above and `SECURITY-ANALYSIS.md` §4.15 (target `2^-520` per candidate key,
+//! `2^-264` expected, CMT-3 `2^260`, key route `2^384`, AAD/inner `2^128`).
 //!
 //! | Property | Strength | Determined by |
 //! | --- | --- | --- |
@@ -2438,6 +2470,7 @@ pub mod locked {
                 unsafe { unlock_range(page.as_ptr(), page.len()) };
                 return Err(e);
             }
+            page.locked = true;
             page.bytes_mut()[..crate::KEY_LEN].copy_from_slice(key);
             let mut tag = [0u8; KEY_TAG_LEN];
             integrity_tag(&key[..], &mut tag);
@@ -2631,6 +2664,7 @@ pub mod locked {
         ptr: *mut u8,
         layout: alloc::alloc::Layout,
         page_size: usize,
+        locked: bool,
     }
 
     impl Page {
@@ -2654,6 +2688,7 @@ pub mod locked {
                     ptr,
                     layout,
                     page_size: ps,
+                    locked: false,
                 })
             }
         }
@@ -2691,6 +2726,14 @@ pub mod locked {
             // store rather than a plain one for the same reason the other wipes are: a plain
             // store to memory that is about to be freed is a dead store the optimizer may drop.
             crate::zeroize_slice(self.bytes_mut());
+            // If `LockedKey::new` unwound after locking but before it could hand the
+            // page to `LockedKey`, `LockedKey::drop` never ran; release the lock and
+            // restore dumpability here so the allocator cannot receive a page that is
+            // still `VM_LOCKED`/`VM_DONTDUMP` and the `VmLck` charge is returned. The
+            // normal path already unlocked and cleared `locked`.
+            if self.locked {
+                unlock_range_with(self.page_size, self.ptr, self.layout.size());
+            }
             // SAFETY: the pointer and layout `new` allocated, freed exactly once.
             unsafe { alloc::alloc::dealloc(self.ptr, self.layout) }
         }
@@ -2710,6 +2753,7 @@ pub mod locked {
             // recomputing it could fail (and leave the page locked) if auxv became
             // unreadable in the meantime.
             unlock_range_with(self.0.page_size(), self.0.as_ptr(), self.0.len());
+            self.0.locked = false;
         }
     }
 
@@ -4377,15 +4421,20 @@ fn chacha20_apply(
 
     #[cfg(all(target_arch = "aarch64", target_feature = "neon", not(kani)))]
     {
-        let mut ks = [0u8; 256];
-        while off + 256 <= n {
-            // SAFETY: this block is compiled only when the target enables NEON.
-            unsafe { aarch64_simd::blocks4(key, ctr, nonce, &mut ks) };
-            xor_or_copy(input, output, off, &ks);
-            ctr = ctr.wrapping_add(4);
-            off += 256;
+        // Same range gate as the x86 blocks: a short message never enters the
+        // four-lane loop, so it should not pay for zero-filling and wiping the
+        // 256-byte keystream scratch.
+        if n >= 256 {
+            let mut ks = [0u8; 256];
+            while off + 256 <= n {
+                // SAFETY: this block is compiled only when the target enables NEON.
+                unsafe { aarch64_simd::blocks4(key, ctr, nonce, &mut ks) };
+                xor_or_copy(input, output, off, &ks);
+                ctr = ctr.wrapping_add(4);
+                off += 256;
+            }
+            crate::zeroize_array(&mut ks);
         }
-        crate::zeroize_array(&mut ks);
     }
 
     // Scalar-size tail: remaining full blocks, then a final partial block. On x86_64
@@ -4515,7 +4564,7 @@ mod witness;
 
 /// Opt-in v0.4 direct-material variant: derives the tag and keystream material
 /// from the master key by keyed BLAKE3, removing HChaCha20 and A2/A2′ from this
-/// variant. Additive; the default v0.3 API is unchanged. See the module
+/// variant. Additive; the default v0.6 API is unchanged. See the module
 /// documentation and `SECURITY-ANALYSIS.md` §4.11.
 #[cfg(feature = "v04")]
 pub mod v04;
@@ -4523,7 +4572,7 @@ pub mod v04;
 /// Opt-in v0.5 direct-material variant with the tag bound to `enc_seed`, and the
 /// full v0.3 entry-point set. Its 72-byte tag input makes the effective state
 /// 320 bits, so it is dominated by v0.4; it is kept as a tested stepping stone,
-/// not an RFC candidate. Additive; the default v0.3 API is unchanged. See the
+/// not an RFC candidate. Additive; the default v0.6 API is unchanged. See the
 /// module documentation and `SECURITY-ANALYSIS.md` §4.13.
 #[cfg(feature = "v05")]
 pub mod v05;
@@ -4532,7 +4581,7 @@ pub mod v05;
 /// 64-byte outer tag input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`). The 704-bit state
 /// makes the tag output-bound, restoring the `2^-520` target (expected
 /// `2^-264`) with CMT-3 `2^260`; this is the seed-binding RFC candidate.
-/// Additive; the default v0.3 API is unchanged. See the module documentation
+/// Additive; the default v0.6 API is unchanged. See the module documentation
 /// and `SECURITY-ANALYSIS.md` §4.15.
 #[cfg(feature = "v06")]
 pub mod v06;

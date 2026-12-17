@@ -313,11 +313,18 @@ impl Hash {
             hash_bytes[i] = ((high_nibble as u8) << 4).wrapping_add(low_nibble as u8);
         }
         // If we saw any -1's above, fail.
-        if accumulator < 0 {
+        let result = if accumulator < 0 {
             Err(HexError(HexErrorInner::InvalidByte))
         } else {
             Ok(Hash::from(hash_bytes))
-        }
+        };
+        // The decoded bytes can contain secret hash/key material on both success and
+        // failure; wipe the caller-frame copy before returning.
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(hash_bytes.as_mut_ptr(), OUT_LEN)
+        };
+        result
     }
 }
 
@@ -556,7 +563,13 @@ impl Output {
             self.counter,
             self.flags,
         );
-        platform::le_bytes_from_words_32(&cv)
+        let out = platform::le_bytes_from_words_32(&cv);
+        // The local cv copy is key-derived; wipe it before returning the bytes.
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(cv.as_mut_ptr() as *mut u8, core::mem::size_of::<CVWords>())
+        };
+        out
     }
 
     fn root_hash(&mut self) -> Hash {
@@ -1016,7 +1029,21 @@ fn compress_subtree_to_parent_node<J: join::Join>(
         num_cvs = compress_parents_parallel(cv_slice, key, flags, platform, &mut out_array);
         cv_array[..num_cvs * OUT_LEN].copy_from_slice(&out_array[..num_cvs * OUT_LEN]);
     }
-    cv_array[..2 * OUT_LEN].try_into().unwrap()
+    let result = cv_array[..2 * OUT_LEN].try_into().unwrap();
+    // Both intermediate CV arrays are key-derived; wipe the frame copies before
+    // returning the two-CV result (the caller owns and wipes the result).
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        wipe_bytes_volatile(
+            cv_array.as_mut_ptr() as *mut u8,
+            core::mem::size_of_val(&cv_array),
+        );
+        wipe_bytes_volatile(
+            out_array.as_mut_ptr() as *mut u8,
+            core::mem::size_of_val(&out_array),
+        );
+    }
+    result
 }
 
 // Hash a complete input all at once. Unlike compress_subtree_wide() and
@@ -1026,18 +1053,32 @@ fn hash_all_at_once<J: join::Join>(input: &[u8], key: &CVWords, flags: u8) -> Ou
 
     // If the whole subtree is one chunk, hash it directly with a ChunkState.
     if input.len() <= CHUNK_LEN {
-        return ChunkState::new(key, 0, flags, platform)
-            .update(input)
-            .output();
+        let mut state = ChunkState::new(key, 0, flags, platform);
+        state.update(input);
+        let output = state.output();
+        // The temporary ChunkState holds the key-derived cv and the chunk message;
+        // Output now owns its copies, so wipe the state before it drops.
+        #[cfg(feature = "zeroize")]
+        {
+            use zeroize::Zeroize;
+            state.zeroize();
+        }
+        return output;
     }
 
     // Otherwise construct an Output object from the parent node returned by
     // compress_subtree_to_parent_node().
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut parent = compress_subtree_to_parent_node::<J>(input, key, 0, flags, platform);
+    let mut block = Aligned64([0; BLOCK_LEN]);
+    block.copy_from_slice(&parent);
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        wipe_bytes_volatile(parent.as_mut_ptr(), parent.len())
+    };
     Output {
         input_chaining_value: *key,
-        block: Aligned64(compress_subtree_to_parent_node::<J>(
-            input, key, 0, flags, platform,
-        )),
+        block,
         block_len: BLOCK_LEN as u8,
         counter: 0,
         flags: flags | PARENT,
@@ -1094,8 +1135,17 @@ pub fn hash(input: &[u8]) -> Hash {
 /// This function is always single-threaded. For multithreading support, see
 /// [`Hasher::update_rayon`](struct.Hasher.html#method.update_rayon).
 pub fn keyed_hash(key: &[u8; KEY_LEN], input: &[u8]) -> Hash {
-    let key_words = platform::words_from_le_bytes_32(key);
-    hash_all_at_once::<join::SerialJoin>(input, &key_words, KEYED_HASH).root_hash()
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut key_words = platform::words_from_le_bytes_32(key);
+    let hash = hash_all_at_once::<join::SerialJoin>(input, &key_words, KEYED_HASH).root_hash();
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        wipe_bytes_volatile(
+            key_words.as_mut_ptr() as *mut u8,
+            core::mem::size_of::<CVWords>(),
+        )
+    };
+    hash
 }
 
 /// The key derivation function.
@@ -1148,11 +1198,23 @@ pub fn keyed_hash(key: &[u8; KEY_LEN], input: &[u8]) -> Hash {
 ///
 /// [Argon2]: https://en.wikipedia.org/wiki/Argon2
 pub fn derive_key(context: &str, key_material: &[u8]) -> [u8; OUT_LEN] {
-    let context_key = hazmat::hash_derive_key_context(context);
-    let context_key_words = platform::words_from_le_bytes_32(&context_key);
-    hash_all_at_once::<join::SerialJoin>(key_material, &context_key_words, DERIVE_KEY_MATERIAL)
-        .root_hash()
-        .0
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut context_key = hazmat::hash_derive_key_context(context);
+    #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+    let mut context_key_words = platform::words_from_le_bytes_32(&context_key);
+    let out =
+        hash_all_at_once::<join::SerialJoin>(key_material, &context_key_words, DERIVE_KEY_MATERIAL)
+            .root_hash()
+            .0;
+    #[cfg(feature = "zeroize")]
+    unsafe {
+        wipe_bytes_volatile(context_key.as_mut_ptr(), OUT_LEN);
+        wipe_bytes_volatile(
+            context_key_words.as_mut_ptr() as *mut u8,
+            core::mem::size_of::<CVWords>(),
+        );
+    }
+    out
 }
 
 fn parent_node_output(
@@ -1162,17 +1224,17 @@ fn parent_node_output(
     flags: u8,
     platform: Platform,
 ) -> Output {
-    let mut block = Aligned64([0; BLOCK_LEN]);
-    block[..32].copy_from_slice(left_child);
-    block[32..].copy_from_slice(right_child);
-    Output {
+    let mut output = Output {
         input_chaining_value: *key,
-        block,
+        block: Aligned64([0; BLOCK_LEN]),
         block_len: BLOCK_LEN as u8,
         counter: 0,
         flags: flags | PARENT,
         platform,
-    }
+    };
+    output.block[..32].copy_from_slice(left_child);
+    output.block[32..].copy_from_slice(right_child);
+    output
 }
 
 /// An incremental hash state that can accept any number of writes.
@@ -1255,8 +1317,17 @@ impl Hasher {
     ///
     /// [`keyed_hash`]: fn.keyed_hash.html
     pub fn new_keyed(key: &[u8; KEY_LEN]) -> Self {
-        let key_words = platform::words_from_le_bytes_32(key);
-        Self::new_internal(&key_words, KEYED_HASH)
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut key_words = platform::words_from_le_bytes_32(key);
+        let hasher = Self::new_internal(&key_words, KEYED_HASH);
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(
+                key_words.as_mut_ptr() as *mut u8,
+                core::mem::size_of::<CVWords>(),
+            )
+        };
+        hasher
     }
 
     /// Construct a new `Hasher` for the key derivation function. See
@@ -1265,9 +1336,20 @@ impl Hasher {
     ///
     /// [`derive_key`]: fn.derive_key.html
     pub fn new_derive_key(context: &str) -> Self {
-        let context_key = hazmat::hash_derive_key_context(context);
-        let context_key_words = platform::words_from_le_bytes_32(&context_key);
-        Self::new_internal(&context_key_words, DERIVE_KEY_MATERIAL)
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut context_key = hazmat::hash_derive_key_context(context);
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut context_key_words = platform::words_from_le_bytes_32(&context_key);
+        let hasher = Self::new_internal(&context_key_words, DERIVE_KEY_MATERIAL);
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(context_key.as_mut_ptr(), OUT_LEN);
+            wipe_bytes_volatile(
+                context_key_words.as_mut_ptr() as *mut u8,
+                core::mem::size_of::<CVWords>(),
+            );
+        }
+        hasher
     }
 
     /// Reset the `Hasher` to its initial state.
@@ -1399,14 +1481,26 @@ impl Hasher {
                 // coming, so we know it's not the root and we can finalize it.
                 // Then we'll proceed to hashing whole chunks below.
                 debug_assert_eq!(self.chunk_state.count(), CHUNK_LEN);
-                let chunk_cv = self.chunk_state.output().chaining_value();
+                let chunk_output = self.chunk_state.output();
+                #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+                let mut chunk_cv = chunk_output.chaining_value();
                 self.push_cv(&chunk_cv, self.chunk_state.chunk_counter);
-                self.chunk_state = ChunkState::new(
-                    &self.key,
-                    self.chunk_state.chunk_counter.wrapping_add(1),
-                    self.chunk_state.flags,
-                    self.chunk_state.platform,
+                let next_counter = self.chunk_state.chunk_counter.wrapping_add(1);
+                let flags = self.chunk_state.flags;
+                let platform = self.chunk_state.platform;
+                let _old_state = core::mem::replace(
+                    &mut self.chunk_state,
+                    ChunkState::new(&self.key, next_counter, flags, platform),
                 );
+                #[cfg(feature = "zeroize")]
+                {
+                    use zeroize::Zeroize;
+                    let mut chunk_output = chunk_output;
+                    let mut old_state = _old_state;
+                    chunk_output.zeroize();
+                    old_state.zeroize();
+                    unsafe { wipe_bytes_volatile(chunk_cv.as_mut_ptr(), OUT_LEN) };
+                }
             } else {
                 return self;
             }
@@ -1456,22 +1550,31 @@ impl Hasher {
             let subtree_chunks = (subtree_len / CHUNK_LEN) as u64;
             if subtree_len <= CHUNK_LEN {
                 debug_assert_eq!(subtree_len, CHUNK_LEN);
-                self.push_cv(
-                    &ChunkState::new(
-                        &self.key,
-                        self.chunk_state.chunk_counter,
-                        self.chunk_state.flags,
-                        self.chunk_state.platform,
-                    )
-                    .update(&input[..subtree_len])
-                    .output()
-                    .chaining_value(),
+                let mut child_state = ChunkState::new(
+                    &self.key,
                     self.chunk_state.chunk_counter,
+                    self.chunk_state.flags,
+                    self.chunk_state.platform,
                 );
+                child_state.update(&input[..subtree_len]);
+                let child_output = child_state.output();
+                #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+                let mut child_cv = child_output.chaining_value();
+                self.push_cv(&child_cv, self.chunk_state.chunk_counter);
+                #[cfg(feature = "zeroize")]
+                {
+                    use zeroize::Zeroize;
+                    let mut child_state = child_state;
+                    let mut child_output = child_output;
+                    child_state.zeroize();
+                    child_output.zeroize();
+                    unsafe { wipe_bytes_volatile(child_cv.as_mut_ptr(), OUT_LEN) };
+                }
             } else {
                 // This is the high-performance happy path, though getting here
                 // depends on the caller giving us a long enough input.
-                let cv_pair = compress_subtree_to_parent_node::<J>(
+                #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+                let mut cv_pair = compress_subtree_to_parent_node::<J>(
                     &input[..subtree_len],
                     &self.key,
                     self.chunk_state.chunk_counter,
@@ -1490,6 +1593,10 @@ impl Hasher {
                         .chunk_counter
                         .wrapping_add(subtree_chunks / 2),
                 );
+                #[cfg(feature = "zeroize")]
+                unsafe {
+                    wipe_bytes_volatile(cv_pair.as_mut_ptr(), cv_pair.len());
+                }
             }
             self.chunk_state.chunk_counter =
                 self.chunk_state.chunk_counter.wrapping_add(subtree_chunks);
@@ -1551,13 +1658,23 @@ impl Hasher {
             num_cvs_remaining -= 2;
         }
         while num_cvs_remaining > 0 {
-            output = parent_node_output(
+            #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+            let mut right_cv = output.chaining_value();
+            let next_output = parent_node_output(
                 &self.cv_stack[num_cvs_remaining - 1],
-                &output.chaining_value(),
+                &right_cv,
                 &self.key,
                 self.chunk_state.flags,
                 self.chunk_state.platform,
             );
+            #[cfg(feature = "zeroize")]
+            {
+                use zeroize::Zeroize;
+                let mut old_output = output;
+                old_output.zeroize();
+                unsafe { wipe_bytes_volatile(right_cv.as_mut_ptr(), OUT_LEN) };
+            }
+            output = next_output;
             num_cvs_remaining -= 1;
         }
         output
@@ -1910,7 +2027,8 @@ impl OutputReader {
     // shorter than one block, and the case where our position_within_block is
     // non-zero.
     fn fill_one_block(&mut self, buf: &mut &mut [u8]) {
-        let output_block: [u8; BLOCK_LEN] = self.inner.root_output_block();
+        #[cfg_attr(not(feature = "zeroize"), allow(unused_mut))]
+        let mut output_block: [u8; BLOCK_LEN] = self.inner.root_output_block();
         let output_bytes = &output_block[self.position_within_block as usize..];
         let take = cmp::min(buf.len(), output_bytes.len());
         buf[..take].copy_from_slice(&output_bytes[..take]);
@@ -1921,6 +2039,11 @@ impl OutputReader {
         }
         // Advance the dest buffer. mem::take() is a borrowck workaround.
         *buf = &mut core::mem::take(buf)[take..];
+        // The full output block is key-derived even when only a prefix is copied.
+        #[cfg(feature = "zeroize")]
+        unsafe {
+            wipe_bytes_volatile(output_block.as_mut_ptr(), BLOCK_LEN)
+        };
     }
 
     /// Fill a buffer with output bytes and advance the position of the

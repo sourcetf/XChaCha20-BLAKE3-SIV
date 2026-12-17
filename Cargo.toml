@@ -249,11 +249,10 @@ locked = []
 # A2/A2' assumptions from this variant. The key-direction property the target
 # commitment needs is restated on BLAKE3 as A3' (SECURITY-ANALYSIS.md §2), so the
 # key-direction assumption class moves to BLAKE3 rather than disappearing.
-# Additive: the default v0.3 API and its
-# tests are unchanged. Only the allocating `v04::encrypt`/`v04::decrypt` entry
-# points are provided (no `ultra` witness, no in-place/bounded duplicates); their
-# tags/ciphertexts are not interchangeable with v0.3 for the same inputs. See
-# `src/v04.rs` and `SECURITY-ANALYSIS.md` §4.11.
+# Additive: the default v0.6 API and its tests are unchanged. Provides the full
+# v0.3 entry-point set (allocating, in-place detached and bounded decrypt) and the
+# `ultra` witness cross-check; tags/ciphertexts are not interchangeable with v0.3
+# for the same inputs. See `src/v04.rs` and `SECURITY-ANALYSIS.md` §4.11.
 v04 = []
 
 # Opt-in v0.5 variant: v0.4's direct-material derivation plus a tag bound to

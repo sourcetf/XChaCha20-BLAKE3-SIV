@@ -87,30 +87,81 @@ issues that were not upstream tracker entries (`subtle/PATCHES.md` A1-A3):
   for Ordering` gained a debug-only discriminant assertion before its existing
   `repr(i8)` cast.
 
+A further independent pass over the manifest guard, the BLAKE3 fork and the
+remaining source found and fixed:
+
+* **`build.rs` dependency-provenance parser bypasses.** Aliased dependencies
+  (`s2 = { package = "subtle" }`), dotted dependency keys (`subtle.path = …`),
+  a `[workspace.dependencies]` decoy, character-level brace counting inside
+  strings, quoted/spaced section headers (`[patch."crates-io"]`,
+  `[patch . crates-io]`, `["dependencies"]`), and multi-line strings could
+  either hide a registry edge behind a passing entry or satisfy `checked`
+  without checking the real edge. The parser now lexes quoted/literal/multi-line
+  strings, splits dotted keys and quoted headers, ignores `[workspace.dependencies]`
+  (not an edge of this package), recognizes dependency-table aliases by
+  `package`, and requires every target entry to carry the vendored `path`.
+  Seven unit tests inside `build.rs` cover the valid and bypass spellings and
+  run in CI and `verify.sh` via `rustc --test build.rs`; the real manifest is
+  still checked by both `build.rs` and `tests/blake3_fork_equivalence.rs`.
+* **BLAKE3 fork stack-residue wipe pass (`blake3/PATCHES.md` D-hash-wipe-3).**
+  Key-derived locals outside the explicit `Zeroize` targets were left on the
+  stack: `Hash::from_hex` (both outcomes), key/context word copies in
+  `keyed_hash`/`Hasher::new_keyed` and `derive_key`/`Hasher::new_derive_key`,
+  `Output::chaining_value`'s local `cv`, both intermediate CV arrays in
+  `compress_subtree_to_parent_node`, the temporary `ChunkState`/`Output` in
+  `hash_all_at_once`, the chunk/subtree temporaries and replaced `ChunkState`
+  in `Hasher::update_with_join`, the replaced `Output`/right CV in
+  `Hasher::final_output`, and `OutputReader::fill_one_block`'s 64-byte block.
+  All are now wiped with the shared volatile helper after last use; the wire
+  bytes and public API are unchanged. This costs about 1.9% in the 64-byte
+  callgrind probe (606,046,540 vs 594,885,523 instructions) and is accepted
+  as residue hardening rather than traded away for speed. The 51/13, 58/13 and
+  50/13 tests of the fork pass with default, `zeroize` and `pure` release
+  feature sets.
+* **aarch64 short-message scratch gate.** `chacha20_apply`'s NEON four-block
+  path now mirrors x86's `n >= 256` guard, so empty/short messages no longer
+  zero-fill and wipe a 256-byte keystream scratch the loop never writes. The
+  control-flow inventory records this and the `Page::drop` lock-release guard
+  (`src/lib.rs` 48 `if`, 16 `while`, 26 `for`, 3 `loop`, 7 `match`; both new
+  branches depend only on public values: message length and the page's lock flag).
+* **`LockedKey` unwind hardening.** `Page::drop` now releases `mlock` and
+  restores dumpability via `unlock_range_with` if construction unwinds after a
+  successful lock but before `LockedKey` is returned; the normal `LockedKey::drop`
+  still wipes before unlocking and clears the flag so the page is not unlocked
+  twice.
+* **Default-revision documentation.** The crate-root docs and README opening
+  construction now state `v0.6` as the default (with its formula and
+  `2^-520` target/`2^-264` expected, CMT-3 `2^260`, key route `2^384` bounds) and
+  label the existing formula/table as the frozen `v0.3` baseline, which had
+  been presented without that distinction; stale "default v0.3 API" comments
+  in the module docs and manifest were corrected.
+
 Validation on the NAT host: `subtle`'s own suite 36/36 plus 7 doctests in debug
-and in release with `core_hint_black_box`; root
-`cargo test --locked --release --all-features` green (all 21 test binaries and
-the doc-tests, including `blake3_fork_equivalence` 12/12 and `security` 48/48);
-root clippy (`-D warnings`, default and `--all-features`) clean; fmt clean
-including both forks and the fuzz crate; `cargo doc --no-deps --all-features`
-with `-D warnings` clean; `cargo deny --locked check` and
-`cargo audit --deny warnings` clean on all four graphs (root with 85 packages,
+and in release with `core_hint_black_box`; BLAKE3 fork 51/13 default, 58/13
+`--features zeroize`, and 50/13 release `--features pure`; `build.rs` parser
+unit tests 7/7; root `cargo test --locked --release --all-features` green (all
+21 test binaries and the doc-tests, including `blake3_fork_equivalence` 12/12
+and `security` 48/48); root clippy (`-D warnings`, default and `--all-features`)
+clean; fmt clean including both forks and the fuzz crate; `cargo doc
+--no-deps --all-features` with `-D warnings` clean; `cargo deny --locked check`
+and `cargo audit --deny warnings` clean on all four graphs (root with 85 packages,
 `fuzz/` 19, `blake3/` 67, `subtle/` 15) with the advisory cache offline;
-`tools/ctgrind.sh --no-selftest` clean (exit 0, 147/148 outside-crate startup
-reports ignored and no crate-frame report) in the default,
-`--no-default-features` and `--features ultra` configurations;
+`tools/ctgrind.sh --no-selftest` clean (exit 0, 147 outside-crate startup
+reports ignored in all three configurations and no crate-frame report) in the
+default, `--no-default-features` and `--features ultra` configurations;
 `tools/stack_residue.sh` PASS in the default and `--ultra` configurations; and
 the fork wiring tests in `tests/blake3_fork_equivalence.rs` pass with
 `cargo metadata --locked --offline`. Performance: callgrind on the
 10,000-iteration 64-byte `examples/profile_probe` moves 589,534,245 ->
-594,885,523 instructions (+0.91%) for the upstream #156 per-iteration
-accumulator barrier. A single-barrier slice prototype reached 589,644,934
-instructions (-0.88% versus the #156-only fork) but was discarded: it removed
-the upstream per-element barrier and therefore lowered constant-time
-defense-in-depth, which this audit does not trade for performance. Wall-clock
-runs of the same probe on the NAT host were noise-dominated (values for the
-same binary ranged ~5.4-9.7 us/message), so they do not resolve a <1%
-difference; the instruction count is the stable measurement.
+606,046,540 instructions (+2.80%) overall: +0.91% for the upstream #156
+per-iteration accumulator barrier and +1.88% for the additional BLAKE3 residue
+wipes. A single-barrier slice prototype reached 589,644,934 instructions
+(-0.88% versus the #156-only fork) but was discarded: it removed the upstream
+per-element barrier and therefore lowered constant-time defense-in-depth, which
+this audit does not trade for performance. Wall-clock runs of the same probe on
+the NAT host were noise-dominated (values for the same binary ranged ~5.4-9.7
+us/message), so they do not resolve a <1% difference; the instruction count is
+the stable measurement.
 
 ### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
 

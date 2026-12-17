@@ -1,6 +1,6 @@
 //! Revision v0.4: the direct-material variant that removes HChaCha20 and A2/A2′.
 //!
-//! This module is additive and gated on the `v04` feature; the default `v0.3` API in
+//! This module is additive and gated on the `v04` feature; the default `v0.6` API in
 //! the crate root is unchanged. It implements the alternative analysed in
 //! `SECURITY-ANALYSIS.md` §4.11:
 //!

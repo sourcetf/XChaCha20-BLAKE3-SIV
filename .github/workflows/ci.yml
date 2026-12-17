@@ -103,6 +103,15 @@ jobs:
       - name: clippy (all features)
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      # The manifest-parser unit tests live in build.rs itself (aliases, dotted
+      # keys, quoted/spaced headers, literal and multi-line strings). A build
+      # script is normally compiled by cargo without its `#[cfg(test)]` module.
+      - name: build.rs manifest parser tests
+        run: |
+          set -euo pipefail
+          rustc --edition 2021 --test build.rs -o "$RUNNER_TEMP/build_rs_tests"
+          "$RUNNER_TEMP/build_rs_tests"
+
       # The source-only policy depends on three manifests staying in a shape that no
       # registry dependency can silently replace. Check the resolved graph, not the
       # source text: exactly one `blake3` and one `subtle`, each reached by the local
