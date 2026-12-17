@@ -71,19 +71,17 @@ issues that were not upstream tracker entries (`subtle/PATCHES.md` A1-A3):
   contract for dummy or secret-derived payloads left in a failed operation.
   `Debug` is now manual and redacts the value field to `None` unless `is_some`
   is true; covered in both the fork suite and the root fork-wiring test.
-* **Equality-path barriers and canonicalization.** Primitive `ct_eq`/`ct_gt`/
-  `ct_lt` and `Choice::ct_eq` paid `Choice::from` byte canonicalization on
-  results already known to be 0/1, `ct_lt` used four barriers instead of one,
-  and `[u8]::ct_eq` paid two barriers per byte (inside `u8::ct_eq` and on the
-  accumulator). Added a defaulted `#[doc(hidden)]` `ConstantTimeEq::
-  ct_eq_slice_equal` hook (source-compatible for existing implementors) whose
-  `u8` override keeps the byte-at-a-time loop shape — deliberately not a word
-  fold, because the parent's `hardened` fault-diversity design pairs `subtle`'s
-  per-byte comparison with the crate's independently written 8-byte
-  `ct_eq_independent` fold — while computing each byte test inline and hiding
-  the accumulator once per byte. The default hook still hides the accumulator
-  every iteration for upstream #156. Added length/alignment/mismatch coverage
-  for lengths 0..=100.
+* **Equality-path canonicalization (barrier-preserving).** Primitive
+  `ct_eq`/`ct_gt` produce values that are mathematically always 0 or 1 but paid
+  `Choice::from`'s full byte normalization on top of the barrier; they now use
+  `from_canonical`, keeping the same optimization barrier and removing only the
+  redundant arithmetic. A single-barrier slice loop and an 8-byte word-fold
+  override were prototyped and rejected on security review: `[T]::ct_eq` keeps
+  both the upstream per-element `Choice` barrier and the upstream-#156
+  per-iteration accumulator barrier, and keeps the byte-at-a-time shape that the
+  parent's `hardened` fault-diversity design pairs with its independently
+  written 8-byte `ct_eq_independent` fold. Added length/alignment/mismatch
+  coverage for lengths 0..=100.
 * **Low-cost hardening.** `BlackBox<T>` now implements `Debug` through its
   barrier instead of a derived unbarriered field read; `ConditionallySelectable
   for Ordering` gained a debug-only discriminant assertion before its existing
@@ -105,12 +103,14 @@ reports ignored and no crate-frame report) in the default,
 the fork wiring tests in `tests/blake3_fork_equivalence.rs` pass with
 `cargo metadata --locked --offline`. Performance: callgrind on the
 10,000-iteration 64-byte `examples/profile_probe` moves 589,534,245 ->
-589,644,934 instructions (+0.02% net versus the pre-barrier audit baseline) and
-594,884,862 -> 589,644,934 (-0.88%) versus the first #156-only fork: the
-single-barrier per-byte path recovers essentially all of the barrier-hardening
-cost. Wall-clock runs of the same probe on the NAT host were noise-dominated
-(values for the same binary ranged ~5.4-9.7 us/message), so they do not resolve
-a <1% difference; the instruction count is the stable measurement.
+594,885,523 instructions (+0.91%) for the upstream #156 per-iteration
+accumulator barrier. A single-barrier slice prototype reached 589,644,934
+instructions (-0.88% versus the #156-only fork) but was discarded: it removed
+the upstream per-element barrier and therefore lowered constant-time
+defense-in-depth, which this audit does not trade for performance. Wall-clock
+runs of the same probe on the NAT host were noise-dominated (values for the
+same binary ranged ~5.4-9.7 us/message), so they do not resolve a <1%
+difference; the instruction count is the stable measurement.
 
 ### Optimization pass: single-block tail, wide wipes, cheaper constant-time barrier
 

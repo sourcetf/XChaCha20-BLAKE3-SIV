@@ -314,34 +314,6 @@ pub trait ConstantTimeEq {
     fn ct_ne(&self, other: &Self) -> Choice {
         !self.ct_eq(other)
     }
-
-    /// Compare two equal-length slices of `Self` in constant time.
-    ///
-    /// This is an internal hook used by the `[T]` implementation so that
-    /// primitive types can use a faster, still constant-time comparison
-    /// without going through an extra per-element barrier. Do not call it
-    /// directly; use `<[T]>::ct_eq` instead.
-    #[doc(hidden)]
-    #[inline]
-    fn ct_eq_slice_equal(a: &[Self], b: &[Self]) -> Choice
-    where
-        Self: Sized,
-    {
-        if a.len() != b.len() {
-            return Choice::from(0);
-        }
-
-        // Hide the accumulator after every step, not only the per-element
-        // `Choice::from` result: otherwise the compiler may reason that
-        // `x &= y` can never become nonzero again once `x == 0` and turn the
-        // loop into an early-exit branch on a secret-dependent condition
-        // (upstream issue #156).
-        let mut x = 1u8;
-        for (ai, bi) in a.iter().zip(b.iter()) {
-            x = black_box(x & ai.ct_eq(bi).unwrap_u8());
-        }
-        Choice::from_canonical(x)
-    }
 }
 
 impl<T: ConstantTimeEq> ConstantTimeEq for [T] {
@@ -368,17 +340,34 @@ impl<T: ConstantTimeEq> ConstantTimeEq for [T] {
     /// assert_eq!(a_eq_b.unwrap_u8(), 0);
     /// ```
     #[inline]
-    fn ct_eq(&self, rhs: &[T]) -> Choice {
-        // The helper short-circuits on the *lengths* of the slices, not
-        // their contents.
-        T::ct_eq_slice_equal(self, rhs)
+    fn ct_eq(&self, _rhs: &[T]) -> Choice {
+        let len = self.len();
+
+        // Short-circuit on the *lengths* of the slices, not their
+        // contents.
+        if len != _rhs.len() {
+            return Choice::from(0);
+        }
+
+        // Keep both protection points: each element's equality result goes
+        // through its own `Choice` barrier, and the accumulator is hidden
+        // after every iteration. The latter is required because otherwise the
+        // compiler may reason that `x &= y` can never become nonzero again
+        // once `x == 0` and turn the loop into an early-exit branch on a
+        // secret-dependent condition (upstream issue #156).
+        let mut x = 1u8;
+        for (ai, bi) in self.iter().zip(_rhs.iter()) {
+            x = black_box(x & ai.ct_eq(bi).unwrap_u8());
+        }
+
+        Choice::from_canonical(x)
     }
 }
 
 impl ConstantTimeEq for Choice {
     #[inline]
     fn ct_eq(&self, rhs: &Choice) -> Choice {
-        Choice::from_canonical(1 ^ (self.0 ^ rhs.0))
+        !(*self ^ *rhs)
     }
 }
 
@@ -411,42 +400,7 @@ macro_rules! generate_integer_equal {
     };
 }
 
-impl ConstantTimeEq for u8 {
-    #[inline]
-    fn ct_eq(&self, other: &u8) -> Choice {
-        let x: u8 = self ^ other;
-        let y: u8 = (x | x.wrapping_neg()) >> 7;
-        Choice::from_canonical(y ^ 1)
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    fn ct_eq_slice_equal(a: &[u8], b: &[u8]) -> Choice {
-        if a.len() != b.len() {
-            return Choice::from(0);
-        }
-
-        // Keep the byte-at-a-time shape (the parent pairs it with a separate
-        // 8-byte word fold as a differently written second gate) while
-        // avoiding the old double barrier: each byte's zero test is computed
-        // inline, and the accumulator is hidden once per iteration (#156).
-        let mut x = 1u8;
-        for (ai, bi) in a.iter().zip(b.iter()) {
-            let diff = ai ^ bi;
-            let equal = ((diff | diff.wrapping_neg()) >> 7) ^ 1;
-            x = black_box(x & equal);
-        }
-        Choice::from_canonical(x)
-    }
-}
-
-impl ConstantTimeEq for i8 {
-    #[inline]
-    fn ct_eq(&self, other: &i8) -> Choice {
-        (*self as u8).ct_eq(&(*other as u8))
-    }
-}
-
+generate_integer_equal!(u8, i8, 8);
 generate_integer_equal!(u16, i16, 16);
 generate_integer_equal!(u32, i32, 32);
 generate_integer_equal!(u64, i64, 64);
@@ -1067,9 +1021,7 @@ pub trait ConstantTimeLess: ConstantTimeEq + ConstantTimeGreater {
     /// ```
     #[inline]
     fn ct_lt(&self, other: &Self) -> Choice {
-        let gt = self.ct_gt(other).0;
-        let eq = self.ct_eq(other).0;
-        Choice::from_canonical(1 ^ (gt | eq))
+        !self.ct_gt(other) & !self.ct_eq(other)
     }
 }
 

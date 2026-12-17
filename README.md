@@ -1388,12 +1388,13 @@ negative controls:
 - **Independent audit A1 (`CtOption` Debug).** The derived `Debug` printed the
   stored payload even for `None`, contrary to the type's "never exposed" contract;
   `Debug` is manual now and renders the value field as `None` unless `is_some`.
-- **Independent audit A2 (equality path).** Primitive equality/comparison and
-  `Choice::ct_eq` use the canonical constructor instead of re-normalizing known
-  0/1 results; `ct_lt` folds to one barrier; and a hidden defaulted
-  `ConstantTimeEq::ct_eq_slice_equal` hook lets `[u8]::ct_eq` keep its per-byte
-  shape (deliberately distinct from this crate's 8-byte `ct_eq_independent` fold
-  used by the hardened second gate) while halving its per-byte barriers.
+- **Independent audit A2 (equality canonicalization).** Primitive
+  `ct_eq`/`ct_gt` results are always 0/1, so they use the canonical constructor
+  to skip redundant normalization while keeping the same optimization barrier.
+  A faster single-barrier slice loop and word fold were evaluated and rejected:
+  `[T]::ct_eq` retains the upstream per-element barrier plus the #156
+  accumulator barrier and its per-byte shape, keeping it distinct from the
+  crate's 8-byte `ct_eq_independent` hardened gate fold.
 - **Independent audit A3 (hardening).** `BlackBox` Debug reads through its
   barrier and `Ordering` conditional selection asserts the valid discriminant in
   debug builds.
@@ -1417,8 +1418,8 @@ blake3/                     vendored BLAKE3 1.8.7 with the D-01/D-02/D-04/D-05/D
                             vendored reference implementation/vectors for its own suite
 subtle/                     vendored subtle 2.6.1 with the Choice::from normalization
                             (upstream #155), per-iteration ct_eq accumulator barrier
-                            (upstream #156), redacted CtOption Debug and the
-                            shape-preserving single-barrier per-byte equality path
+                            (upstream #156), redacted CtOption Debug and canonical
+                            primitive equality results without barrier reduction
 tests/                      differential vectors and their replay
 tools/ref_impl.py           independent Python reference implementation
 tools/gen_test_vectors.py   fixture generator for the differential vectors
