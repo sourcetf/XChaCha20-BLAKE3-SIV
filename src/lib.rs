@@ -22,10 +22,12 @@
 //! ```
 //!
 //! For `v0.6`, the target commitment is output-bound at `2^-520` per candidate
-//! key (`2^-264` expected over the key space), CMT-3 is `2^260` (the 520-bit
-//! output birthday), the key route is `2^384`, and AAD/inner is `2^128`; HChaCha20
-//! and assumptions A2/A2′ do not appear. See [`v06`] and
-//! `SECURITY-ANALYSIS.md` §4.15 for the full argument.
+//! key (`2^-264` expected over the key space); the attacker-chosen CMT-3 is
+//! `≈ 2^256` — a graded collision attack (collide `(k_out, enc_seed[0..24])`
+//! at `2^224`, then hit the linked-message 256-bit `X` at `2^256`) tying
+//! `v0.4`, not the earlier `2^260` output-birthday claim; the key route is
+//! `2^384`, and AAD/inner is `2^128`; HChaCha20 and assumptions A2/A2′ do not
+//! appear. See [`v06`] and `SECURITY-ANALYSIS.md` §4.15 for the full argument.
 //!
 //! The `v0.3` construction described below is the frozen original revision,
 //! reachable as [`v03`] or as the crate root when the `v06` feature is disabled.
@@ -109,17 +111,18 @@
 //!   [`decrypt`].
 //! * Detached, in-place: [`encrypt_in_place_detached`] /
 //!   [`decrypt_in_place_detached`], for protocols that keep the tag separate or
-//!   want to avoid a second allocation.  They do not allocate the message buffer,
-//!   but they are **not allocation-free**: `derive_tag` tries one contiguous buffer when
-//!   `48 + aad.len() + msg.len()` lands in `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT`
-//!   (2 KiB..64 KiB; with an empty AAD that is message lengths 2000..=65488, and
-//!   every AAD byte moves both ends down by one),
-//!   falling back to the three-part hash if the allocator refuses, and under
-//!   `ultra` `decrypt_in_place_detached` allocates two witness buffers fallibly,
-//!   so it can return [`Error::AllocationFailed`].  The message-sized buffers are
-//!   all fallible — the fast path falls back to the three-part hash, and the
-//!   witness buffers return an error — so none of these entries aborts on a
-//!   refusal of one; "allocation-free" is nevertheless the wrong word for them.
+//!   want to avoid a second allocation.  Under the default `v0.6` (and `v0.5`)
+//!   the tag hash streams the AAD and message parts with no concat allocation,
+//!   so these entry points allocate nothing in the default build.  In `v0.3`/`v0.4`,
+//!   which share `derive_tag`'s contiguous fast path, `derive_tag` tries one
+//!   bounded buffer when `48 + aad.len() + msg.len()` lands in
+//!   `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT` (2 KiB..64 KiB; with an empty AAD that is
+//!   message lengths 2000..=65488, and every AAD byte moves both ends down by one),
+//!   falling back to the three-part hash if the allocator refuses.  Under `ultra`
+//!   `decrypt_in_place_detached` allocates two witness buffers fallibly, so it can
+//!   return [`Error::AllocationFailed`].  The message-sized buffers are all
+//!   fallible — the fast path falls back to the three-part hash, and the witness
+//!   buffers return an error — so none of these entries aborts on a refusal of one.
 //!   See the type docs for both.
 //!
 //! Key properties:
@@ -134,9 +137,10 @@
 //!   `≈ 1` second key in the key space (existence `≈ 0.63`; a game that requires one
 //!   *output* key different from `K₁` has `≈ 0.368`), i.e. key-search level.  The width does **not**
 //!   set this bound.  Read the "Security level" section
-//!   below before relying on a number: this crate advertised `2^260` for these for a
-//!   while, and that was wrong — the tag is a function of a 256-bit chaining value, so
-//!   what it *collides* at is `2^128`, well below the key.
+//!   below before relying on a number: this crate advertised `2^260` for tag
+//!   collisions for a while, and that was wrong — the tag is a function of a
+//!   256-bit chaining value, so what it *collides* at is `2^128`, well below the
+//!   key; the `v0.6` attacker-chosen CMT-3 level is `≈ 2^256`, not `2^260`.
 //! - SIV mode: tag computed before encryption, nonce-misuse resistant
 //! - Fault-injection hardening, **on by default** (the `hardened` feature): the
 //!   accept/reject decision becomes a second, independently *shaped* comparison over
@@ -165,7 +169,8 @@
 //! revision described above, reachable at [`v03`]); for the crate-root default
 //! `v0.6`, the binding numbers are the ones stated in "Default revision: v0.6"
 //! above and `SECURITY-ANALYSIS.md` §4.15 (target `2^-520` per candidate key,
-//! `2^-264` expected, CMT-3 `2^260`, key route `2^384`, AAD/inner `2^128`).
+//! `2^-264` expected, CMT-3 `≈ 2^256` by the graded attack tying `v0.4`, key route
+//! `2^384`, AAD/inner `2^128`).
 //!
 //! | Property | Strength | Determined by |
 //! | --- | --- | --- |
@@ -4580,7 +4585,8 @@ pub mod v05;
 /// Opt-in v0.6 direct-material variant: v0.5's seed binding in a one-block,
 /// 64-byte outer tag input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`). The 704-bit state
 /// makes the tag output-bound, restoring the `2^-520` target (expected
-/// `2^-264`) with CMT-3 `2^260`; this is the seed-binding RFC candidate.
+/// `2^-264`) while CMT-3 is `≈ 2^256` by a graded collision attack, tying
+/// `v0.4`; this is the seed-binding RFC candidate.
 /// Additive; the default v0.6 API is unchanged. See the module documentation
 /// and `SECURITY-ANALYSIS.md` §4.15.
 #[cfg(feature = "v06")]
@@ -4591,14 +4597,14 @@ pub mod v06;
 ///
 /// It moved out of the crate root so the root's six entry-point names can belong to
 /// the newest revision (see the re-exports below) without a second copy of anything.
-/// Nothing about the construction changed in the move: the bodies, their wipes, their
-/// gates and their witness cross-checks are the ones the guards already pin.
+/// The wire format, guards, wipes and witness cross-checks are unchanged; only the
+/// module path and import spelling moved, and the guards now read this file too.
 pub mod v03;
 
 /// The crate's entry points: the newest revision by default.
 ///
 /// `v0.6` is the default construction — its tag is output-bound (`2^-520` per second
-/// key, CMT-3 `2^260`) where `v0.3`'s target commitment is `subkey`-bound at `2^-256`
+/// key, CMT-3 `≈ 2^256`, graded and tied with `v0.4`) where `v0.3`'s target commitment is `subkey`-bound at `2^-256`
 /// and its attacker-chosen routes sit at `2^128`. The old "the wire format is frozen at
 /// v0.3" reason for shipping the weaker default does not apply to a 0.1.0 crate that has
 /// never been published: there is no deployed ciphertext to stay compatible with, and a

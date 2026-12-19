@@ -383,27 +383,46 @@ def main():
         check("v0.5 DAE loss is q_c+6 A3 applications", Q_C + 6 == (1 << 33) + 34)
         v05_q = 1 << 128
         v05_cmt1 = birthday(v05_q, INNER_BITS) + 2 * birthday(v05_q, TAG_COLL_BITS)
-        # The tag's effective state is 320 bits, so the R collision is
-        # q^2/2^321 -- about 2^-65 at q=2^128 -- and CMT-3 is ~2^160, not 2^256.
-        # The 832-bit (k_out || enc_seed || X) O-instance cannot be hit by a
-        # CMT-3 pair (every such pair has different enc_seed), so it is not charged.
-        v05_cmt3 = birthday(v05_q, V05_STATE)
+        # The tag's effective state is 320 bits, so the generic R-collision term is
+        # q^2/2^321 -- an *upper bound* on the tag map, crossing 1/2 at q ~ 2^160.
+        # It is not a known CMT-3 attack: a CMT-3 pair must also satisfy the single-
+        # ciphertext/message linkage, and no construction reaches 2^160 (the best
+        # known constructions are far above it).  v0.5 is dominated by v0.4 on its
+        # target commitment (2^-320 vs 2^-512), which is the reason it is not an RFC
+        # candidate; do not rank it by comparing this generic upper bound with v0.4's
+        # 2^256 tight attack.  The 832-bit O-instance is equally not charged: a CMT-3
+        # pair has different enc_seed.
+        v05_generic_state_collision = birthday(v05_q, V05_STATE)
         check("v0.5 CMT-1 at q=2^128 is the same 2^128-level bound",
               v05_cmt1 < Fraction(1, 1) + pow2(-200))
-        check("v0.5 CMT-3 at q=2^128 is ~2^-65 (state-bound), not 2^-256",
-              pow2(-66) <= v05_cmt3 <= pow2(-64), f"{log2_frac(v05_cmt3):.3f}")
-        check("v0.5 CMT-3 reaches 1/2 at q ~ 2^160, not 2^256",
+        check("v0.5 generic R-collision upper bound at q=2^128 is ~2^-65",
+              pow2(-66) <= v05_generic_state_collision <= pow2(-64),
+              f"{log2_frac(v05_generic_state_collision):.3f}")
+        check("v0.5 generic state-collision upper bound crosses 1/2 at q ~ 2^160 (not an attack level)",
               320 / 2 == 160 and (V05_STATE + 1) // 2 == 160)
+        check("v0.5 dominance over v0.4 is on the target axis (2^-320 weaker than 2^-512)",
+              v05_per_candidate == pow2(-320) and v05_per_candidate > pow2(-512))
 
     # --- the v0.6 one-block repair (§4.15), opt-in --------------------------
     # v0.5's formula with the outer tag input exactly 64 bytes:
     # DOM_TAG || enc_seed[0..24] || X.  The state is 704 bits (the 256-bit key
     # plus the 448 free block bits) against a 520-bit output, so the target is
-    # output-bound: 2^-520 per second key (2^-264 expected), CMT-3 2^260.
+    # output-bound: 2^-520 per second key (2^-264 expected).
+    #
+    # CMT-3 is NOT 2^260.  The joint outer map is graded: first collide
+    # (k_out, enc_seed[0..24]) (448 bits, birthday 2^224), then find a linked-
+    # message inner-digest equality X1 = X2 (256-bit target, 2^256).  The total
+    # is ~2^256, tying v0.4's tight attack; the 520-bit output birthday 2^260 is
+    # only the generic R term and a non-tight upper bound.
     if v06:
         V06_STATE = 704
         V06_PAIR = 512
         V06_MATERIAL = 768
+        V06_GRADED_MATERIAL_BITS = 256 + 192  # k_out + enc_seed[0..24]
+        V06_GRADED_STAGE1 = V06_GRADED_MATERIAL_BITS // 2  # birthday 2^224
+        V06_GRADED_STAGE2 = 256  # linked-message X target, 2^256
+        V06_GRADED_ATTACK = max(V06_GRADED_STAGE1, V06_GRADED_STAGE2)
+        V04_CMT3_ATTACK = 256
         v06_per_candidate = max(pow2(-V06_STATE), pow2(-520))
         check("v0.6 target per candidate is the 520-bit output route, 2^-520",
               v06_per_candidate == pow2(-520), str(v06_per_candidate))
@@ -433,19 +452,34 @@ def main():
               Q_C + 4 == (1 << 33) + 32)
         check("v0.6 DAE loss is q_c+5 A3 applications",
               Q_C + 5 == (1 << 33) + 33)
+        check("v0.6 graded stage 1 collides (k_out, enc_seed[0..24]) at 2^224",
+              V06_GRADED_MATERIAL_BITS == 448 and V06_GRADED_STAGE1 == 224)
+        check("v0.6 graded stage 1 birthday at 2^224 is ~1/2",
+              abs(birthday(1 << 224, V06_GRADED_MATERIAL_BITS) - Fraction(1, 2))
+              < Fraction(1, 1 << 100))
+        check("v0.6 graded stage 2 needs ~2^256 linked-message X candidates",
+              V06_GRADED_STAGE2 == 256)
+        check("v0.6 graded CMT-3 attack costs ~2^256 (dominated by stage 2)",
+              V06_GRADED_ATTACK == 256)
         v06_q = 1 << 128
         v06_cmt1 = birthday(v06_q, INNER_BITS) + 2 * birthday(v06_q, TAG_BITS)
-        # The state is 704 bits but the output is 520, so the tag collision is
-        # the 520-bit output birthday: q^2/2^521, 1/2 at q ~ 2^260.
-        v06_cmt3 = birthday(v06_q, TAG_BITS)
+        # Generic 520-bit tag-output birthday term (R): q^2/2^521, crossing 1/2 at
+        # q ~ 2^260.  It is an upper-bound term on the tag map, not the CMT-3 attack
+        # level: the graded attack reaches a win at ~2^256, so effective CMT-3
+        # security is at most 2^256, tying v0.4.
+        v06_cmt3_generic_output = birthday(v06_q, TAG_BITS)
+        v06_cmt3_effective = min(TAG_BITS // 2, V06_GRADED_ATTACK)
         check("v0.6 CMT-1 at q=2^128 is the same 2^128-level bound",
               v06_cmt1 < Fraction(1, 1) + pow2(-200))
-        check("v0.6 CMT-3 at q=2^128 is ~2^-265 (output-bound)",
-              pow2(-266) <= v06_cmt3 <= pow2(-264), f"{log2_frac(v06_cmt3):.3f}")
-        check("v0.6 CMT-3 reaches 1/2 at q ~ 2^260, not 2^256",
+        check("v0.6 generic tag-output collision term at q=2^128 is ~2^-265",
+              pow2(-266) <= v06_cmt3_generic_output <= pow2(-264),
+              f"{log2_frac(v06_cmt3_generic_output):.3f}")
+        check("v0.6 generic output birthday crosses 1/2 at q ~ 2^260 (upper-bound term only)",
               TAG_BITS / 2 == 260 and (TAG_BITS + 1) // 2 == 260)
-        check("v0.6 dominates v0.4 on the target (520 > 512)", 520 > 512)
-        check("v0.6 dominates v0.4 on CMT-3 (260 > 256)", 260 > 256)
+        check("v0.6 CMT-3 effective security is 2^256, tied with v0.4",
+              v06_cmt3_effective == 256 and v06_cmt3_effective == V04_CMT3_ATTACK)
+        check("v0.6 dominates v0.4 on the target (520 > 512), not on CMT-3",
+              520 > 512 and v06_cmt3_effective == V04_CMT3_ATTACK)
 
     # --- the numbers quoted in the analysis ---------------------------------
     check("outer tag collision is 2^-512-class per pair, not 2^-521 only",
@@ -502,8 +536,11 @@ def main():
             print("  is numerically larger than 2^-520, but a pair match alone does")
             print("  not produce the seed-bound tag. The 768-bit full-material")
             print("  collision is A6's key route, 2^-768, dominated.)")
-            print("  CMT-3 output birthday 2^260; CMT-1 2^128; forgery 2^-256")
-            print("  (key guessing: K' = K* forges); key route 2^384; AAD/inner 2^128.")
+            print("  CMT-3 is ~2^256 by the graded collision attack (stage-1")
+            print("  (k_out, enc_seed[0..24]) birthday at 2^224, then a 2^256 linked-")
+            print("  message X target), tying v0.4; the 2^260 output birthday is only")
+            print("  the generic R term, not the security level. CMT-1 2^128; forgery")
+            print("  2^-256 (key guessing: K' = K* forges); key route 2^384; AAD/inner 2^128.")
             print()
 
     if FAIL:

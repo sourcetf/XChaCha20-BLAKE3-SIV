@@ -9,7 +9,8 @@ is a collision of the 512-bit pair `(k_out, X)`, so A6's `O`-instance (A6⁺)
 closes the upper bound at `2^256` (`joint_collision_separation.py` separates the
 marginal instance from that `O`-instance).  This file is retained as the finite
 A6-vs-A7 separation, and as the record of why the older analysis reached for a
-target assumption.
+target assumption. Its scope is the v0.3/v0.4 `(k_out, X)` shape; v0.6's
+seed-bound map is graded (`~2^256`), see SECURITY-ANALYSIS.md §4.15.
 
 The toy family is unchanged: it has birthday-only collisions (A6) but every
 chosen target has a one-evaluation preimage under key 0 (A7 fails).  That

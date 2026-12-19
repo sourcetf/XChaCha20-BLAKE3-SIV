@@ -17,6 +17,9 @@ resistance for every map the theorem collides and this tool checks its
 O-instance (written A6+ in the text) plus the CMT-3 scope: equal enc_seed with
 the common tag forces equal KDF keys, equal keystreams and equal plaintexts, so
 every CMT-3 win has different enc_seed and equal-enc_seed O-collisions are CMT-1.
+This encoding is the v0.3/v0.4 outer map `O = (k_out, X)`; v0.5/v0.6 bind seed
+material and are covered by the seed-bound Coq extension / §4.13/§4.15, with
+v0.6's graded `~2^256` attack pinned by `commitment_bound.py --v06`.
 
 Three checks, deliberately independent:
 

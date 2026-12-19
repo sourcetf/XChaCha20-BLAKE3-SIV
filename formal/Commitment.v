@@ -19,10 +19,15 @@
           equal" -- i.e. it carries an inner-digest or a tag collision;
       (3) a CMT-1 pair (equal plaintexts) with both tags equal to T and with
           collision-freedom of HC and of the (k_in, k_out) map forces the two
-          contexts equal -- so a CMT-1 win needs one of those collisions.
+          contexts equal -- so a CMT-1 win needs one of those collisions;
+      (4) the seed-bound extension (Section SeedBoundModel): the v0.5/v0.6 tag
+          map R(kout, bseed(seed), X) cannot be collision-free on
+          (kout, bseed(seed), X) while an accepting CMT-3 pair has no inner- or
+          outer-input collision -- the seed-binding shape of (2).
 
-    Not mechanized here: the hybrid/DAE game-based reduction (§4.10-§4.12) and
-    the primitive PRF conjectures; see formal/README.md. *)
+    Not mechanized here: the hybrid/DAE game-based reduction (§4.10-§4.12), the
+    graded collision *costs* (~2^256 for v0.6), and the primitive PRF
+    conjectures; see formal/README.md. *)
 
 Require Import Arith.
 
@@ -157,3 +162,87 @@ Section Model.
   Qed.
 
 End Model.
+
+(** * Seed-bound tag shape (v0.5 and v0.6)
+
+    The first section models the v0.3/v0.4 tag R(k_out, X).  The opt-in revisions
+    bind part or all of the encryption seed inside the outer tag map:
+
+      v0.5:  T = R(k_out, bseed(enc_seed), X) with bseed the full 32-byte seed
+      v0.6:  T = R(k_out, bseed(enc_seed), X) with bseed the first 24 bytes
+
+    This section proves the same structural case split for that shape with the
+    bound-seed component abstracted as [bseed : D -> P].  It covers the
+    seed-bound collision statement at every width; it does **not** formalize the
+    graded-collision *costs* (the 2^256 v0.6 attack, the non-tight v0.5 upper
+    bound), which are argument/arithmetic in SECURITY-ANALYSIS.md and
+    tools/commitment_bound.py. *)
+
+Section SeedBoundModel.
+  Context {K N A D M C P : Type}.
+
+  Variable seed : K -> N -> D.
+  Variable kout : K -> N -> D.
+  Variable kin  : K -> N -> D.
+  Variable bseed : D -> P.
+  Variable KDFa : D -> D -> D.
+  Variable KDFb : D -> D -> D.
+  Variable KS : D -> D -> D -> M.
+  Variable Xor : C -> M -> M.
+  Variable I : D -> N -> A -> M -> D.
+  Variable R : D -> P -> D -> D.
+
+  Definition sb_ek (k : K) (n : N) (t : D) : D := KDFa (seed k n) t.
+  Definition sb_en (k : K) (n : N) (t : D) : D := KDFb (seed k n) t.
+  Definition sb_pt (k : K) (n : N) (a : A) (c : C) (t : D) : M :=
+    Xor c (KS (sb_ek k n t) (sb_en k n t) t).
+  Definition sb_xt (k : K) (n : N) (a : A) (c : C) (t : D) : D :=
+    I (kin k n) n a (sb_pt k n a c t).
+  Definition sb_tg (k : K) (n : N) (a : A) (c : C) (t : D) : D :=
+    R (kout k n) (bseed (seed k n)) (sb_xt k n a c t).
+
+  (** Equal full enc_seed fixes both KDF keys and therefore the keystream; with a
+      common ciphertext the plaintexts agree. *)
+  Lemma sb_equal_seed_implies_equal_plaintext :
+    forall k1 n1 a1 k2 n2 a2 c t,
+      seed k1 n1 = seed k2 n2 ->
+      sb_pt k1 n1 a1 c t = sb_pt k2 n2 a2 c t.
+  Proof.
+    intros k1 n1 a1 k2 n2 a2 c t Hseed.
+    unfold sb_pt, sb_en, sb_ek.
+    rewrite Hseed.
+    reflexivity.
+  Qed.
+
+  Corollary sb_cmt3_has_different_seed :
+    forall k1 n1 a1 k2 n2 a2 c t,
+      sb_pt k1 n1 a1 c t <> sb_pt k2 n2 a2 c t ->
+      seed k1 n1 <> seed k2 n2.
+  Proof.
+    intros k1 n1 a1 k2 n2 a2 c t Hneq Hseed.
+    apply Hneq. apply sb_equal_seed_implies_equal_plaintext. exact Hseed.
+  Qed.
+
+  (** A CMT-3 pair for a seed-bound tag cannot satisfy both the inner-digest
+      collision-freedom statement and the outer-map collision-freedom statement
+      on (k_out, bseed(enc_seed), X): one of them must fail. *)
+  Theorem sb_cmt3_needs_seed_bound_collision :
+    forall k1 n1 a1 k2 n2 a2 c t,
+      sb_tg k1 n1 a1 c t = t ->
+      sb_tg k2 n2 a2 c t = t ->
+      sb_pt k1 n1 a1 c t <> sb_pt k2 n2 a2 c t ->
+      ~( (sb_xt k1 n1 a1 c t = sb_xt k2 n2 a2 c t ->
+          kin k1 n1 = kin k2 n2 /\ n1 = n2 /\ a1 = a2 /\
+          sb_pt k1 n1 a1 c t = sb_pt k2 n2 a2 c t)
+       /\ (sb_tg k1 n1 a1 c t = sb_tg k2 n2 a2 c t ->
+          kout k1 n1 = kout k2 n2 /\
+          bseed (seed k1 n1) = bseed (seed k2 n2) /\
+          sb_xt k1 n1 a1 c t = sb_xt k2 n2 a2 c t)).
+  Proof.
+    intros k1 n1 a1 k2 n2 a2 c t Ht1 Ht2 Hneq [Hinner Houter].
+    assert (Htags : sb_tg k1 n1 a1 c t = sb_tg k2 n2 a2 c t) by congruence.
+    destruct (Houter Htags) as [Hko [Hbs Hx]].
+    destruct (Hinner Hx) as [_ [_ [_ Hm]]].
+    exact (Hneq Hm).
+  Qed.
+End SeedBoundModel.

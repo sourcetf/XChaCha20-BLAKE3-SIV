@@ -48,7 +48,7 @@
 #         tools/ctgrind.sh --setup  # print how to obtain valgrind here
 #
 # Exit codes: 0 clean; 1 no clean/leak verdict (a control or input failed: the
-#             negative control was not detected, the four filters did not all
+#             negative control was not detected, the six filters did not all
 #             match, the planted-leak self-test was not reported, the suppression
 #             file was missing or widened, or no test binary was built -- the
 #             output says which); 3 could not run (no valgrind, or a valgrind that
@@ -60,6 +60,9 @@ set -euo pipefail
 
 SELFTEST=1
 CARGO_ARGS=()
+# The opt-in v0.4/v0.5 modules carry their own four entry points; build them into
+# every configuration so a branch there cannot hide behind a root-only run.
+FEATURES_ARGS=(--features v04,v05)
 for arg in "$@"; do
   case "$arg" in
     --selftest) SELFTEST=1 ;;
@@ -265,7 +268,7 @@ rm -f "$DEPS_DIR"/ctgrind-*
 build_log="$(mktemp)"
 if ! BIN="$(RUSTFLAGS="-C target-feature=+crt-static -C strip=none -C debuginfo=2" \
   cargo test --locked --release --target "$TARGET" --test ctgrind --no-run --message-format=json \
-    "${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"}" 2>"$build_log" | cargo_ctgrind_executable)"; then
+    "${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"}" "${FEATURES_ARGS[@]}" 2>"$build_log" | cargo_ctgrind_executable)"; then
   # Under `set -euo pipefail` the bare assignment used to exit with cargo's status
   # inside the command substitution, so this message never printed and cargo's
   # diagnostics went to /dev/null -- and verify.sh saw 101 rather than the tool's 1.
@@ -340,7 +343,9 @@ out="$("$VG" --error-exitcode=99 --suppressions="$SUPP" --quiet \
   encrypt_does_not_branch_on_secrets \
   decrypt_does_not_branch_on_secrets \
   encrypt_in_place_does_not_branch_on_secrets \
-  constant_time_eq_does_not_branch_on_operands 2>&1)"
+  constant_time_eq_does_not_branch_on_operands \
+  v04_entry_points_do_not_branch_on_secrets \
+  v05_entry_points_do_not_branch_on_secrets 2>&1)"
 rc=$?
 set -e
 
@@ -383,16 +388,16 @@ if [ "$rc" -eq 99 ] && [ "$total" -eq 0 ]; then
   printf '%s\n' "$out" | tail -25 >&2
   exit 1
 fi
-# The four filters above must have matched four tests. A filter that matches
+# The six filters above must have matched six tests. A filter that matches
 # nothing makes libtest print "0 passed" and exit 0, and valgrind then has nothing
 # to report either -- so the count is the only thing that says the check ran at
 # all. (Measured: renaming one test in tests/ctgrind.rs turned this whole stage
 # into a silent no-op.)
 # Here-string, not `printf | grep -q`: under `pipefail`, grep exiting at its first
-# match can give printf SIGPIPE (141), which reads as "the four tests did not run"
+# match can give printf SIGPIPE (141), which reads as "the six tests did not run"
 # when they did.
-if ! grep -qE '^test result: ok\. 4 passed' <<<"$out"; then
-  echo "FAIL: the four named constant-time tests did not all run -- a renamed or" >&2
+if ! grep -qE '^test result: ok\. 6 passed' <<<"$out"; then
+  echo "FAIL: the six named constant-time tests did not all run -- a renamed or" >&2
   echo "      moved test makes this check pass while testing nothing. Output was:" >&2
   printf '%s\n' "$out" | tail -25 >&2
   exit 1
@@ -548,7 +553,7 @@ PLANT
     export CARGO_TARGET_DIR="$WORK/tree/target"
     RUSTFLAGS="-C target-feature=+crt-static -C strip=none -C debuginfo=2" \
       cargo test --locked --release --target "$TARGET" --test ctgrind --no-run --message-format=json \
-      "${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"}" >"$WORK/planted-build.json" 2>/dev/null )
+      "${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"}" "${FEATURES_ARGS[@]}" >"$WORK/planted-build.json" 2>/dev/null )
   planted_bin="$(cargo_ctgrind_executable < "$WORK/planted-build.json")"
   [ -n "$planted_bin" ] || { echo "FAIL: no planted test binary" >&2; exit 1; }
 

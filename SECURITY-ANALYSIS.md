@@ -153,11 +153,14 @@ assumption, it is a hope.
 > the empty-message shortcut, but the 72-byte tag message is **two BLAKE3 blocks**, and the
 > commitment target is set by the tag's effective state, not by the 65-byte output: the root
 > output is `compress(CV₁, tail, c, |tail|, ROOT)` with a 256-bit `CV₁` and an 8-byte `tail`, so
-> the target is **`2^-320` per candidate** (`2^-64` expected over the `2^256` key space) and the
-> attacker-chosen CMT-3 bound is **`2^160`**, not `2^-520`/`2^-264`/`2^256` (§4.5, §4.13,
-> `tools/tag_state.py`). **`v0.5` as implemented is dominated by `v0.4`** and does not achieve
-> its goal; §4.13 records the one-block 64-byte repair, which is a wire-format change and is
-> implemented separately as the opt-in `v0.6` revision (§4.14, §4.15), not by changing `v0.5`.
+> the target is **`2^-320` per candidate** (`2^-64` expected over the `2^256` key space)
+> (§4.5, §4.13, `tools/tag_state.py`). The generic 320-bit-state collision birthday
+> **`2^160`** is only an upper-bound term, not a reached CMT-3 attack cost (the
+> single-ciphertext/message linkage keeps best known attacks far above it), so `v0.5`'s
+> dominance is on the **target** axis (`2^-320` vs `v0.4`'s `2^-512`). **`v0.5` as
+> implemented is dominated by `v0.4`** and does not achieve its goal; §4.13 records the
+> one-block 64-byte repair, which is a wire-format change and is implemented separately as
+> the opt-in `v0.6` revision (§4.14, §4.15), not by changing `v0.5`.
 > Because the material is
 > BLAKE3 rather than ChaCha20, `v0.5` also has **no second ChaCha20 counter-0 use**: the only
 > ChaCha20 call is the message keystream, so §4.1's derivation/keystream coincidence does not
@@ -165,18 +168,22 @@ assumption, it is a hope.
 > entry-point set and the `ultra` witness; `v0.6` is the default (since the crate root's
 > entry points moved to it) and `v0.3` is reachable at `v03::`.
 
-> **Revision note (`v0.6` — the RFC seed-binding candidate).** The opt-in `v0.6` revision is
-> `v0.5` with the repair §4.13 already described: the outer tag input is **exactly 64 bytes**,
-> `T = B3(k_out, DOM_TAG ‖ enc_seed[0..24] ‖ X)`. One BLAKE3 block, so the final compression
-> sees the 256-bit key plus the 448 free block bits: a **704-bit state** against the 520-bit
-> output. The tag is therefore **output-bound**: target `2^-520` per second key (`2^-264`
-> expected over the `2^256` key space) and CMT-3 the 520-bit output birthday, `2^260`. The
+> **Revision note (`v0.6` — the RFC seed-binding candidate).** The `v0.6` revision — the
+> crate-root default — is `v0.5` with the repair §4.13 already described: the outer tag
+> input is **exactly 64 bytes**, `T = B3(k_out, DOM_TAG ‖ enc_seed[0..24] ‖ X)`. One BLAKE3
+> block, so the final compression sees the 256-bit key plus the 448 free block bits: a
+> **704-bit state** against the 520-bit output. The tag is therefore **output-bound**:
+> target `2^-520` per second key (`2^-264` expected over the `2^256` key space). Its
+> attacker-chosen CMT-3 is **`≈2^256`**, not the `2^260` output birthday: a graded
+> collision attack first collides `(k_out, enc_seed[0..24])` (448 bits, birthday `2^224`)
+> and then matches the linked-message 256-bit inner digest `X` at `2^256`; it ties `v0.4`,
+> while `2^260` is only the generic output-birthday upper-bound term. The
 > assumption list is the same five as v0.5 (A1, A3, A3′, A6, A7-tag; **A7-tag** binds the tag
 > target, while **A3′** is the 512-bit material second-key guard and is not a target route —
 > a pair match alone does not produce the tag, which also binds `enc_seed[0..24]`). It binds only `enc_seed[0..24]` in the tag; the full
-> 32 bytes key the KDF. Full v0.3 entry-point set, `ultra` witness, independent model/KAT and
-> Python vectors; §4.15 is its specification, §4.14 the revision selection. `v0.3` remains the
-> default; `v0.5` is retained as a tested stepping stone.
+> 32 bytes key the KDF. Full v0.3 entry-point set, `ultra` witness, vendored-blake3 Rust
+> model/KAT and Python vectors; §4.15 is its specification, §4.14 the revision selection.
+> `v0.6` is the crate-root default; `v0.5` is retained as a tested stepping stone.
 
 **A1 (ChaCha20 is a PRF / secure stream cipher).** For a uniformly random key `k`, the
 function `(n, c) ↦ CC(k, n, c)` is indistinguishable from a uniformly random function
@@ -352,11 +359,15 @@ of `D`, not a separate object), and — for CMT-3 — the **joint outer map**
 δ_O(q) ≤ q²/2^513        δ_D(q) ≤ q²/2^257 + q²/2^513
 ```
 
-(In `v0.5`, whose tag binds `enc_seed`, the attacker-chosen key route is instead the
-768-bit material birthday `δ_D ≤ q²/2^769`; the joint outer map `(k_out, enc_seed, I)` is
-832 bits, but a CMT-3 win excludes `enc_seed₁ = enc_seed₂`, so that instance cannot be hit and
-is not charged. What *is* charged for `v0.5` is `δ_R` over the tag's 320-bit effective state
-(§4.5): `δ_R ≤ q²/2^321`, not `q²/2^513`. `δ_I` is unchanged.)
+(In `v0.5`/`v0.6`, whose tags bind seed material, the attacker-chosen map is seed-bound
+and graded. For `v0.5`, a CMT-3 pair has different `enc_seed`, so the 832-bit
+`(k_out, enc_seed, I)` instance cannot be hit; the generic `R` collision term is
+`q²/2^321` (320-bit root state), an upper bound no known CMT-3 attack reaches. For `v0.6`,
+`R(k_out, enc_seed[0..24], X)` has a generic 520-bit output-collision bound `q²/2^521`,
+but the map is not a generic 704-bit random function: an attacker can first collide the
+448-bit `(k_out, enc_seed[0..24])` at `2^224` and then match the linked-message 256-bit `X`
+at `2^256`, giving a `≈2^256` CMT-3 attack tying `v0.4`; `2^260` is only the generic
+upper-bound term and is not tight. `δ_I` is unchanged.)
 This is not a PRF conjecture — it asks only that distinct inputs not collide, not that the
 outputs be indistinguishable — but it **is** a sixth assumption, and the random-key PRF
 statements above do **not** imply it: the commitment adversary chooses its keys, and collision
@@ -392,12 +403,18 @@ not assumed and is no longer needed for the upper bound.
 A6⁺ it means the collision-resistance statement above for the 512-bit map
 `O(c) = (k_out(c), I(c))`, over pairs with different `enc_seed`. It is the same property on a
 wider map, not a stronger kind of conjecture: the ideal model makes `O` a 512-bit random
-function on different-material contexts (832 bits in `v0.5`, since the tag binds `enc_seed`), so
-the instance holds there, while
-`tools/joint_collision_separation.py` shows the marginals do not imply it. It is collision-only,
-not target resistance. **In `v0.5` the `O`-instance is not used:** a CMT-3 pair always has
-different `enc_seed`, which makes the 832-bit `O` input impossible to collide; what binds there
-is the tag's 320-bit root state (§4.5), with `δ_R ≤ q²/2^321`.
+function on different-material contexts, so the instance holds there, while
+`tools/joint_collision_separation.py` shows the marginals do not imply it. It is
+collision-only, not target resistance. In `v0.5` and `v0.6` a CMT-3 pair always has different
+`enc_seed`; the tag binds seed material, so the relevant outer map is seed-bound and the
+`O`-instance is not a generic 512/704-bit object. **In `v0.5` the `O`-instance is not used:**
+the 832-bit `(k_out, enc_seed, I)` input cannot be collided by a CMT-3 pair, and the
+remaining 320-bit root-state `R` bound `δ_R ≤ q²/2^321` is only a generic upper bound, not
+a reached attack cost. **In `v0.6` the generic 520-bit output `R` bound `q²/2^521` is an
+upper-bound term only:** the seed-bound outer map is graded, and the staged collision attack
+of §4.15 (448-bit `(k_out, enc_seed[0..24])` birthday at `2^224`, then linked-message 256-bit
+`X` target at `2^256`) ties `v0.4` at `≈2^256`; A6⁺ as a generic 704-bit `O`-collision
+assumption does not hold at that cost and is not used that way.
 
 **A7 (chosen-key target resistance — historical, *not* assumed).** Fix a target
 `x* ∈ {0,1}^256`. An adversary may make `q` queries `(k_i, m_i)` with keys of its choice and
@@ -1119,8 +1136,9 @@ they are stated separately:
   the upper bound is `q²/2^512`, and this route meets it at `2^256`. So `v0.2`'s `K`-in-input
   had closed the key-commitment break, `v0.3` reopens it at `2^128`, and the salamander half is
   not reached at `2^128` at all. `2^128` is infeasible today, and Theorem 5 bounds the
-  attacker-chosen games (CMT-1 `≈2^128` and tight; CMT-3 `≈2^256` and tight under A6⁺, see
-  §4.5), so the *target* commitment — the property
+  attacker-chosen games (CMT-1 `≈2^128` and tight; for `v0.3`/`v0.4` CMT-3 `≈2^256` and tight
+  under A6⁺, with `v0.6` tying at `≈2^256` by the graded attack of §4.15; see §4.5), so the
+  *target* commitment — the property
   this crate actually claims, `≈ 2^-256`
   per candidate key, key-search level — is a different game and is untouched by that break; its
   *object* did move with the same revision (from the 520-bit tag to the `subkey`, as the correction
@@ -1411,7 +1429,7 @@ agree, so the tag and the keystream agree, and the same `(C, T)` opens to the sa
 both keys — this saturates `δ_D`'s subkey term. The leading constant 2 is therefore tight up to
 the union of the two routes; the `R` and block-0 terms are 512-bit and do not enter at `2^128`.
 
-**CMT-3 is tight at `2^256` under A6⁺.** The joint outer-input collision is a 512-bit event,
+**CMT-3 is tight at `2^256` under A6⁺ for `v0.3`/`v0.4`.** The joint outer-input collision is a 512-bit event,
 so `Pr[CMT-3] ≤ 2q²/2^513 = q²/2^512`: it reaches 1 at `q ≈ 2^256` and is `2^-256` at
 `q = 2^128`. The different-message construction of §4.5 — fix `k_out`, choose `M₁`, then hit a
 256-bit inner-digest target at `2^-256` per candidate — is a win at `≈2^256`, so the bound is
@@ -1424,18 +1442,25 @@ joint bound** — two collision-resistant marginals can be equal, and
 `tools/joint_collision_separation.py` is the finite witness — so `O` is listed explicitly as an
 A6 instance. That instance (A6⁺) is the same collision-resistance property on a 512-bit map, not
 an extra assumption; it is collision-only, not target resistance, and A7 is not needed for the
-upper bound. `v0.5` (§4.13) has the same CMT-1/CMT-3 structure and the same tight bound; its
-attacker-chosen key route is the 768-bit material birthday.
+upper bound. `v0.5` (§4.13) has a seed-bound two-block tag whose generic 320-bit `R` birthday
+(`q²/2^321 ≈ 2^160`) is only an upper-bound term, not a reached attack cost; `v0.6` (§4.15)
+replaces it with the one-block seed-bound tag, whose attacker-chosen map is graded: the staged
+attack collides `(k_out, enc_seed[0..24])` at `2^224` and matches the linked-message 256-bit `X`
+at `2^256`, tying the `v0.4` level at `≈2^256` (the generic 520-bit output birthday `2^260` is
+not tight), while `v0.6`'s attacker-chosen key route is the 768-bit material birthday `2^384`.
 
 **What the proof rests on, and what it does not.** No step replaces a primitive by a random
 function as a *PRF*: a win is literally a collision in `I`, `O`, `R` or `D`, and the adversary's
-tuple contains the colliding inputs, so the collision is computable from the tuple. CMT-1 rests
+tuple contains the colliding inputs, so the collision is computable from the tuple. For
+`v0.3`/`v0.4`, CMT-1 rests
 on the **collision resistance of the maps it collides** (A6), not on A3's PRF claim; CMT-3 rests
 on A6's `O`-instance (written A6⁺), the same property on the 512-bit outer map. Both are
 collision assumptions — equal outputs, not indistinguishability — and they correct the blast
 radius in §6: if keyed BLAKE3 fails as a PRF *without* yielding collisions, forgery, MRAE and
-IND-CPA fail, CMT-1 stays at `2^128`, and CMT-3 stays at `2^256` provided the joint collision
-property A6⁺ holds. A collision-resistance failure in a marginal breaks the corresponding game
+IND-CPA fail, CMT-1 stays at `2^128`, and for `v0.3`/`v0.4` CMT-3 stays at `2^256` provided the
+joint collision property A6⁺ holds on the 512-bit map. For `v0.6` the seed-bound map is graded:
+its effective CMT-3 is `≈2^256` (matching `v0.4`) by the staged attack of §4.15, and the
+`2^260` output birthday is only a generic upper-bound term. A collision-resistance failure in a marginal breaks the corresponding game
 (at `2^128` for CMT-1, at `2^256` for the joint CMT-3 object); a joint-collision failure is a
 strictly larger break of the pair. The *target* game of §4.5 (a given `(C, T)`) is a different
 game: it hits a fixed 256-bit `subkey`, uses A2′, and its `≈2^-256`-per-candidate bound is
@@ -1721,8 +1746,11 @@ problem, where a commitment attack must hit the tag *it published* and is theref
 (see the commitment bullet of Thm 2) — the argument names the wrong property even though its
 conclusion, "the tag must be wider than 32 bytes", is right for a different reason, given
 below. And it treats the tag's 520 bits as independent, which they are not: the number it
-produces, `2^260`, is not the birthday level of anything. That level is where collision
-resistance lives, and it is `2^128`. Keyed BLAKE3's XOF output is
+produces, `2^260`, is not the birthday level of the v0.3 tag's same-key collision. That
+level is where collision resistance lives, and for the v0.3 tag it is `2^128` (the v0.6
+attacker-chosen CMT-3 game is different and is reached at `≈2^256` by the graded attack of
+§4.15; `2^260` is only the generic output-birthday upper-bound term there). Keyed BLAKE3's
+XOF output is
 
 ```
 compress_xof(cv, tail, |tail|, counter, flags | ROOT)
@@ -1801,7 +1829,9 @@ game's number either.
   contexts), two messages, and the `(C, T)` — and wins if the one `(C, T)` validates under both.
   There is no fixed value to hit, so a target bound does not describe it. Theorem 5 supplies the
   number that does: a *collision* bound, not a target, `Pr[CMT-1] ≤ δ_I + δ_R + δ_D` and
-  `Pr[CMT-3] ≤ δ_O + δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺.
+  `Pr[CMT-3] ≤ δ_O + δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺
+  for `v0.3`/`v0.4` (and `v0.6` ties at `≈2^256` by the graded attack of §4.15; `v0.5`'s
+  generic `2^160` is only an upper-bound term).
   All three routes are priced just
   below; what Theorem 5 adds is the derivation that every completion *is* one of those
   collisions, so the prices are terms in a bound rather than isolated attacks.
@@ -1819,25 +1849,31 @@ a random 520-bit `T` is unlikely to lie in a smaller image, and that number stay
 | --- | --- | --- | --- | --- | --- |
 | `v0.3` | `DOM_TAG ‖ X`, 40 B, one block | the 256-bit `subkey` — everything below it is a function of the subkey | `2^-256` | `≈ 1` | `2^256` |
 | `v0.4` | same 40 B | `(k_out, X)`: 256 + 256 bits | `2^-512` | `2^-256` | `2^256` |
-| `v0.5` | `DOM_TAG ‖ enc_seed ‖ X`, 72 B, two blocks | BLAKE3 root state `(CV₁, tail)`: 256 + 64 bits | `2^-320` | `2^-64` | `≤ 2^160` |
-| `v0.6` | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B, one block | `(k_out, block)`: 256 key + 448 free block bits | `2^-520` | `2^-264` | `2^260` |
+| `v0.5` | `DOM_TAG ‖ enc_seed ‖ X`, 72 B, two blocks | BLAKE3 root state `(CV₁, tail)`: 256 + 64 bits | `2^-320` | `2^-64` | `≤ 2^160` (generic upper bound only) |
+| `v0.6` | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B, one block | `(k_out, block)`: 256 key + 448 free block bits | `2^-520` | `2^-264` | `≈ 2^256` (graded attack; ties `v0.4`) |
 
 The `v0.5` row is the correction. BLAKE3's root output for a two-block message is
 `compress(CV₁, tail, c, |tail|, ROOT)`, where block 0 is the first 64 bytes of
 `DOM_TAG ‖ enc_seed ‖ X` and `tail` is the last 8 bytes of `X`; `CV₁` is 256 bits and the tail
-64, so the tag is a function of a 320-bit state. Matching it costs `2^-320`, and a tag collision
-between *distinct* outer inputs costs `2^-320` per pair (`q²/2^321`, i.e. ≈`2^160`). The 832-bit
-`(k_out, enc_seed, X)` input is **not** the binding object: any collision in it requires
-`enc_seed₁ = enc_seed₂`, which a CMT-3 win excludes. The earlier `2^-520`/`2^-264` and
-"CMT-3 `2^256` tight" statements were therefore wrong for `v0.5`. **`v0.5` as implemented is
-dominated by `v0.4`** (320 < 512 bits of target, 160 < 256 bits of CMT-3) and does not achieve
-the seed-binding goal. The one-block outer input of exactly 64 bytes —
+64, so the tag is a function of a 320-bit state. Matching it costs `2^-320`, and the generic
+tag-collision birthday is `q²/2^321` (≈`2^160` at `q = 2^160`), but that is only an
+upper-bound term: no known CMT-3 attack reaches it, because a CMT-3 pair must also satisfy the
+single-ciphertext/message linkage (best known constructions are far above, roughly
+`2^289`–`2^320`). The 832-bit `(k_out, enc_seed, X)` input is **not** the binding object: any
+collision in it requires `enc_seed₁ = enc_seed₂`, which a CMT-3 win excludes. The earlier
+`2^-520`/`2^-264` and "CMT-3 `2^256` tight" statements were therefore wrong for `v0.5`.
+**`v0.5` as implemented is dominated by `v0.4` on the target** (`2^-320`/`2^-64` expected vs
+`2^-512`/`2^-256`), which is why it is not an RFC candidate; the `2^160` generic upper bound
+is not used to reject it. The one-block outer input of exactly 64 bytes —
 `DOM_TAG ‖ enc_seed[0..24] ‖ X` — has a 704-bit state, so its 520-bit output becomes the
-binding object: the target is restored to `2^-520` (`2^-264` expected) and CMT-3 becomes the
-520-bit output birthday, `2^260` (better than `v0.4`'s `2^256`). That repair is implemented as
-the opt-in **`v0.6`** revision (§4.14, §4.15), a separate wire format; `v0.5` is retained
-unchanged as a tested stepping stone. `tools/tag_state.py` re-derives all four state sizes from
-the source layouts and checks every number in the table.
+binding object on the target: the target is restored to `2^-520` (`2^-264` expected). Its
+attacker-chosen CMT-3 is **`≈2^256`**, a graded collision attack tying `v0.4` (collide
+`(k_out, enc_seed[0..24])` at `2^224`, then match the linked-message 256-bit `X` target at
+`2^256`); the 520-bit output birthday `2^260` is only a generic upper-bound term, not a tight
+bound or an attack cost. That repair is implemented as the **`v0.6`** revision (§4.14, §4.15),
+a separate wire format; `v0.5` is retained unchanged as a tested stepping stone.
+`tools/tag_state.py` re-derives all four state sizes from the source layouts and checks every
+number in the table.
 
 For `v0.4` the correction is 8 bits: a non-empty ciphertext is `2^-512`, not `2^-520`, because
 matching `(k_out, X)` is a 512-bit event; the empty-message `(k_in,k_out)` observation was the
@@ -1911,8 +1947,9 @@ instance, which is where a reader looking for "what would settle it" should go.
   reached the right *decision* — a tag must not be short enough for its own guess route to become
   the binding object, which happens below 256 bits — through a *property* this construction does
   not have: the number to quote is the `subkey` preimage, `≈ 2^-256` per candidate key, not
-  `2^-520` per candidate and `≈ 2^-264` over the key space, and not a `2^260` birthday, which the
-  width does not set.
+  `2^-520` per candidate and `≈ 2^-264` over the key space, and not a `2^260` tag-collision
+  birthday, which the width does not set. (For the v0.6 attacker-chosen game the graded CMT-3
+  attack costs `≈2^256`, §4.15.)
 * **What the width does *not* buy is collision resistance**, which is `2^128` either way, forgery,
   which is `2^256` either way (bounded by key search, which no tag length raises), or the target
   commitment bound above, which is `subkey`-bound. The width is kept because the format is frozen
@@ -1920,7 +1957,8 @@ instance, which is where a reader looking for "what would settle it" should go.
   link: at 32 bytes that route would sit exactly at the 256-bit level, and at 16 bytes — the
   short-tag SIV family's setting — it would be `2^-128` per candidate and therefore the binding
   object. It does not by itself settle the *attacker-chosen* games of the literature, but
-  Theorem 5 now bounds them (CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺), so the width
+  Theorem 5 now bounds them (CMT-1 `≈2^128` and tight; for `v0.3`/`v0.4` CMT-3 `≈2^256` and
+  tight under A6⁺, with `v0.6` tying at `≈2^256` by the graded attack), so the width
   still does not govern that bound; it prices the route the game would otherwise have to lean on.
 * **The KDF's own collision is `2^164`, and it is dominated.** Two *distinct* tags `T₁ ≠ T₂` that
   yield the same derived pair must collide the state the KDF's root sees: the 256-bit chain value
@@ -2220,10 +2258,13 @@ The cost is a **wire-format change**: the derived material and therefore the cip
 values change (the lengths need not). The current `v0.3` keeps the XChaCha20-style subkey and
 A2′, is the original construction, still compiled and tested and reachable at `v03::`; its implementation, tests and KATs are unchanged. The alternative is
 implemented additively as the opt-in `v04` feature (`src/v04.rs`, `v04::encrypt`/`v04::decrypt`),
-with an independent reference model, a known-answer test (`KAT_TAG_HEX`/`KAT_CT_HEX`),
+with a dependency-built reference model (the vendored `blake3` path fork + RustCrypto
+`chacha20`), a known-answer test (`KAT_TAG_HEX`/`KAT_CT_HEX`),
 boundary and AAD/nonce-binding round trips, and `tests/vectors_v04.txt` — 25 rows generated by
 `tools/gen_v04_vectors.py` from `tools/ref_impl.py` and replayed byte for byte, which is what
-anchors v0.4's three domain literals independently of the crate's own constants. It provides
+anchors v0.4's three domain literals independently of the crate's own constants (the Rust
+model uses the same vendored `blake3` dependency, so the Python fixture is the
+primitive-independent cross-language anchor). It provides
 the **full v0.3 entry-point set** — allocating, in-place detached and both bounded decrypt
 wrappers — with the `ultra` witness cross-checking the tag and the bytes on all four, and its
 tags/ciphertexts are *not* interchangeable with `v0.3`'s. `v0.3` (now reached at `v03::`) is
@@ -2405,19 +2446,21 @@ effective state. The target is therefore set by that state (§4.5), not by the 6
   (the `2^-64` second-key count above), not a forgery route; the fresh-*tag* guess remains
   `2^-520`. Key recovery stays `2^256`.
 - **Attacker-chosen games:** CMT-1 remains `2^128` (the AAD/context inner-digest route; the key
-  route is the 768-bit material birthday at `2^384`). CMT-3 is **`≤ 2^160`**, not `2^256`: the
-  tag map's collision bound is `q²/2^321` because its effective state is 320 bits. The 832-bit
-  `(k_out, enc_seed, X)` input is not the binding object — a collision in it requires
-  `enc_seed₁ = enc_seed₂`, which every CMT-3 pair excludes — so that `O`-instance is not charged
-  at all. The known `2^256` salamander construction applies to `v0.3`/`v0.4`; `v0.5` has no such
-  construction and must not be described as tight at `2^256`.
-- **Status: `v0.5` as implemented is dominated by `v0.4`** on both commitment targets (320 vs 512
-  bits per candidate, 160 vs 256 bits for CMT-3) and does not achieve the goal that motivated
-  the seed binding. The minimal repair is a **one-block, 64-byte** outer input —
+  route is the 768-bit material birthday at `2^384`). The generic 320-bit root-state collision
+  birthday for `R` is `q²/2^321` (≈`2^160` at `q = 2^160`), but that is only an upper-bound
+  term — no known CMT-3 attack reaches it. The 832-bit `(k_out, enc_seed, X)` input is not the
+  binding object (a CMT-3 pair excludes `enc_seed₁ = enc_seed₂`), and the single-ciphertext /
+  message linkage keeps the best known constructions far above the generic birthday (roughly
+  `2^289`–`2^320`). The known `2^256` salamander construction applies to `v0.3`/`v0.4`; `v0.5`
+  has no such reachable attack, and `2^160` must not be quoted as an achieved CMT-3 cost.
+- **Status: `v0.5` as implemented is dominated by `v0.4` on the target** (`2^-320` vs `2^-512`
+  bits per candidate, `2^-64` vs `2^-256` expected) and does not achieve the goal that
+  motivated the seed binding. The minimal repair is a **one-block, 64-byte** outer input —
   `DOM_TAG ‖ enc_seed[0..24] ‖ X` — whose 704-bit state exceeds the 520-bit output, restoring
-  `2^-520` per second key / `2^-264` expected and giving CMT-3 the 520-bit output birthday,
-  `2^260` (better than `2^256`). That repair is **implemented as the opt-in `v0.6` revision**
-  (§4.14, §4.15), keeping `v0.5` unchanged as a tested stepping stone.
+  `2^-520` per second key / `2^-264` expected; its attacker-chosen CMT-3 is a graded
+  `≈2^256` attack tying `v0.4`, with the 520-bit output birthday `2^260` only a generic
+  upper-bound term. That repair is **implemented as the `v0.6` revision** (§4.14, §4.15),
+  keeping `v0.5` unchanged as a tested stepping stone.
   `tools/tag_state.py` checks every number in this section.
 - **No counter-0 coincidence:** because the material is BLAKE3 rather than ChaCha20, the only
   ChaCha20 call is the message keystream. §4.1's `(subkey, sn)`/`(enc_key, enc_nonce)`
@@ -2430,15 +2473,17 @@ effective state. The target is therefore set by that state (§4.5), not by the 6
   The witness's v0.5 material and tag functions are separate from its v0.3 ones, and the
   domain literals are duplicated and pinned by a unit test (the witness may share only the
   specification, not the crate's code).
-- **Independent anchor:** `tests/v05.rs` is an independent Rust model (public `blake3` +
-  RustCrypto `chacha20`), a KAT, boundary/tamper/in-place/bounded tests and a property test.
+- **Independent anchor:** `tests/v05.rs` is a dependency-built Rust reference model (the
+  vendored `blake3` path fork + RustCrypto `chacha20`; it pins construction/layout, not
+  primitive independence), a KAT, boundary/tamper/in-place/bounded tests and a property test.
   `tests/vectors_v05.txt` is generated by `tools/gen_v05_vectors.py` from
-  `tools/ref_impl.py` and replayed byte for byte, so the construction is anchored in a second
-  language as well.
+  `tools/ref_impl.py` and replayed byte for byte, so the construction is anchored in a
+  primitive-independent second language as well.
 - **Cost/status:** another wire-format change (tags differ from v0.4's), 32 extra bytes in one
-  hash, and a KAT/model update. It is implemented behind the opt-in `v05` feature; `v0.3`
-  remains an opt-in stepping stone. **It is not an RFC candidate as implemented**: the two-block tag drops
-  the target to `2^-320` and CMT-3 to `2^160`, both worse than `v0.4`'s `2^-512`/`2^256`. The
+  hash, and a KAT/model update. It is implemented behind the opt-in `v05` feature.
+  **It is not an RFC candidate as implemented**: the two-block tag drops the target to
+  `2^-320` per candidate / `2^-64` expected, weaker than `v0.4`'s `2^-512`/`2^-256` target
+  (the generic `2^160` CMT-3 upper bound is not a reached attack cost). The
   RFC choice on commitment strength is between the shipped default, `v0.4`, and the one-block
   seed-binding form `v0.6` (§4.14, §4.15). The 64-byte repair is implemented there as a separate
   wire format; `v0.5` itself is left unchanged as the tested stepping stone.
@@ -2453,9 +2498,9 @@ tags/ciphertexts are **not** interchangeable between revisions.
 | Revision | material | tag input | target / expected second keys | CMT-3 | Forgery | API / status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `v0.3` (`v03::`) | `HChaCha20(K, N₁)` subkey, two ChaCha20 blocks | `DOM_TAG ‖ X`, 40 B | `2^-256` / `≈1` | `2^256` | `2^-256` per query | allocating + in-place + bounded; frozen |
-| `v0.4` (`v04`) | three keyed-BLAKE3 calls from `K` | `DOM_TAG ‖ X`, 40 B | `2^-512` / `2^-256` | `2^256` | `2^-256` | allocating only; minimal-change alternative |
-| `v0.5` (`v05`) | same as v0.4 | `DOM_TAG ‖ enc_seed ‖ X`, 72 B | `2^-320` / `2^-64` | `2^160` | `2^-256` | full API; **dominated**, kept as a stepping stone |
-| `v0.6` (`v06`) | same as v0.4 | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B | `2^-520` / `2^-264` | `2^260` | `2^-256` | full API; **default**; seed-binding RFC candidate |
+| `v0.4` (`v04`) | three keyed-BLAKE3 calls from `K` | `DOM_TAG ‖ X`, 40 B | `2^-512` / `2^-256` | `2^256` | `2^-256` | full API; minimal-change alternative |
+| `v0.5` (`v05`) | same as v0.4 | `DOM_TAG ‖ enc_seed ‖ X`, 72 B | `2^-320` / `2^-64` | `≤2^160` (upper bound only) | `2^-256` | full API; **dominated on target**, kept as a stepping stone |
+| `v0.6` (`v06`) | same as v0.4 | `DOM_TAG ‖ enc_seed[0..24] ‖ X`, 64 B | `2^-520` / `2^-264` | `≈2^256` (graded; ties v0.4) | `2^-256` | full API; **default**; seed-binding RFC candidate |
 
 * **`v0.3` is the interoperability baseline, now reached at `v03::`.** Its wire format is
   frozen and was the crate default until `v0.6` took that place (README, "Wire format");
@@ -2463,15 +2508,19 @@ tags/ciphertexts are **not** interchangeable between revisions.
   is key-search level (`≈1` second key over the key space), and it is the only revision
   whose counter-0 concern (§4.1) is a probability statement rather than absent.
 * **`v0.6` is the default and the seed-binding RFC candidate.** It restores the
-  full 520-bit target (`2^-264` expected) and improves CMT-3 to `2^260`, with the same five
-  named assumptions as v0.5 and no new primitives. It is a new wire format; nothing about
-  `v0.3` changes.
+  full 520-bit target (`2^-264` expected) and ties `v0.4` on attacker-chosen CMT-3 at
+  `≈2^256` (graded collision attack; the `2^260` output birthday is only a generic
+  upper-bound term), with the same five named assumptions as v0.5 and no new primitives.
+  It is a new wire format; nothing about `v0.3` changes.
 * **`v0.4` is for callers who want the direct BLAKE3 material with the smallest code change**
-  (allocating API only). It improves the *second-key* commitment count from `≈1` to `2^-256`
-  but, as corrected in §4.11, not forgery.
-* **`v0.5` must not be standardized.** Its 72-byte tag leaves a 320-bit state; it is strictly
-  dominated by v0.4 on commitment and by v0.6 on everything. It remains in the tree, tested, as
-  the documented origin of the repair.
+  (full API, including the in-place detached pair and both bounded decrypt wrappers). It
+  improves the *second-key* commitment count from `≈1` to `2^-256` but, as corrected in
+  §4.11, not forgery.
+* **`v0.5` must not be standardized.** Its 72-byte tag leaves a 320-bit target state
+  (`2^-320` per candidate, `2^-64` expected), so it is dominated by v0.4 on the target and by
+  v0.6 on everything; the generic `2^160` CMT-3 birthday is an upper-bound term, not a
+  reached attack cost. It remains in the tree, tested, as the documented origin of the
+  repair.
 
 ### 4.15 The `v0.6` revision (implemented): the one-block seed-bound tag
 
@@ -2505,13 +2554,19 @@ output**.
 * **Key recovery / forgery:** key recovery `2^256`; offline key-guess forgery `2^-256` per query
   (a guessed key equal to `K*` forges — no design improves this), plus the dominated fresh-tag
   `2^-520` and `q²/2^257` collision terms, exactly as in v0.4/v0.5 (§4.12).
-* **Attacker-chosen commitment:** CMT-1 `2^128` through the AAD/inner route; CMT-3 is the tag's
-  **520-bit output birthday**, `q²/2^521`, i.e. **`2^260`**. The 704-bit joint outer input
-  `(k_out, enc_seed[0..24], X)` is charged by A6 but collides at `2^-704`, far rarer than the
-  output birthday, so it does not set the bound. This is *better* than v0.4's `2^256`.
+* **Attacker-chosen commitment:** CMT-1 `2^128` through the AAD/inner route. CMT-3 is
+  **`≈2^256`**, not the tag's `2^260` output birthday. The joint outer map is graded:
+  stage 1 collides `(k_out, enc_seed[0..24])` (448 bits, birthday `2^224`); with that
+  material pair, the attacker chooses/derives a linked message and searches for the 256-bit
+  inner-digest equality `X₁ = X₂`, a 256-bit target costing `≈2^256` (not a `2^128`
+  birthday, because the common ciphertext/message schedule links both openings), winning
+  with `M₁ ≠ M₂` through the differing full `enc_seed` KDF. Total `≈2^256`, tying `v0.4`'s
+  tight attack. The `2^260` figure is only the generic 520-bit output-collision `R`
+  upper-bound term, not a tight bound or a security level; A6⁺ as a generic 704-bit `O`-
+  collision assumption does not hold at that cost and is not used that way.
 * **Assumptions:** A1 (message keystream only), A3, A3′ (the 512-bit material second-key guard,
   not a target route), A6 and A7-tag (the binding tag-state target) — the same five as v0.5. No
-  new primitive and no joint assumption.
+  new primitive.
 * **Structural cleanliness:** no HChaCha20, so v0.3's counter-0 derivation/keystream
   coincidence (§4.1) is absent, not merely bounded. The master key is the BLAKE3 key in every
   material call and never a hash-message value.
@@ -2528,11 +2583,13 @@ wrappers; under `ultra` the independent witness cross-checks the tag *and* the c
 both encryption entry points and the whole decryption on `decrypt`/in-place decrypt. This is
 the same API surface and the same fail-closed decision shape as v0.5.
 
-**RFC-grade anchors.** `tests/v06.rs` is an independent Rust model (public `blake3` + RustCrypto
-`chacha20`), a KAT, boundary/tamper/in-place/bounded tests and a property test;
+**RFC-grade anchors.** `tests/v06.rs` is a dependency-built Rust reference model (the vendored
+`blake3` path fork + RustCrypto `chacha20`; it pins construction/layout, not primitive
+independence), a KAT, boundary/tamper/in-place/bounded tests and a property test;
 `tests/vectors_v06.txt` has 25 rows generated by `tools/gen_v06_vectors.py` from
 `tools/ref_impl.py` (which self-checks against RFC 8439, the XChaCha draft and BLAKE3's official
-vectors first) and is replayed byte for byte. The primitive call sites are counted by
+vectors first) and is replayed byte for byte — this Python reference is the primitive-independent
+cross-language anchor. The primitive call sites are counted by
 `tests/construction_inventory.rs`, the counter/tweak scopes by `tools/reachable_tweaks.py`, and
 the state/target numbers by `tools/tag_state.py` and `tools/commitment_bound.py --v06`. CI
 compiles it natively (default, `ultra`, single-gate), for bare-metal `thumbv7em-none-eabihf`, and
@@ -2573,7 +2630,7 @@ refutation, and the status of the attempt.
 | 14 | U2/U5 share counter 0 (§4.1) | The key-material block equals the message keystream for one `(K,N,M)` | **Tested** for a spread of inputs (`the_key_material_block_is_not_the_message_keystream`); a real collision needs the master key to compute, so it is a probability statement (`≈2^-352`) rather than an attack |
 | 15 | **L3.6** [REMOVED in `v0.3`]: the tag was a PRF in the master key even though the master key was also in the tag's input (§2.1) | Through `v0.2`: a distinguisher for `K ↦ B3(D(K), … ‖ K ‖ …)` that is not a distinguisher for `x ↦ B3(k, x)` at a fixed input | **No longer a claim.** The two-level tag has no hash message containing `K`, so there is nothing to refute; the row records the removal rather than an attempt. (The `v0.2` evidence was: not attemptable by test — a statement about a primitive's internal structure — supported by BLAKE3's design, a separation showing the black-box reduction cannot exist, and the fact that every `H(k ‖ m)`-shaped MAC rests on the same assumption. `v0.3` removed the assumption instead of arguing it.) |
 | 16 | The tag-collision birthday is `2^128`, not `2^260` (§4.5) | An argument that some state other than the 256-bit chain value binds the tag; or a collision search cheaper than `2^128` | **Derived here, not tested**: it is a bound on computation. What the harnesses do pin is the premise — that the tag is exactly the root XOF of the encoded input — through the published keyed-BLAKE3 KATs, the differential reference implementation, and `src/witness.rs` under `ultra` |
-| 17 | **Commitment in the attacker-chosen games (CMT-1/CMT-3)** — the adversary outputs both keys (or contexts), both messages and `(C,T)` and wins if one `(C,T)` opens under both (§4.5) | A CMT-3 completion cheaper than `2^256` (i.e. a break of A6's `O`-instance, or of `R` over different-`enc_seed` pairs), or a CMT-1 completion cheaper than its `2^128` AAD/key routes | **Theorem 5 bounds both games: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` (`≈2^128`, tight), and `Pr[CMT-3] ≤ δ_O+δ_R` (`≈2^256`, tight under A6⁺).** (a) *Key route*: a `subkey` collision at `2^128` gives two keys with identical derived material, hence identical tags *and keystreams*; the two decryptions are byte-identical (Thm 2's commitment bullet). Closed in `v0.2` by the `K`-in-input step, **not** closed by the two-level tag — the honest record of that trade. (b) *Context route*: two chosen contexts (a different AAD, with the key, nonce and message held fixed — a nonce change moves `k_in`/`k_out` *and* `enc_seed`, so equal inner digests would not even give equal tags or keystreams: the cross-key search is still a `2^128` birthday, it just does not complete; a subkey collision alone also does not complete, because `N₁` is hashed into `X` and the tag inputs differ even when the derived keys agree) whose inner digests `X` collide at `2^128` give the same tag, and the KDF takes the tag rather than the context, so the same keystream follows; one `(C,T)` validates under both contexts with the same plaintext and no fixed point (Thm 2's context bullet). (c) *Different-message route* — the salamander: needs two keys with `KS₁ ≠ KS₂`. The cheapest construction this document can find never searches the tag space: fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), *choose* `M₁` so the first opening is satisfied by construction (`T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`), then search for a second opening whose 256-bit inner digest agrees, `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates — which generically gives `M₁ ≠ M₂`; the price is `≈ 2^256`, not `2^520`; Theorem 5's refined upper bound is `q²/2^512`, so this construction meets it up to constants — the earlier `2^128` bound was the marginal `X`-collision, not the 512-bit pair `(k_out,X)`. The target bound (`≈ 2^-256` per candidate key, the `subkey` preimage) does not describe any of the three. **The marginal instances of A6 cannot supply the joint bound:** the two can be equal, so A6 lists the 512-bit outer map `O` explicitly (its `O`-instance is written A6⁺) and `tools/joint_collision_separation.py` shows the marginals do not imply it — the same collision property on a wider map, not a separate conjecture. The `O` term is charged only over pairs with different `enc_seed` (equal `enc_seed` and the common tag force equal keystreams); `R` stays stated over all pairs because CMT-1 uses it, and the CMT-3 `R` event is a subset. `tools/commitment_lemma.py` checks that equal-`enc_seed` CMT-3 is impossible and that every CMT-3 win has different `enc_seed`. A7 is not needed for the upper bound. **For `v0.5` the same lemma applies but its `R` state is 320 bits** (72-byte tag, two BLAKE3 blocks, §4.5), and its 832-bit `O` instance cannot be hit, so its CMT-3 bound is `q²/2^321 ≈ 2^160` — weaker than `v0.3`/`v0.4`'s `2^256`. |
+| 17 | **Commitment in the attacker-chosen games (CMT-1/CMT-3)** — the adversary outputs both keys (or contexts), both messages and `(C,T)` and wins if one `(C,T)` opens under both (§4.5) | A CMT-3 completion cheaper than `2^256` (i.e. a break of A6's `O`-instance, or of `R` over different-`enc_seed` pairs), or a CMT-1 completion cheaper than its `2^128` AAD/key routes | **Theorem 5 bounds both games: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` (`≈2^128`, tight), and `Pr[CMT-3] ≤ δ_O+δ_R` (`≈2^256`, tight under A6⁺).** (a) *Key route*: a `subkey` collision at `2^128` gives two keys with identical derived material, hence identical tags *and keystreams*; the two decryptions are byte-identical (Thm 2's commitment bullet). Closed in `v0.2` by the `K`-in-input step, **not** closed by the two-level tag — the honest record of that trade. (b) *Context route*: two chosen contexts (a different AAD, with the key, nonce and message held fixed — a nonce change moves `k_in`/`k_out` *and* `enc_seed`, so equal inner digests would not even give equal tags or keystreams: the cross-key search is still a `2^128` birthday, it just does not complete; a subkey collision alone also does not complete, because `N₁` is hashed into `X` and the tag inputs differ even when the derived keys agree) whose inner digests `X` collide at `2^128` give the same tag, and the KDF takes the tag rather than the context, so the same keystream follows; one `(C,T)` validates under both contexts with the same plaintext and no fixed point (Thm 2's context bullet). (c) *Different-message route* — the salamander: needs two keys with `KS₁ ≠ KS₂`. The cheapest construction this document can find never searches the tag space: fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), *choose* `M₁` so the first opening is satisfied by construction (`T = tag(K₁, N, A, M₁)`, `C = M₁ ⊕ KS₁(T)`), then search for a second opening whose 256-bit inner digest agrees, `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates — which generically gives `M₁ ≠ M₂`; the price is `≈ 2^256`, not `2^520`; Theorem 5's refined upper bound is `q²/2^512`, so this construction meets it up to constants — the earlier `2^128` bound was the marginal `X`-collision, not the 512-bit pair `(k_out,X)`. The target bound (`≈ 2^-256` per candidate key, the `subkey` preimage) does not describe any of the three. **The marginal instances of A6 cannot supply the joint bound:** the two can be equal, so A6 lists the 512-bit outer map `O` explicitly (its `O`-instance is written A6⁺) and `tools/joint_collision_separation.py` shows the marginals do not imply it — the same collision property on a wider map, not a separate conjecture. The `O` term is charged only over pairs with different `enc_seed` (equal `enc_seed` and the common tag force equal keystreams); `R` stays stated over all pairs because CMT-1 uses it, and the CMT-3 `R` event is a subset. `tools/commitment_lemma.py` checks that equal-`enc_seed` CMT-3 is impossible and that every CMT-3 win has different `enc_seed`. A7 is not needed for the upper bound. **For `v0.5` the same lemma applies but its generic `R` state is 320 bits** (72-byte tag, two BLAKE3 blocks, §4.5), and its 832-bit `O` instance cannot be hit, so its generic upper-bound term is `q²/2^321 ≈ 2^160`, not a reached attack cost (the linkage keeps best known attacks far above it); `v0.5` is dominated by `v0.4` on the target. **For `v0.6` the seed-bound outer map is graded:** collide `(k_out, enc_seed[0..24])` at `2^224`, then match the linked-message 256-bit `X` at `2^256`, so CMT-3 costs `≈2^256` and ties `v0.4`; the `2^260` generic output birthday is only an upper-bound term, and A6⁺ as a generic 704-bit collision assumption does not hold at that cost. |
 | 18 | **A2/A3 at reduced rounds**: the particular statistical and algebraic falsifiers the experiment runs would see reduced-round-style structure if it were present at the production counts | A deviation from the random baseline at HChaCha 20 / B3 7 in the avalanche, differential, birthday or preimage statistics, or a partial-key SAT recovery there | **Run, negative at the production counts; the positive controls fire** (`tools/reduced_rounds.py` + `tools/reduced_rounds.c`, §5.3): at HChaCha 2 rounds the one-bit input difference has mean weight 67.7/256 and 1,240 of 2^23 trials have ≤32 active bits (4–20 rounds: 128.0, zero); 32-bit birthday counts are 0.97–1.03× expected at every round (HChaCha 20: 8,101 vs 8,192; B3 7: 8,178 vs 8,192, Poisson σ≈90); Z3 recovers a 32-bit key word from the full output in 0.12 s at HChaCha 2 rounds and one B3 1-round instance, then times out at HChaCha 4/6/20 and B3 2/3/7. This does **not** prove full-round PRF security (row 1): it shows these tests are not blind and that they see no structure at the round counts used |
 
 Rows 1, 16 and 17 are the honest boundary: **no test in this repository, and none that could be
@@ -2725,21 +2782,27 @@ missing later (L3.6, §2.1).
   entry named **L3.6** — a *stronger* statement than the PRF assumption alone, introduced by
   putting `K` in the tag's input — as an additional part of the exposure. `v0.3`'s two-level tag
   removed it, so the exposure is now exactly A3, with no encoding-introduced conjunct on top.)
-* **Collision properties are 128-bit, not 260-bit, and that is a corrected bound rather than a
+* **The v0.3 tag's collision properties are 128-bit, not 260-bit, and that is a corrected bound rather than a
   new weakness.** The tag's 65 bytes are a view of a 256-bit chain value (§4.5), so a tag
   collision costs a `2^128` birthday search and the two-time-pad leak of §3's Corollary rides
   on the same event; `q²/2^257` is `2^-129` at `q = 2^64`. The attacker-chosen commitment games
   are bounded by birthday terms too (Theorem 5): CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and
-  tight under A6⁺ (the joint outer-input collision); §4.5's earlier "no bound" is superseded. Forgery and commitment-against-a-given
+  tight under A6⁺ for `v0.3`/`v0.4` (the joint outer-input collision), and `≈2^256` for `v0.6`
+  by the graded collision attack (§4.15; `2^260` is only an upper-bound term); §4.5's earlier "no bound" is superseded. Forgery and commitment-against-a-given
   tag are target problems. In v0.3 the target commitment is `≈ 2^-256` per candidate key (the
   `subkey` preimage, `≈1` second key over the key space); in v0.4 it is `2^-512`/`2^-256`
   expected; in v0.5 it is `2^-320`/`2^-64` expected, because its 72-byte tag is two BLAKE3
-  blocks and only the 320-bit root state (`CV₁` + tail) binds (§4.5), with CMT-3 `≤2^160`;
-  in v0.6, the one-block repair, it is `2^-520`/`2^-264` expected with CMT-3 `2^260` (§4.15).
-  Forgery is `2^256` in every revision (key search). The width does *not* govern the v0.3
-  target (§4.5); v0.6 is the commitment-strongest revision, and v0.5 is dominated by v0.4. An
+  blocks and only the 320-bit root state (`CV₁` + tail) binds (§4.5); its generic `2^160`
+  collision birthday is only an upper-bound term, not a reached attack cost, so dominance is
+  on the target (`2^-320`/`2^-64` vs v0.4's `2^-512`/`2^-256`);
+  in v0.6, the one-block repair, it is `2^-520`/`2^-264` expected; its attacker-chosen CMT-3
+  is `≈2^256` by the graded collision attack, tying `v0.4` (§4.15). Forgery is `2^256` in every
+  revision (key search). The width does *not* govern the v0.3 target (§4.5); v0.6 is the
+  target-strongest revision and ties v0.4 on CMT-3, while v0.5 is dominated on the target. An
   earlier revision of this document and of `README.md` advertised `2^260` for collisions; that
-  number was wrong, the mechanism is written out in §4.5, and the falsifier is row 16 of §5.
+  was wrong in two places — v0.3's same-key tag collision is `2^128`, and v0.6's attacker-chosen
+  CMT-3 is `≈2^256` (the `2^260` output birthday is only a generic upper-bound term) — with the
+  mechanisms in §4.5/§4.15 and falsifiers in §5 rows 16 and 17.
 * **The counter-0 coincidence** (§4.1): probability `≈ 2^-352` in **v0.3**, not computable
   without the key, not exploitable. The default's wire format is frozen, so it remains there.
   It does **not** exist in `v0.4`/`v0.5`/`v0.6`: their material is BLAKE3, and the only ChaCha20 call
@@ -2851,11 +2914,11 @@ a falsifier, and all three are about single primitives rather than about this sc
 | L3.3's domain is the full compression tweak, not only the message block | `tools/tweak_separation.py`: the toy family `F_c(k,b) = H(k,b) xor c` is a PRF at every fixed `c`, yet `F_1 = F_0 xor 1` for every block, so a two-query cross-counter distinguisher wins with advantage `1 − 2^-n`. The tree's chunk counters and the XOF's output counters vary the tweak, so the message-block-only statement is insufficient for L3.4/L3.5; the assumption is stated over `(block, counter, block_len, flags)`. A finite separation of the two statements, not of BLAKE3 |
 | A1 and A3/L3.3 are assumed only at the reachable call sites and tweaks | `tools/reachable_tweaks.py`: re-derives the scope from the source constants — `MAX_MSG_SIZE = 2^38` is exactly `2^32` ChaCha20 blocks (largest counter `u32::MAX`), material counters `{0,1}`, inner-hash input `2^39 + 48` bytes (chunk counters `≤ 2^29`, a tiny fraction of the 64-bit field), tag XOF counters `≤ 1` and KDF/digest/material counter 0, keyed-mode flags only (`DERIVE_KEY` absent), six distinct 8-byte domain prefixes. A change that widens any set fails the check instead of silently broadening the assumption |
 | The A2 / A2′ separation — A2 does not imply the key direction | `tools/assumption_separation.py`: the public-permutation family `G(K,N) = P(K ⊕ N)` is a permutation in `N` for random `K` (so A2 holds up to `q²/2^{n+1}`) yet one inversion of `P` recovers the hidden key from a single derived value; the older alias family shows the dropped *collision* half was public. A finite model of the counterexamples, not of HChaCha20 |
-| The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (A7-tag's 512-bit `(k_out, X)` tag state, binding every length; A3′'s 512-bit pair is the guard and the complete empty-message route), expected `2^-256` second keys over the key space; offline key-guess forgery `2^-256` per query (a guess equal to `K*` forges; the `2^-512` distinct-key event is the commitment count, not a forgery route); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; independent model + KAT in `tests/v04.rs`); `v0.3` remains reachable at `v03::` |
-| The v0.5 revision's numbers, API and independent anchor | `tools/commitment_bound.py --v05`: per-candidate target `2^-320` (the tag's 320-bit root state, the named A7-tag route, §4.5; A3′'s 512-bit pair is a guard, not a route here because the tag binds `enc_seed`, and the 520-bit tag output is rarer than the 320-bit state), expected `2^-64` *second keys* over the key space, offline key-guess forgery `2^-256` per query (the `2^-320` distinct-key event is that commitment count, not a forgery route), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`, CMT-3 `≤2^160` (the 832-bit `O` instance is unreachable — a CMT-3 pair has different `enc_seed` — so `q²/2^321` sets it, not A6⁺'s `2^256`), dominated by `v0.4` on every axis. Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` independent Rust model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte). §4.13 |
-| The v0.6 one-block repair's numbers, API and independent anchor (RFC candidate) | `tools/commitment_bound.py --v06` + `tools/tag_state.py`: 64-byte outer input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`), 704-bit state, per-candidate target `2^-520` (A7-tag output-bound), expected `2^-264` second keys, offline key-guess forgery `2^-256` per query, CMT-1 `2^128`, CMT-3 the 520-bit output birthday `2^260` (the 704-bit joint map is far rarer), key route `2^384`, AAD/inner `2^128`. Implemented behind `v06` with the full entry-point set and the `ultra` witness (`src/v06.rs`; `tests/v06.rs` independent model + KAT + in-place/bounded + proptest; `tests/vectors_v06.txt` from `tools/gen_v06_vectors.py`, replayed byte for byte; no_std build and qemu matrix rows). This is the seed-binding form to standardize if that property is wanted; `v0.3` remains reachable at `v03::`. §4.14, §4.15 |
+| The v0.4 direct-derivation alternative's numbers | `tools/commitment_bound.py --v04`: per-candidate target `2^-512` (A7-tag's 512-bit `(k_out, X)` tag state, binding every length; A3′'s 512-bit pair is the guard and the complete empty-message route), expected `2^-256` second keys over the key space; offline key-guess forgery `2^-256` per query (a guess equal to `K*` forges; the `2^-512` distinct-key event is the commitment count, not a forgery route); key route `2^256` (empty) / `2^384` (full material); AAD/inner `2^128`. Implemented additively behind the `v04` feature (`src/v04.rs`; dependency-built reference model + KAT in `tests/v04.rs`, with the Python fixture as primitive-independent anchor); `v0.3` remains reachable at `v03::` |
+| The v0.5 revision's numbers, API and anchors | `tools/commitment_bound.py --v05`: per-candidate target `2^-320` (the tag's 320-bit root state, the named A7-tag route, §4.5; A3′'s 512-bit pair is a guard, not a route here because the tag binds `enc_seed`, and the 520-bit tag output is rarer than the 320-bit state), expected `2^-64` *second keys* over the key space, offline key-guess forgery `2^-256` per query (the `2^-320` distinct-key event is that commitment count, not a forgery route), key route `2^384`, AAD/inner `2^128`, CMT-1 `2^128`; the generic CMT-3 `R` birthday `q²/2^321 ≈ 2^160` is only an upper-bound term (no known attack reaches it; best known constructions are roughly `2^289`–`2^320`), so dominance over v0.4 is on the target (`2^-320` vs `2^-512`, expected `2^-64` vs `2^-256`). Implemented behind the `v05` feature with the full entry-point set and the `ultra` witness (`src/v05.rs`; `tests/v05.rs` vendored-blake3 reference model + KAT + in-place/bounded + proptest; `tests/vectors_v05.txt` generated by `tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte, the primitive-independent anchor). §4.13 |
+| The v0.6 one-block repair's numbers, API and anchors (RFC candidate) | `tools/commitment_bound.py --v06` + `tools/tag_state.py`: 64-byte outer input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`), 704-bit state, per-candidate target `2^-520` (A7-tag output-bound), expected `2^-264` second keys, offline key-guess forgery `2^-256` per query, CMT-1 `2^128`, CMT-3 `≈2^256` by the graded collision attack (stage 1 collide `(k_out, enc_seed[0..24])` at `2^224`, stage 2 linked-message `X` target at `2^256`), tying v0.4; the `2^260` generic output birthday is only an upper-bound term, not a security level, key route `2^384`, AAD/inner `2^128`. Implemented behind `v06` with the full entry-point set and the `ultra` witness (`src/v06.rs`; `tests/v06.rs` vendored-blake3 reference model + KAT + in-place/bounded + proptest; `tests/vectors_v06.txt` from `tools/gen_v06_vectors.py`, replayed byte for byte; no_std build and qemu matrix rows). This is the seed-binding form to standardize if that property is wanted; `v0.3` remains reachable at `v03::`. §4.14, §4.15 |
 | The reduced-round falsifiers see the structure they are meant to see, and see none at the production round counts | `tools/reduced_rounds.py` + `tools/reduced_rounds.c`: the C kernel's full-round outputs are cross-checked against an independent Python implementation before any statistic is printed (8/8 agree), and the Python HChaCha20 is anchored to the XChaCha draft's §2.2.1 vector; the positive controls are the low-round columns of §5.3 — 2^23-trial avalanches, 2^23-sample birthday counts, 2^18 preimages, and a Z3 partial-key recovery that verifies its model. Run off-CI by design: a statistical experiment on a shared runner would be a flaky gate |
-| CMT-3's tight bound needs A6's 512-bit joint-map instance (A6⁺), not only its marginal instances | `tools/joint_collision_separation.py`: two collision-resistant marginals can be equal (`O = (H,H)`), so the marginal instances do not imply the `O`-instance; the aligned toy family has O collisions at the marginal birthday rate rather than the 512-bit rate. A6⁺ is an alias for that instance, not a separate assumption, and it is charged only over pairs with different `enc_seed` (`tools/commitment_lemma.py` checks that CMT-3 with equal `enc_seed` is impossible). Under it the CMT-3 bound is `q²/2^512` and tight at `2^256` for `v0.3`/`v0.4`; `v0.5`'s 832-bit instance cannot be hit (the pair's `enc_seed` differs), so its tag state is 320 bits and the bound is `q²/2^321`, `≤2^160` (§4.5); `v0.6`'s 832-bit instance likewise cannot be hit, and its 704-bit state exceeds the 520-bit output, so the bound is the output birthday `q²/2^521`, `≤2^260` (§4.15) |
+| CMT-3's tight bound needs A6's 512-bit joint-map instance (A6⁺), not only its marginal instances | `tools/joint_collision_separation.py`: two collision-resistant marginals can be equal (`O = (H,H)`), so the marginal instances do not imply the `O`-instance; the aligned toy family has O collisions at the marginal birthday rate rather than the 512-bit rate. A6⁺ is an alias for that instance, not a separate assumption, and it is charged only over pairs with different `enc_seed` (`tools/commitment_lemma.py` checks that CMT-3 with equal `enc_seed` is impossible). Under it the CMT-3 bound is `q²/2^512` and tight at `2^256` for `v0.3`/`v0.4`. In `v0.5` the 832-bit instance cannot be hit (the pair's `enc_seed` differs), and its generic 320-bit `R` birthday `q²/2^321 ≈ 2^160` is only an upper-bound term, not a reached attack cost. In `v0.6` the seed-bound outer map is graded: collide `(k_out, enc_seed[0..24])` at `2^224` and match the linked-message `X` at `2^256`, so CMT-3 is `≈2^256` (tying `v0.4`); the generic 520-bit output term `q²/2^521` (`≤2^260`) is an upper bound only and A6⁺ as a generic 704-bit collision assumption is invalid at that cost (§4.15) |
 | Lemma T — the tree's node inputs are distinct unless a CV collides | `tools/tree_injectivity.py`: the explicit case table, a Z3 encoding over finite bit-vectors, and a **width-parametric** Z3 copy over an uninterpreted message sort with integer counters/flags; `same full input ∧ distinct nodes ∧ no CV collision` is UNSAT in both encodings, planted CV collisions are SAT; structural, not a formalization of BLAKE3 |
 
 The rows from "The structural lemma of Theorem 5" onward are about the *proof*, not the
@@ -2900,11 +2963,11 @@ target bounds are §4.5's, and each harness named in the last column is describe
 | Related-key | key schedule | **not applicable**: the construction is keyed by one uniformly random 256-bit key, and the per-message keys are PRF outputs of distinct nonces (Thm 1). No key class is exposed |
 | Length extension | Merkle–Damgård padding | **not applicable**: BLAKE3 finalises with a flag, and the encoding carries explicit `|A|`/`|M|` (§4.4). Its real descendants — re-splitting `A ‖ M`, trailing zeros — are defeated by A4 and pinned by `test_aad_message_split_is_unambiguous` |
 | Collision (incl. Joux multicollisions, herding) | the tag | `2^128` by birthday over the 256-bit chain value in the worst case (a repeated nonce), via the fixed-tail procedure of §4.5; distinct nonces improve it (`2^-512`-class per pair). No tag width raises it |
-| Commitment **against a given ciphertext** (the target game) | a ciphertext that opens under two keys, with the ciphertext *given* | **`≈ 2^-256` per candidate key under A2′** — the candidate has to reproduce the 256-bit `subkey = HC(K′, N₁)`, which fixes the tag, the derived key pair and the recovered message alike, so over the whole key space the *expected* number of second keys is `≤ 1` (the random-function model puts existence at `≈ 0.63` and exactly-one at `≈ 0.368`; those are the model's Poisson split, not a separate assumption): a target, not a birthday, at key-search level. It is *not* `2^-520` per candidate / `≈ 2^-264` over the space — that is the *pure tag-collision* route, which the `subkey` route dominates — and it is not key recovery either: a `subkey` has no unique preimage — the real key is one, and a sweep of the key space expects **one more** — so in expectation the sweep finds as many second keys as real ones, which is what makes this a second opening rather than a recovery. The wide tag does **not** set this (Thm 2, §4.5); the §4.11 direct-derivation alternative makes the 512-bit `(k_in, k_out)` pair binding for an *empty* ciphertext, at `2^-512` per candidate (expected `2^-256` second keys over the key space; a non-empty one is also `2^-512` via the tag's `(k_out, X)` state), and is available as the opt-in `v04` feature (`v0.3` remains reachable at `v03::`). The §4.13 `v0.5` revision binds `enc_seed` into the tag, so the 512-bit pair no longer suffices for an empty ciphertext; but the binding object is the tag's *effective root state*, and its 72-byte input is two BLAKE3 blocks, so that state is 320 bits (`CV₁` 256 + 8-byte tail, §4.5): the target is `2^-320` per candidate and `2^-64` expected over the key space (tag-output collision, `2^-520`, never binds: it is 200 bits rarer), with CMT-3 birthday `≤ 2^160`. That is weaker than `v0.4` on every axis, so `v0.5` is not an RFC candidate. Its one-block 64-byte repair (`DOM_TAG ‖ enc_seed[0..24] ‖ X`, 704-bit state) is **implemented as `v0.6`**: target `2^-520` per candidate / `2^-264` expected, CMT-3 output birthday `2^260`, full API and independent vectors (§4.14/§4.15) |
+| Commitment **against a given ciphertext** (the target game) | a ciphertext that opens under two keys, with the ciphertext *given* | **`≈ 2^-256` per candidate key under A2′** — the candidate has to reproduce the 256-bit `subkey = HC(K′, N₁)`, which fixes the tag, the derived key pair and the recovered message alike, so over the whole key space the *expected* number of second keys is `≤ 1` (the random-function model puts existence at `≈ 0.63` and exactly-one at `≈ 0.368`; those are the model's Poisson split, not a separate assumption): a target, not a birthday, at key-search level. It is *not* `2^-520` per candidate / `≈ 2^-264` over the space — that is the *pure tag-collision* route, which the `subkey` route dominates — and it is not key recovery either: a `subkey` has no unique preimage — the real key is one, and a sweep of the key space expects **one more** — so in expectation the sweep finds as many second keys as real ones, which is what makes this a second opening rather than a recovery. The wide tag does **not** set this (Thm 2, §4.5); the §4.11 direct-derivation alternative makes the 512-bit `(k_in, k_out)` pair binding for an *empty* ciphertext, at `2^-512` per candidate (expected `2^-256` second keys over the key space; a non-empty one is also `2^-512` via the tag's `(k_out, X)` state), and is available as the opt-in `v04` feature (`v0.3` remains reachable at `v03::`). The §4.13 `v0.5` revision binds `enc_seed` into the tag, so the 512-bit pair no longer suffices for an empty ciphertext; but the binding object is the tag's *effective root state*, and its 72-byte input is two BLAKE3 blocks, so that state is 320 bits (`CV₁` 256 + 8-byte tail, §4.5): the target is `2^-320` per candidate and `2^-64` expected over the key space (tag-output collision, `2^-520`, never binds: it is 200 bits rarer). The generic 320-bit CMT-3 upper-bound term `2^160` is not a reached attack cost (the linkage keeps best known attacks far above it). The target alone makes `v0.5` weaker than `v0.4`, so `v0.5` is not an RFC candidate. Its one-block 64-byte repair (`DOM_TAG ‖ enc_seed[0..24] ‖ X`, 704-bit state) is **implemented as `v0.6`**: target `2^-520` per candidate / `2^-264` expected, attacker-chosen CMT-3 `≈2^256` by the graded collision attack tying `v0.4` (not the generic `2^260` output term), full API and Python-anchored vectors (§4.14/§4.15) |
 | Commitment in the **attacker-chosen** games — the **key-commitment** half (one `(C,T)` valid under two keys) | a ciphertext the *adversary* chooses, opening under two keys it also chooses | **`2^128`** — a `subkey` collision (all three derived values are functions of the 256-bit `subkey`) gives two keys with identical material, tags *and* keystreams, so both keys decrypt to the **same plaintext** and the completion is immediate. This was closed in `v0.2` by `K`-in-input and is **not** closed by the two-level tag: the honest record of that trade. §4.5, "The two commitment games", and §5 row 17 |
 | Commitment to the **context**, AAD only (key and nonce fixed) | a ciphertext that opens under a second AAD, with the ciphertext *given* (key-holder) or chosen | **`≈ 2^256` target / `2^128` attacker-chosen**, and the 65-byte width does not set either: the AAD enters the tag's hash input `X`, so a second AAD reproducing a given `X` is a preimage of BLAKE3's 256-bit chaining value, and two *chosen* AADs collide in `X` at a `2^128` birthday — after which the tag, the KDF output and the keystream are all equal, so the completion is immediate and the plaintext is the same. A length re-split has too few candidates to reach a 256-bit preimage. §4.5, Thm 2's context bullet, §5 rows 3 and 17. **Nonce-only is not this row:** a nonce change re-derives the keys and is hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route, `2^-512` per nonce, hence ≤`2^-320` over the 2^192 nonce space (the direct 520-bit tag match is `2^-328`); if the game additionally requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A subkey collision alone does not complete because the nonce bytes in `X` differ. The 2^256 figure is the AAD route, not a nonce-only bound |
 
-| Commitment in the **attacker-chosen** games — the **salamander** route (one `(C,T)` opening to two *different* messages) | the same, but the two openings must differ: `M₁ ≠ M₂` | **priced by construction at `≈ 2^256`; Theorem 5's refined bound `q²/2^512` matches it under A6⁺, so the route is tight up to constants, and it is not reached by the `2^128` same-plaintext route**: identical derived material forces `KS₁ = KS₂` and hence `M₁ = M₂`, so two messages need a construction that does not search the tag space — fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), choose `M₁` (which fixes `T = tag(K₁, N, A, M₁)` and `C`), and search ≈`2^256` candidates for a second opening that collides in the 256-bit inner digest; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. §4.5, Thm 2's commitment bullet |
+| Commitment in the **attacker-chosen** games — the **salamander** route (one `(C,T)` opening to two *different* messages) | the same, but the two openings must differ: `M₁ ≠ M₂` | **priced by construction at `≈ 2^256`; for `v0.3`/`v0.4` Theorem 5's refined bound `q²/2^512` matches it under A6⁺, so the route is tight up to constants (and `v0.6`'s graded attack also costs `≈2^256`, tying `v0.4`, with the 520-bit output birthday only an upper-bound term); it is not reached by the `2^128` same-plaintext route**: identical derived material forces `KS₁ = KS₂` and hence `M₁ = M₂`, so two messages need a construction that does not search the tag space — fix `k_out₁ = k_out₂` (a birthday over ≈`2^128.5` sampled keys), choose `M₁` (which fixes `T = tag(K₁, N, A, M₁)` and `C`), and search ≈`2^256` candidates for a second opening that collides in the 256-bit inner digest; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. §4.5, Thm 2's commitment bullet |
 | Forgery (tag guess, second preimage) | the tag | `min(2^256 key search, 2^520 tag guess)` = the key search; the fault-assisted variants are §8.2's subject |
 | Two-time pad | a tag collision between two messages | the same `2^128` event; when it happens the observer pays nothing (§3's Corollary) |
 | Nonce misuse (related nonce, IV reuse) | SIV's misuse model | **by design**: reuse degrades to equality plus the collision term above; a keystream derived from `(K, N)` alone would leak `M₁ ⊕ M₂` always (`nonce_reuse_does_not_reuse_the_keystream`) |

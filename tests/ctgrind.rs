@@ -634,3 +634,150 @@ fn deliberate_leak_is_detected() {
         index_after - index_before
     );
 }
+
+/// Shared exercise for the opt-in revision modules: poison key, nonce and AAD, run all
+/// four entry points (allocating encrypt/decrypt and the detached in-place pair, on
+/// both the accept and reject paths), and unpoison every public output before branching.
+#[cfg(any(feature = "v04", feature = "v05"))]
+type RevEncrypt = fn(
+    &[u8; 32],
+    &[u8; NONCE_LEN],
+    &[u8],
+    &[u8],
+) -> Result<(Vec<u8>, [u8; TAG_LEN]), xchacha20_blake3_siv::Error>;
+#[cfg(any(feature = "v04", feature = "v05"))]
+type RevDecrypt = fn(
+    &[u8; 32],
+    &[u8; NONCE_LEN],
+    &[u8],
+    &[u8],
+    &[u8; TAG_LEN],
+) -> Result<xchacha20_blake3_siv::Plaintext, xchacha20_blake3_siv::Error>;
+#[cfg(any(feature = "v04", feature = "v05"))]
+type RevEncryptInPlace = fn(
+    &[u8; 32],
+    &[u8; NONCE_LEN],
+    &[u8],
+    &mut [u8],
+) -> Result<[u8; TAG_LEN], xchacha20_blake3_siv::Error>;
+#[cfg(any(feature = "v04", feature = "v05"))]
+type RevDecryptInPlace = fn(
+    &[u8; 32],
+    &[u8; NONCE_LEN],
+    &[u8],
+    &mut [u8],
+    &[u8; TAG_LEN],
+) -> Result<(), xchacha20_blake3_siv::Error>;
+
+#[cfg(any(feature = "v04", feature = "v05"))]
+fn exercise_revision_entry_points(
+    encrypt: RevEncrypt,
+    decrypt: RevDecrypt,
+    encrypt_in_place: RevEncryptInPlace,
+    decrypt_in_place: RevDecryptInPlace,
+) {
+    require_live_valgrind();
+    let key = [0x5Au8; 32];
+    let nonce = [0x3Cu8; NONCE_LEN];
+    let aad = *b"poisoned revision aad";
+    let pt: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+
+    let k = key;
+    let n = nonce;
+    let a = aad;
+    poison(k.as_ptr(), k.len());
+    poison(n.as_ptr(), n.len());
+    poison(a.as_ptr(), a.len());
+    let (ct, tag) = encrypt(&k, &n, &a, &pt).unwrap();
+    unpoison(ct.as_ptr(), ct.len());
+    unpoison(tag.as_ptr(), TAG_LEN);
+    unpoison(k.as_ptr(), k.len());
+    unpoison(n.as_ptr(), n.len());
+    unpoison(a.as_ptr(), a.len());
+
+    let mut buf = pt.clone();
+    poison(k.as_ptr(), k.len());
+    poison(n.as_ptr(), n.len());
+    poison(a.as_ptr(), a.len());
+    let tag2 = encrypt_in_place(&k, &n, &a, &mut buf).unwrap();
+    unpoison(buf.as_ptr(), buf.len());
+    unpoison(tag2.as_ptr(), TAG_LEN);
+    unpoison(k.as_ptr(), k.len());
+    unpoison(n.as_ptr(), n.len());
+    unpoison(a.as_ptr(), a.len());
+    assert_eq!(buf, ct);
+    assert_eq!(tag2, tag);
+
+    let mut bad_tag = tag;
+    bad_tag[TAG_LEN - 1] ^= 1;
+
+    // Rejecting decryptions, allocating and in-place, with poisoned inputs.
+    poison(k.as_ptr(), k.len());
+    poison(n.as_ptr(), n.len());
+    poison(a.as_ptr(), a.len());
+    let rejected = decrypt(&k, &n, &a, &ct, &bad_tag);
+    core::hint::black_box(&rejected);
+    let mut rejected_buf = ct.clone();
+    let rejected_in_place = decrypt_in_place(&k, &n, &a, &mut rejected_buf, &bad_tag);
+    core::hint::black_box(&rejected_in_place);
+    unpoison(k.as_ptr(), k.len());
+    unpoison(n.as_ptr(), n.len());
+    unpoison(a.as_ptr(), a.len());
+
+    // Accepting decryptions, allocating and in-place, with poisoned inputs.
+    poison(k.as_ptr(), k.len());
+    poison(n.as_ptr(), n.len());
+    poison(a.as_ptr(), a.len());
+    let accepted = decrypt(&k, &n, &a, &ct, &tag);
+    core::hint::black_box(&accepted);
+    let mut accepted_buf = ct.clone();
+    let accepted_in_place = decrypt_in_place(&k, &n, &a, &mut accepted_buf, &tag);
+    core::hint::black_box(&accepted_in_place);
+    unpoison(k.as_ptr(), k.len());
+    unpoison(n.as_ptr(), n.len());
+    unpoison(a.as_ptr(), a.len());
+    drop((accepted, accepted_in_place, accepted_buf, rejected_buf));
+
+    assert!(decrypt(&key, &nonce, &aad, &ct, &bad_tag).is_err());
+    let mut buf2 = ct.clone();
+    assert!(decrypt_in_place(&key, &nonce, &aad, &mut buf2, &bad_tag).is_err());
+    assert!(
+        buf2.iter().all(|&b| b == 0),
+        "rejected in-place decrypt must zeroize the caller buffer"
+    );
+}
+
+/// v0.4's four entry points with poisoned key/nonce/AAD: ctgrind must see no
+/// secret-dependent branch or index in the module, not only in the crate root.
+#[cfg(feature = "v04")]
+#[test]
+#[cfg_attr(
+    not(target_feature = "crt-static"),
+    ignore = "valgrind-only: runs in the static build tools/ctgrind.sh makes"
+)]
+fn v04_entry_points_do_not_branch_on_secrets() {
+    use xchacha20_blake3_siv::v04;
+    exercise_revision_entry_points(
+        v04::encrypt,
+        v04::decrypt,
+        v04::encrypt_in_place_detached,
+        v04::decrypt_in_place_detached,
+    );
+}
+
+/// v0.5's four entry points with poisoned key/nonce/AAD, same constant-time check.
+#[cfg(feature = "v05")]
+#[test]
+#[cfg_attr(
+    not(target_feature = "crt-static"),
+    ignore = "valgrind-only: runs in the static build tools/ctgrind.sh makes"
+)]
+fn v05_entry_points_do_not_branch_on_secrets() {
+    use xchacha20_blake3_siv::v05;
+    exercise_revision_entry_points(
+        v05::encrypt,
+        v05::decrypt,
+        v05::encrypt_in_place_detached,
+        v05::decrypt_in_place_detached,
+    );
+}

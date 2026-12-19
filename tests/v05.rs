@@ -1,8 +1,12 @@
-//! v0.5 acceptance tests, against an independent reference model.
+//! v0.5 acceptance tests, against a reference model built from the dependencies.
 //!
-//! The model uses only the `blake3` and RustCrypto `chacha20` crates and the
-//! published domains; it never calls the crate's internal derivation. It is the
-//! same kind of check as `tests/v04.rs`, with the v0.5 outer input
+//! The model uses the vendored `blake3` path fork (the same dependency the crate
+//! uses, so it pins construction, layout and domains, not primitive independence)
+//! and RustCrypto `chacha20`; it never calls the crate's internal derivation. The
+//! primitive-independent, cross-language anchor is `tests/vectors_v05.txt` from
+//! `tools/ref_impl.py` (third-party Python `blake3` plus hand-written
+//! ChaCha20/HChaCha20, self-checked against published vectors). It is the same kind
+//! of check as `tests/v04.rs`, with the v0.5 outer input
 //! `DOM_TAG ‖ enc_seed ‖ X`.
 //!
 //! Run with: `cargo test --features v05`.
@@ -290,4 +294,59 @@ proptest! {
         let pt = v05::decrypt(&key, &nonce, &aad, &ct, &tag).unwrap();
         prop_assert_eq!(pt.as_slice(), msg.as_slice());
     }
+}
+
+/// The in-place decrypt's documented contract: on failure the caller's buffer is
+/// zeroized, so unverified plaintext is never left in place. This is the one
+/// v05 entry point whose failure path is observable from outside the crate.
+#[test]
+fn a_rejected_in_place_decrypt_zeroizes_the_buffer() {
+    let key = [0x42u8; 32];
+    let nonce = [0x55u8; NONCE_LEN];
+    let aad = b"v05 model aad";
+    let msg = b"v05 model message";
+
+    let (ct, tag) = v05::encrypt(&key, &nonce, aad, msg).unwrap();
+
+    // A tampered ciphertext must be rejected and leave no plaintext behind.
+    let mut buf = ct.clone();
+    buf[0] ^= 1;
+    assert_eq!(
+        v05::decrypt_in_place_detached(&key, &nonce, aad, &mut buf, &tag),
+        Err(Error::AuthenticationFailed)
+    );
+    assert!(
+        buf.iter().all(|b| *b == 0),
+        "a rejected in-place decrypt must leave no plaintext in the caller's buffer"
+    );
+
+    // A tampered tag has the same wipe contract.
+    let mut buf = ct.clone();
+    let mut bad_tag = tag;
+    bad_tag[TAG_LEN - 1] ^= 1;
+    assert_eq!(
+        v05::decrypt_in_place_detached(&key, &nonce, aad, &mut buf, &bad_tag),
+        Err(Error::AuthenticationFailed)
+    );
+    assert!(
+        buf.iter().all(|b| *b == 0),
+        "a rejected in-place decrypt (bad tag) must leave no plaintext in the caller's buffer"
+    );
+
+    // A context mismatch is also a rejection, with the same wipe.
+    let mut buf = ct.clone();
+    assert_eq!(
+        v05::decrypt_in_place_detached(&key, &nonce, b"other aad", &mut buf, &tag),
+        Err(Error::AuthenticationFailed)
+    );
+    assert!(
+        buf.iter().all(|b| *b == 0),
+        "a rejected in-place decrypt (wrong AAD) must leave no plaintext in the caller's buffer"
+    );
+
+    // The bounded allocating wrapper rejects without exposing plaintext.
+    assert_eq!(
+        v05::decrypt_bounded(&key, &nonce, aad, &ct, &bad_tag, ct.len()),
+        Err(Error::AuthenticationFailed)
+    );
 }

@@ -64,8 +64,7 @@ use alloc::vec::Vec;
 
 use crate::{
     alloc_zeroed, blake3_keyed_multi, chacha20_apply, chacha20_keystream, check_lengths,
-    derive_enc, derive_tag, zeroize_array, zeroize_slice, Error, Input, Plaintext, NONCE_LEN,
-    TAG_LEN,
+    derive_enc, derive_tag, Error, Input, Plaintext, NONCE_LEN, TAG_LEN,
 };
 
 /// Domain for `k_in = B3(K, DOM_KIN ‖ N)`.
@@ -192,37 +191,37 @@ pub fn encrypt(
         core::hint::black_box(&mut decision1);
         crate::accept_or_reject(ct_agree, ct_agree2, &mut decision0, &mut decision1);
         if decision0.is_err() {
-            zeroize_array(&mut k_in);
-            zeroize_array(&mut k_out);
-            zeroize_array(&mut enc_seed);
-            zeroize_array(&mut enc_key);
-            zeroize_array(&mut enc_nonce);
-            zeroize_array(&mut tag);
-            zeroize_slice(&mut ciphertext);
-            zeroize_slice(&mut witness_ciphertext);
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(&mut ciphertext);
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
         if decision1.is_err() {
-            zeroize_array(&mut k_in);
-            zeroize_array(&mut k_out);
-            zeroize_array(&mut enc_seed);
-            zeroize_array(&mut enc_key);
-            zeroize_array(&mut enc_nonce);
-            zeroize_array(&mut tag);
-            zeroize_slice(&mut ciphertext);
-            zeroize_slice(&mut witness_ciphertext);
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(&mut ciphertext);
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
-        zeroize_slice(&mut witness_ciphertext);
+        crate::zeroize_slice(&mut witness_ciphertext);
     }
 
-    zeroize_array(&mut k_in);
-    zeroize_array(&mut k_out);
-    zeroize_array(&mut enc_seed);
-    zeroize_array(&mut enc_key);
-    zeroize_array(&mut enc_nonce);
+    crate::zeroize_array(&mut k_in);
+    crate::zeroize_array(&mut k_out);
+    crate::zeroize_array(&mut enc_seed);
+    crate::zeroize_array(&mut enc_key);
+    crate::zeroize_array(&mut enc_nonce);
     crate::scrub_stack();
 
     Ok((ciphertext, tag))
@@ -306,7 +305,7 @@ pub fn decrypt(
         // memory has no effect beyond being the read itself.
         let mut k_in_copy = unsafe { core::ptr::read_volatile(&k_in) };
         let recomputed = derive_tag(&k_in_copy, &k_out, nonce, aad, &plaintext);
-        zeroize_array(&mut k_in_copy);
+        crate::zeroize_array(&mut k_in_copy);
         recomputed
     };
 
@@ -326,19 +325,19 @@ pub fn decrypt(
         let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
         #[cfg(not(feature = "dual-mac"))]
         let second = gate_pair;
-        zeroize_array(&mut computed_tag_copy);
-        zeroize_array(&mut tag_copy);
+        crate::zeroize_array(&mut computed_tag_copy);
+        crate::zeroize_array(&mut tag_copy);
         (first, second)
     };
     #[cfg(not(feature = "hardened"))]
     let auth_ok = computed_tag.ct_eq(tag);
 
-    zeroize_array(&mut k_in);
-    zeroize_array(&mut k_out);
-    zeroize_array(&mut enc_seed);
-    zeroize_array(&mut enc_key);
-    zeroize_array(&mut enc_nonce);
-    zeroize_array(&mut computed_tag);
+    crate::zeroize_array(&mut k_in);
+    crate::zeroize_array(&mut k_out);
+    crate::zeroize_array(&mut enc_seed);
+    crate::zeroize_array(&mut enc_key);
+    crate::zeroize_array(&mut enc_nonce);
+    crate::zeroize_array(&mut computed_tag);
     #[cfg(feature = "dual-mac")]
     crate::zeroize_array(&mut recomputed_tag);
 
@@ -354,11 +353,11 @@ pub fn decrypt(
     crate::accept_or_reject(gates.0, gates.1, &mut decision0, &mut decision1);
 
     if decision0.is_err() {
-        zeroize_slice(&mut plaintext);
+        crate::zeroize_slice(&mut plaintext);
         return Err(Error::AuthenticationFailed);
     }
     if decision1.is_err() {
-        zeroize_slice(&mut plaintext);
+        crate::zeroize_slice(&mut plaintext);
         return Err(Error::AuthenticationFailed);
     }
     Ok(Plaintext(plaintext))
@@ -433,40 +432,40 @@ pub fn encrypt_in_place_detached(
             &mut decision1,
         );
         if decision0.is_err() {
-            zeroize_array(&mut k_in);
-            zeroize_array(&mut k_out);
-            zeroize_array(&mut enc_seed);
-            zeroize_array(&mut enc_key);
-            zeroize_array(&mut enc_nonce);
-            zeroize_array(&mut tag);
-            zeroize_slice(buffer);
-            zeroize_slice(&mut witness_plaintext);
-            zeroize_slice(&mut witness_ciphertext);
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(buffer);
+            crate::zeroize_slice(&mut witness_plaintext);
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
         if decision1.is_err() {
-            zeroize_array(&mut k_in);
-            zeroize_array(&mut k_out);
-            zeroize_array(&mut enc_seed);
-            zeroize_array(&mut enc_key);
-            zeroize_array(&mut enc_nonce);
-            zeroize_array(&mut tag);
-            zeroize_slice(buffer);
-            zeroize_slice(&mut witness_plaintext);
-            zeroize_slice(&mut witness_ciphertext);
+            crate::zeroize_array(&mut k_in);
+            crate::zeroize_array(&mut k_out);
+            crate::zeroize_array(&mut enc_seed);
+            crate::zeroize_array(&mut enc_key);
+            crate::zeroize_array(&mut enc_nonce);
+            crate::zeroize_array(&mut tag);
+            crate::zeroize_slice(buffer);
+            crate::zeroize_slice(&mut witness_plaintext);
+            crate::zeroize_slice(&mut witness_ciphertext);
             crate::scrub_stack();
             return Err(Error::AuthenticationFailed);
         }
-        zeroize_slice(&mut witness_plaintext);
-        zeroize_slice(&mut witness_ciphertext);
+        crate::zeroize_slice(&mut witness_plaintext);
+        crate::zeroize_slice(&mut witness_ciphertext);
     }
 
-    zeroize_array(&mut k_in);
-    zeroize_array(&mut k_out);
-    zeroize_array(&mut enc_seed);
-    zeroize_array(&mut enc_key);
-    zeroize_array(&mut enc_nonce);
+    crate::zeroize_array(&mut k_in);
+    crate::zeroize_array(&mut k_out);
+    crate::zeroize_array(&mut enc_seed);
+    crate::zeroize_array(&mut enc_key);
+    crate::zeroize_array(&mut enc_nonce);
     crate::scrub_stack();
 
     Ok(tag)
@@ -485,7 +484,7 @@ pub fn decrypt_in_place_detached(
     tag: &[u8; TAG_LEN],
 ) -> Result<(), Error> {
     if let Err(e) = check_lengths(buffer.len(), aad.len()) {
-        zeroize_slice(buffer);
+        crate::zeroize_slice(buffer);
         return Err(e);
     }
 
@@ -493,7 +492,7 @@ pub fn decrypt_in_place_detached(
     let mut witness_ciphertext = match alloc_zeroed(buffer.len()) {
         Ok(v) => v,
         Err(e) => {
-            zeroize_slice(buffer);
+            crate::zeroize_slice(buffer);
             return Err(e);
         }
     };
@@ -501,7 +500,7 @@ pub fn decrypt_in_place_detached(
     let mut witness_plaintext = match alloc_zeroed(buffer.len()) {
         Ok(v) => v,
         Err(e) => {
-            zeroize_slice(buffer);
+            crate::zeroize_slice(buffer);
             return Err(e);
         }
     };
@@ -540,7 +539,7 @@ pub fn decrypt_in_place_detached(
         // memory has no effect beyond being the read itself.
         let mut k_in_copy = unsafe { core::ptr::read_volatile(&k_in) };
         let recomputed = derive_tag(&k_in_copy, &k_out, nonce, aad, buffer);
-        zeroize_array(&mut k_in_copy);
+        crate::zeroize_array(&mut k_in_copy);
         recomputed
     };
 
@@ -579,19 +578,19 @@ pub fn decrypt_in_place_detached(
         let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);
         #[cfg(not(feature = "dual-mac"))]
         let second = gate_pair;
-        zeroize_array(&mut computed_tag_copy);
-        zeroize_array(&mut tag_copy);
+        crate::zeroize_array(&mut computed_tag_copy);
+        crate::zeroize_array(&mut tag_copy);
         (first, second)
     };
     #[cfg(not(feature = "hardened"))]
     let auth_ok = computed_tag.ct_eq(tag);
 
-    zeroize_array(&mut k_in);
-    zeroize_array(&mut k_out);
-    zeroize_array(&mut enc_seed);
-    zeroize_array(&mut enc_key);
-    zeroize_array(&mut enc_nonce);
-    zeroize_array(&mut computed_tag);
+    crate::zeroize_array(&mut k_in);
+    crate::zeroize_array(&mut k_out);
+    crate::zeroize_array(&mut enc_seed);
+    crate::zeroize_array(&mut enc_key);
+    crate::zeroize_array(&mut enc_nonce);
+    crate::zeroize_array(&mut computed_tag);
     #[cfg(feature = "dual-mac")]
     crate::zeroize_array(&mut recomputed_tag);
     crate::scrub_stack();
@@ -606,11 +605,11 @@ pub fn decrypt_in_place_detached(
     crate::accept_or_reject(gates.0, gates.1, &mut decision0, &mut decision1);
 
     if decision0.is_err() {
-        zeroize_slice(buffer);
+        crate::zeroize_slice(buffer);
         return Err(Error::AuthenticationFailed);
     }
     if decision1.is_err() {
-        zeroize_slice(buffer);
+        crate::zeroize_slice(buffer);
         return Err(Error::AuthenticationFailed);
     }
     Ok(())

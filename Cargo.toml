@@ -258,9 +258,11 @@ v04 = []
 # Opt-in v0.5 variant: v0.4's direct-material derivation plus a tag bound to
 # `enc_seed` (`T = B3(k_out, DOM_TAG || enc_seed || X)`). The 72-byte input is
 # two BLAKE3 blocks, so the effective state is 320 bits and the target is
-# 2^-320 (expected 2^-64), with CMT-3 2^160 -- *worse* than v0.4; v0.5 is kept
-# as a documented, tested stepping stone, not an RFC candidate. It provides the
-# full v0.3 entry-point set and the `ultra` witness cross-check. See
+# 2^-320 (expected 2^-64) -- weaker than v0.4's 2^-512/2^-256 target; the generic
+# 320-bit collision birthday 2^160 is only an upper-bound term (no known CMT-3
+# attack reaches it, because of the single-ciphertext/message linkage). v0.5 is
+# kept as a documented, tested stepping stone, not an RFC candidate. It provides
+# the full v0.3 entry-point set and the `ultra` witness cross-check. See
 # `src/v05.rs` and `SECURITY-ANALYSIS.md` §4.13.
 v05 = []
 
@@ -268,7 +270,9 @@ v05 = []
 # formula with a **one-block, 64-byte** outer input
 # `T = B3(k_out, DOM_TAG || enc_seed[0..24] || X)`. The 704-bit state exceeds
 # the 520-bit output, so the target is output-bound at 2^-520 per second key
-# (2^-264 expected over the key space) and CMT-3 is 2^260. Full v0.3
+# (2^-264 expected over the key space); CMT-3 is ~2^256 by a graded collision
+# attack (tie with v0.4; 2^260 was only the generic output-collision upper
+# bound). Full v0.3
 # entry-point set, `ultra` witness, independent vectors. Additive and
 # wire-incompatible with v0.3/v0.4/v0.5. See `src/v06.rs` and
 # `SECURITY-ANALYSIS.md` §4.15.

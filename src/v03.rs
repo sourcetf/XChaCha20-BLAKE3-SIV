@@ -3,9 +3,9 @@
 //!
 //! It moved here so that the crate root can hand its entry-point names to the newest
 //! revision without a second copy of anything: `v0.6` is the default now, and this module
-//! is what `--no-default-features` (or an explicit `v03::` path) reaches. Nothing about the
-//! construction changed in the move -- the bodies, their wipes, their gates and their
-//! witness cross-checks are the ones the guards already pin.
+//! is what `--no-default-features` (or an explicit `v03::` path) reaches. The wire
+//! format, guards, wipes and witness cross-checks are unchanged; only the module path
+//! and import spelling moved, and the guards now read this file too.
 
 use alloc::vec::Vec;
 

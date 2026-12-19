@@ -8,6 +8,52 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Audit follow-up: corrected v0.6 CMT-3 claim, structural guards, failure-path tests, ctgrind v04/v05, seed-bound Coq
+
+An external audit found two bound claims wrong, four test/documentation gaps and two
+coverage gaps; all are fixed here without changing any wire format.
+
+* **A-1/A-2 (bounds).** The claim that `v0.6`'s attacker-chosen CMT-3 is `2^260` (better
+  than `v0.4`'s `2^256`) was false: the v0.6 joint outer map is graded — collide
+  `(k_out, enc_seed[0..24])` (448 bits, birthday `2^224`), then match the linked-message
+  256-bit `X` target at `2^256` — so CMT-3 is `≈2^256`, tying `v0.4`; `2^260` is only the
+  generic 520-bit output-collision upper-bound term, and A6⁺ as a generic 704-bit collision
+  assumption is invalid at that cost. `v0.5`'s `2^160` is likewise only the generic 320-bit
+  state birthday upper bound, not a reached attack, so `v0.5`'s dominance rests on the
+  target (`2^-320`/`2^-64` vs `v0.4`'s `2^-512`/`2^-256`), not a CMT-3 comparison. Updated
+  `tools/commitment_bound.py` and `tools/tag_state.py` (both now check the graded stage 1/2
+  costs and the target-axis dominance, not the old false claims), `tools/ref_impl.py`,
+  `src/lib.rs`, `src/v05.rs`, `src/v06.rs`, `Cargo.toml`, `README.md`,
+  `SECURITY-ANALYSIS.md` and this changelog.
+* **A-3 (structural guards).** The default v0.6 path had no AST/placement guard for the
+  entry-point wipes or the second gate's shape, so eight injected faults (constant `cfg`
+  disabling decrypt wipes, macro-hidden wipes, reject-only branch wipes, second gate made
+  equal to the first, etc.) stayed green. `tests/security.rs` now scans v04/v05/v06 with
+  the constant-cfg, macro and `crate::`-qualification checks and adds an AST test requiring
+  unconditional top-level wipes/scrubs in all four entry points of every revision;
+  `tests/decision_scope.rs` pins the exact two-gate expressions and rejects collapsed
+  shapes for all revisions. `src/v04/v05/v06.rs` zeroize calls are `crate::`-qualified so
+  the whole-file fallback is shadow-safe.
+* **A-4 (model independence wording).** The Rust v04/v05/v06 models link the vendored
+  `blake3` path fork (the same dependency as the crate), so they pin construction/layout,
+  not primitive independence; docs now say so, with `tools/ref_impl.py` (third-party Python
+  `blake3` + hand-written ChaCha20/HChaCha20) and the vector files named as the
+  primitive-independent anchor. Also corrected A-5 stale docs: v0.4 has the full API;
+  `v0.3` is not the default; the move changed module path/import spelling only (wire
+  format/guards unchanged); default v0.6/v0.5 tag hashing allocates no concatenation
+  buffer (that window is v0.3/v0.4's `derive_tag` only), so the default decrypt peak is
+  `2·len(M)` (`3·len(M)` under `ultra`).
+* **A-6/A-7 (tests).** Added `a_rejected_in_place_decrypt_zeroizes_the_buffer` for v05 and
+  v06 (tampered ciphertext, tampered tag and wrong AAD); `tests/ctgrind.rs` now exercises
+  v04/v05 allocating and in-place entry points on accept and reject paths with poisoned
+  secrets, and `tools/ctgrind.sh` enables `v04,v05` in all three configurations and
+  requires six tests instead of four.
+* **A-8 (Coq scope).** `formal/Commitment.v` gained `Section SeedBoundModel`, proving the
+  v0.5/v0.6 seed-bound tag structural case split (`sb_cmt3_needs_seed_bound_collision`
+  etc.); its header and `formal/README.md` state that attack costs are not mechanized.
+* `formal/Commitment.v` SeedBoundModel is compiled by `coqc`; scripts, fmt, clippy, tests
+  and CI re-run.
+
 ### Proactive dependency audit: vendored `subtle` fork (upstream #155 and #156)
 
 The dependency closure was audited proactively rather than waiting for upstream
@@ -131,8 +177,8 @@ remaining source found and fixed:
   twice.
 * **Default-revision documentation.** The crate-root docs and README opening
   construction now state `v0.6` as the default (with its formula and
-  `2^-520` target/`2^-264` expected, CMT-3 `2^260`, key route `2^384` bounds) and
-  label the existing formula/table as the frozen `v0.3` baseline, which had
+  `2^-520` target/`2^-264` expected, CMT-3 `≈2^256` graded/tying v0.4, key route
+  `2^384` bounds) and label the existing formula/table as the frozen `v0.3` baseline, which had
   been presented without that distinction; stale "default v0.3 API" comments
   in the module docs and manifest were corrected.
 
@@ -213,7 +259,8 @@ verified fixes were in residual-secret wiping and in gates that could silently u
   crypto primitive lacking an available hardware backend on the supported targets; the
   crate's own ChaCha20 already dispatches x86-64 AVX2/SSE2 and aarch64 NEON. Dev-only
   `chacha20`/`chacha20poly1305`/`proptest`/criterion crates are not shipped and are used
-  only as independent reference models/tests.
+  only as reference models/tests (the Rust v04–v06 models link the vendored `blake3` path
+  fork, not an independent primitive; `tools/ref_impl.py` is the primitive-independent anchor).
 
 Validation of this pass on the NAT host: `build.rs` parser tests 8/8; all five vector
 fixtures current (25/25/25/49/9 rows) with `ref_impl.self_check()`; BLAKE3 fork
@@ -375,10 +422,13 @@ by building without the `v06` feature). The earlier reason for shipping the weak
 that the wire format was frozen at `v0.3` — does not apply to a 0.1.0 crate that has never
 been published: there is no deployed ciphertext to stay compatible with, and a caller who
 adds the crate and calls `encrypt` should get the construction this project would
-standardize (`2^-520` per-candidate target, CMT-3 `2^260`, no HChaCha20 in the assumption
-list) rather than the `2^-256`-target, `2^128`-route one.
+standardize (`2^-520` per-candidate target, CMT-3 `≈2^256` by the graded collision attack
+tying `v0.4`, no HChaCha20 in the assumption list) rather than the `2^-256`-target,
+`2^128`-route one.
 
-Nothing about either construction changed in the move. The guards that read the entry
+The wire format, guards, wipes and witness cross-checks of either construction did not
+change in the move; only the module path and import spelling moved (and v0.4 later gained
+its full entry-point set). The guards that read the entry
 points (`tests/security.rs`, `tests/decision_scope.rs`, `tests/ultra.rs`,
 `tests/variable_latency.rs`, `tests/counter_range.rs`, `tests/construction_inventory.rs`)
 now scan `src/lib.rs` and `src/v03.rs` together, so the v0.3 path keeps the same coverage it
@@ -589,14 +639,16 @@ direction); the smaller object sets the bound.
 * **v0.5:** `T = B3(k_out, DOM_TAG ‖ enc_seed ‖ X)` is a 72-byte, **two-block** message. BLAKE3's
   root output is `compress(CV₁, tail, c, |tail|, ROOT)` with a 256-bit `CV₁` and the 8-byte
   `X[24..32]` as the tail, so `h` is only **320 bits**. The target is `2^-320` per candidate and
-  `2^-64` expected, and the attacker-chosen CMT-3 bound is `q²/2^321 ≈ 2^160` — not
-  `2^-520`/`2^-264`/`2^256`. The 832-bit `(k_out, enc_seed, X)` input is unreachable for a CMT-3
-  pair (those have different `enc_seed`), so it is not charged.
-* **Consequence:** `v0.5` as implemented is **dominated by v0.4** (320 vs 512 bits of target,
-  160 vs 256 bits of CMT-3). The minimal repair is a one-block, 64-byte outer input
-  (`DOM_TAG ‖ enc_seed[0..24] ‖ X`): a 704-bit state, output-bound at `2^-520` for the target
-  and at the output birthday `2^260` for CMT-3 (slightly better than v0.4's `2^256`).
-  That repair is now **implemented as the opt-in `v0.6` revision** (next entry); `v0.3` is
+  `2^-64` expected. The generic `q²/2^321 ≈ 2^160` collision birthday is only an upper-bound
+  term, not a reached CMT-3 attack cost (the single-ciphertext/message linkage keeps best
+  known attacks far above it). The 832-bit `(k_out, enc_seed, X)` input is unreachable for a
+  CMT-3 pair (those have different `enc_seed`), so it is not charged.
+* **Consequence:** `v0.5` as implemented is **dominated by v0.4 on the target** (`2^-320`/`2^-64`
+  vs `2^-512`/`2^-256`), not by a CMT-3 comparison. The minimal repair is a one-block, 64-byte
+  outer input (`DOM_TAG ‖ enc_seed[0..24] ‖ X`): a 704-bit state, output-bound at `2^-520` for
+  the target; its attacker-chosen CMT-3 is `≈2^256` (graded collision attack, tying v0.4),
+  while the `2^260` output birthday is only a generic upper-bound term.
+  That repair is now **implemented as the `v0.6` revision** (next entry); `v0.3` is
   unaffected (its 256-bit subkey dominates the 512-bit tag state).
 
 `tools/tag_state.py` re-derives the state sizes from the source layouts and checks every number
@@ -612,20 +664,26 @@ compression sees a **704-bit state** (256-bit key plus the 448 free block bits) 
 
 * target commitment `2^-520` per second key (`2^-264` expected over the `2^256` key space),
   through the named A7-tag statement; the 768-bit material route is `2^-768` and does not bind;
-* attacker-chosen CMT-3 is the 520-bit output birthday, **`2^260`** (better than v0.4's
-  `2^256`); the 704-bit joint map is far rarer and does not set it;
+* attacker-chosen CMT-3 is **`≈2^256`**, not the 520-bit output birthday `2^260`: the joint
+  outer map is graded — collide `(k_out, enc_seed[0..24])` at `2^224`, then match the
+  linked-message 256-bit `X` target at `2^256` — tying v0.4; the `2^260` output term is
+  only a generic upper-bound figure (not tight; a generic 704-bit A6⁺ assumption is invalid
+  at that cost);
 * offline forgery stays `2^-256` per query (key guessing), CMT-1 `2^128`, key recovery `2^256`.
 
 Only `enc_seed[0..24]` is tag-bound; the full 32 bytes key the KDF, so a candidate that ignores
 the tail produces a different keystream and fails on the recovered message. The revision has the
 **full v0.3 entry-point set**, the `ultra` witness, the same five named assumptions as v0.5
 (A1, A3, A3′, A6, A7-tag) and the same fail-closed decision shape. RFC-grade anchors:
-`tests/v06.rs` (independent Rust model, KAT, boundaries/tampering, in-place/bounded, proptest),
+`tests/v06.rs` (vendored-blake3 Rust reference model, KAT, boundaries/tampering,
+in-place/bounded, proptest; the Python reference/vectors are the primitive-independent anchor),
 `tests/vectors_v06.txt` (25 rows from `tools/gen_v06_vectors.py` via `tools/ref_impl.py`, whose
 primitives self-check against RFC 8439/XChaCha/BLAKE3 vectors), source/counter inventories, the
 no_std build, and the qemu cross-architecture matrix. `SECURITY-ANALYSIS.md` §4.14/§4.15 specify
-it; `v0.5` stays in the tree, tested, as the documented stepping stone. **`v0.3` remains the
-default; `v0.6` is a new wire format and is not a drop-in replacement.**
+it; `v0.5` stays in the tree, tested, as the documented stepping stone. **`v0.6` is a new
+wire format and is not a drop-in for v0.3** (later superseded on the default question: the
+`v0.6` default-move entry above makes it the crate-root default while `v0.3` stays at
+`v03::`).
 
 ### v0.4/v0.5/v0.6 do not improve offline forgery: it stays `2^-256` (correction)
 
@@ -637,7 +695,7 @@ commitment's second-key counts (`2^-512`/`2^-256` expected in v0.4, `2^-320`/`2^
 bound is `q·2^-256 + q·2^-520 + q²/2^257` plus the A1/A3 losses in every revision, and key
 recovery is `2^256`.
 v0.4's real gain remains the commitment count (`≈1` → `2^-256`); v0.6's is the target count
-(`2^-520`, expected `2^-264`) and CMT-3 (`2^260`). The mistake was treating a key sweep's
+(`2^-520`, expected `2^-264`) and its CMT-3 is `≈2^256` by the graded attack, tying v0.4. The mistake was treating a key sweep's
 *expected second-key count* as a per-sweep forgery probability (a sweep contains the real key and
 forges). No wire-format change.
 
@@ -751,20 +809,23 @@ a different commitment shape, so all three revisions inherit the tightened bound
 `src/v05.rs` (feature `v05`) is v0.4's direct material derivation with the outer tag input
 changed to `DOM_TAG ‖ enc_seed ‖ X`. An empty ciphertext no longer bypasses `enc_seed`. (Later
 corrected: the 72-byte input is two BLAKE3 blocks, so the tag's effective state is 320 bits and
-the target is `2^-320`/`2^-64`, with CMT-3 `2^160`; see the top entry. The `2^-520`/`2^-264`
-figures below were the fresh-tag/output-width confusion, not a target bound.) The
+the target is `2^-320`/`2^-64`; the generic 320-bit collision birthday `2^160` is only an
+upper-bound term, no known CMT-3 attack reaches it, and v0.5 is dominated on the target. See
+the top entries. The `2^-520`/`2^-264` figures below were the fresh-tag/output-width confusion,
+not a target bound.) The
 attacker-chosen key route is `2^384`, and
-CMT-1/CMT-3 remain `2^128`. Unlike v0.4 it has the full v0.3 entry-point set — allocating,
+CMT-1/CMT-3 remain `2^128`. Like v0.4's full API it has the full v0.3 entry-point set — allocating,
 in-place detached, and both bounded decrypt wrappers — and the `ultra` witness cross-checks
 it; the witness's v0.5 material/tag are separate functions with duplicated, unit-pinned
 domain literals. Because the material is BLAKE3, v0.5 has no second ChaCha20 use and therefore
 no counter-0 derivation/keystream coincidence.
 
-The revision is anchored by `tests/v05.rs` (independent Rust model, KAT, boundaries,
-in-place/bounded, proptest) and `tests/vectors_v05.txt`, generated by
-`tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte.
-`tools/commitment_bound.py --v05` checks every number. `v0.3` remains the default; tags and
-ciphertexts are not interchangeable with v0.3/v0.4.
+The revision is anchored by `tests/v05.rs` (vendored-blake3 Rust reference model, KAT,
+boundaries, in-place/bounded, proptest) and `tests/vectors_v05.txt`, generated by
+`tools/gen_v05_vectors.py` from `tools/ref_impl.py` and replayed byte for byte (the Python
+reference is the primitive-independent anchor). `tools/commitment_bound.py --v05` checks
+every number. `v0.3` was the default at that point (later superseded by the `v0.6` default
+entry above); tags and ciphertexts are not interchangeable with v0.3/v0.4.
 
 §2 now defines **A7** (chosen-key target resistance) explicitly: it is what a `2^256` lower
 bound on the known salamander route would need, no shipped revision assumes it, and it does
@@ -878,11 +939,14 @@ tag; the worst case is the empty one. (Later corrected to `2^-512` for non-empty
 does not set a target — see the top entry.) The attacker-chosen key route is a `2^256` birthday on
 the 512-bit pair for empty messages (or `2^384` on the full material, outside the `2^256`-key
 space); the AAD/inner routes stay `2^128`. The cost is a wire-format
-change, so it is **additive and opt-in**: `src/v04.rs` (`v04::encrypt`/`v04::decrypt`, allocating
-only — no in-place/bounded entry point and no `ultra` witness), an independent reference model and
-known-answer test in `tests/v04.rs`, and CI rows for `--features v04`. `v0.3` remains the default
-and its bytes, tests and KATs are unchanged; the two revisions' ciphertexts and tags are not
-interchangeable. A3 and A3′ reliance is higher in `v0.4` (all derived material, not only the
+change, so it is **additive and opt-in**: `src/v04.rs` (`v04::encrypt`/`v04::decrypt`, later
+gaining the full API including the in-place detached pair and bounded wrappers — see the
+`v0.4 gained the in-place detached pair` entry above), a dependency-built reference model (the
+vendored `blake3` path fork + RustCrypto `chacha20`; the Python fixture is the
+primitive-independent anchor) and known-answer test in `tests/v04.rs`, and CI rows for
+`--features v04`. `v0.3` was the default at that point (later superseded by the `v0.6`
+default entry above) and its bytes, tests and KATs are unchanged; the two revisions'
+ciphertexts and tags are not interchangeable. A3 and A3′ reliance is higher in `v0.4` (all derived material, not only the
 tag; and the key direction is now BLAKE3's).
 
 ### A3 is stated at the 65-byte output the tag consumes, not every XOF prefix

@@ -3,10 +3,12 @@
 Misuse-resistant AEAD with a 24-byte (192-bit) nonce, committing to the key and the
 context: a *given* ciphertext cannot be re-opened under another key or AAD below
 key-search work; a nonce-only second opening is stronger (it must match the tag, not just the
-AAD digest). Each candidate key succeeds with probability `≈2^-256`; the key space
-is `2^256` candidates; the attacker-chosen games the literature names have their own bound
-(Theorem 5: CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺, the
-512-bit joint-map instance of A6) — see "Security level".
+AAD digest). The crate-root default is `v0.6`: a given ciphertext cannot be re-opened under
+another key or context below its output-bound target (`2^-520` per candidate key, `2^-264`
+expected over the key space), and the attacker-chosen games the literature names have their
+own bound (Theorem 5: CMT-1 `≈2^128` and tight; CMT-3 `≈2^256`, tight for `v0.3`/`v0.4` under
+A6⁺, the 512-bit joint-map instance, and matched by a graded collision attack in `v0.6`,
+tying `v0.4` — see "Security level").
 
 ```rust
 use xchacha20_blake3_siv::{encrypt, decrypt};
@@ -24,21 +26,24 @@ assert_eq!(plaintext, b"secret message");
 A detached, in-place API is also available
 (`encrypt_in_place_detached` / `decrypt_in_place_detached`) for protocols that
 store the tag separately or want to avoid a second *message-sized* allocation.
-They do not allocate the message buffer, but they are not allocation-free: the
-tag derivation may allocate at most one bounded 2–64 KiB temporary, and falls
-back to the three-part hash if the allocator refuses. Under `ultra`,
-`decrypt_in_place_detached` also allocates two message-sized witness buffers
-fallibly (it can return `AllocationFailed`), because the independent check has to
-recover the plaintext itself. See the `# Allocation` note on
-`encrypt_in_place_detached` and the `ultra` section.
+They do not allocate the message buffer. In the default `v0.6` (and `v0.5`) build they
+allocate nothing: the tag hash streams the AAD and message parts, with no concatenation
+buffer. In `v0.3`/`v0.4`, whose shared `derive_tag` has a contiguous fast path, the tag
+derivation may allocate at most one bounded 2–64 KiB temporary and falls back to the
+three-part hash if the allocator refuses. Under `ultra`, `decrypt_in_place_detached` also
+allocates two message-sized witness buffers fallibly (it can return `AllocationFailed`),
+because the independent check has to recover the plaintext itself. See the `# Allocation`
+note on `encrypt_in_place_detached` and the `ultra` section.
 
 > **Bound your input before you decrypt.** `decrypt` allocates a plaintext buffer as large
 > as the ciphertext it is handed, so the call holds ciphertext **and** plaintext — at least
-> twice the message in memory. When `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB,
-> `derive_tag` also allocates a bounded concatenation buffer, so the default peak in that
-> window is **`3·len(M) + len(A) + 48`** bytes (ciphertext, plaintext, and the exact-sized
-> concat buffer); `ultra`'s witness adds a second plaintext, making it
-> **`4·len(M) + len(A) + 48`**. When the AAD dominates, the multiple of the message is not
+> twice the message in memory. The default `v0.6` (and `v0.5`) tag hash streams the parts with
+> no concatenation buffer, so the peak is **`2·len(M)`** (ciphertext + plaintext), or
+> **`3·len(M)`** with `ultra`'s witness (a second recovered-plaintext buffer). In `v0.3`/`v0.4`
+> the shared `derive_tag` additionally allocates a bounded concatenation buffer when
+> `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB, so that window peaks at
+> **`3·len(M) + len(A) + 48`** bytes (**`4·len(M) + len(A) + 48`** under `ultra`) and outside
+> it at `2·len(M)` / `3·len(M)`. When the AAD dominates, the multiple of the message is not
 > the useful figure. The format's ceiling (`MAX_MSG_SIZE`, 256 GiB) is not a
 > safe one: it is the largest message the *construction* supports, not the largest a
 > service should accept. A caller whose message length comes off the wire must cap it
@@ -81,8 +86,9 @@ C        = ChaCha20(enc_key, counter 0, enc_nonce, M)
 ```
 
 For `v0.6`, target commitment is output-bound at `2^-520` per candidate key
-(`2^-264` expected), CMT-3 is `2^260`, key route `2^384`, and AAD/inner
-`2^128`; see "A third revision" below and `SECURITY-ANALYSIS.md` §4.15.
+(`2^-264` expected), attacker-chosen CMT-3 is `≈ 2^256` (a graded collision attack
+tying `v0.4`; the `2^260` output birthday is not its cost), key route `2^384`, and
+AAD/inner `2^128`; see "A third revision" below and `SECURITY-ANALYSIS.md` §4.15.
 
 The original **`v0.3`** construction (frozen, still reachable at `v03::` and
 when `v06` is disabled) is:
@@ -212,12 +218,14 @@ green push to `main`, so there is always a stable revision to name.
   be the weakest link instead, which is why the width is at least that; 65 bytes is the frozen
   format. The
   literature's *attacker-chosen* commitment games (CMT-1/CMT-3) are a different game, and
-  Theorem 5 in `SECURITY-ANALYSIS.md` now gives the bound: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` and
-  `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺
-  (A6's 512-bit joint-map instance, not a second assumption). This
-  file claimed `2^260` for a while and that was wrong — see
-  "Security level" below, which also separates this *target* bound from the tag's `2^128`
-  *collision* bound.
+  Theorem 5 in `SECURITY-ANALYSIS.md` gives the bound: `Pr[CMT-1] ≤ δ_I+δ_R+δ_D` and
+  `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, and for `v0.3`/`v0.4` CMT-3 is
+  `≈2^256` and tight under A6⁺ (A6's 512-bit joint-map instance, not a second
+  assumption). The default `v0.6`'s seed-bound outer map is graded: colliding
+  `(k_out, enc_seed[0..24])` at `2^224` and then matching the linked-message 256-bit `X`
+  at `2^256` is a `≈2^256` CMT-3 attack tying `v0.4`, so its `2^260` output-birthday
+  figure is not its CMT-3 cost. See "Security level" below, which also separates these
+  from the v0.3 tag's `2^128` *collision* bound.
 - **Constant-time** — the tag is compared with the vendored fork's
   `subtle::ConstantTimeEq` (see "Vendored subtle" below: `Choice::from` normalizes
   any byte in release builds and the slice accumulator is barred every iteration);
@@ -254,19 +262,20 @@ entry points are `v06`'s, and `v0.3` is reachable at `v03::` or without the `v06
 The table below is the analysis of the **`v0.3`** construction — the one §1–§4 of
 `SECURITY-ANALYSIS.md` prove — and its numbers are the ones a `v03::` caller gets. For the
 default (`v0.6`) the binding numbers are in §4.15: target `2^-520` per candidate key
-(`2^-264` expected over the key space), CMT-3 the 520-bit output birthday `2^260`, key
-route `2^384`, AAD/inner `2^128`; `v0.6` also removes HChaCha20 (A2/A2′) from the
+(`2^-264` expected over the key space), CMT-3 `≈2^256` via the graded collision attack
+(tying `v0.4`; not the generic `2^260` output-birthday term), key route `2^384`,
+AAD/inner `2^128`; `v0.6` also removes HChaCha20 (A2/A2′) from the
 assumption list.
 
 | Property | Strength | Determined by |
 | --- | --- | --- |
 | Confidentiality (plaintext recovery) | 256-bit | the ChaCha20 key |
 | Forgery resistance | **256-bit** | BLAKE3 keyed mode as a PRF over a 256-bit key; a *target* problem, so no birthday search applies |
-| Keystream reuse (the two-time-pad event) | **`2^128` — set by the 256-bit inner digest, not by the tag width** | the per-message key pair is derived from the tag, so two tags that collide under one nonce force the same `(enc_key, enc_nonce)` and therefore the same keystream: two different plaintexts are then XORed with one pad, and an observer needs no key to exploit it. The tag is `B3(k_out, DOM_TAG ‖ X)`, so a tag collision is an **`X` collision**, and `X` is BLAKE3's 256-bit chaining value — `2^128` by birthday, and no tag width raises it (`SECURITY-ANALYSIS.md` §3's Corollary and §5.1). This is the event to size a key's lifetime against: it is far below the 520-bit tag's `2^260` collision figure and below the 256-bit key strength, and it is the one failure mode whose cost to the attacker is zero once it happens |
+| Keystream reuse (the two-time-pad event) | **`2^128` — set by the 256-bit inner digest, not by the tag width** | the per-message key pair is derived from the tag, so two tags that collide under one nonce force the same `(enc_key, enc_nonce)` and therefore the same keystream: two different plaintexts are then XORed with one pad, and an observer needs no key to exploit it. The tag is `B3(k_out, DOM_TAG ‖ X)`, so a tag collision is an **`X` collision**, and `X` is BLAKE3's 256-bit chaining value — `2^128` by birthday, and no tag width raises it (`SECURITY-ANALYSIS.md` §3's Corollary and §5.1). This is the event to size a key's lifetime against: it is far below the 256-bit key strength and the `≈2^256` attacker-chosen CMT-3 level, and it is the one failure mode whose cost to the attacker is zero once it happens |
 | Context commitment (AAD, nonce fixed) | **key-holder target: `≈ 2^256`; attacker-chosen: `2^128`, completion immediate** | The AAD enters the tag's *hash input* (`X`), not the tag's *key*, so the 65-byte width does **not** set this bound: a second AAD that reproduces a given `X` is a preimage of BLAKE3's 256-bit chaining value (`≈ 2^256`), and two *chosen* AADs whose `X` values collide are a `2^128` birthday — after which the tag, and therefore the derived keystream, are equal, so both openings share one plaintext and no fixed point is needed. **This row is AAD-only.** A nonce change also re-derives `k_in`/`k_out`/`enc_seed` *and* is itself hashed into `X`. For a given `(C,T)`, a second nonce is bounded by the `k_out`-collision + `X`-collision route (`2^-512` per nonce), hence ≤`2^-320` over the 2^192 nonce space; the direct 520-bit tag match is `2^-328`. If the game also requires the same plaintext, the simple `subkey`+`X` route is ≤`2^-384` with `N₂` fixed. A `subkey` collision alone does not complete because the nonce bytes in `X` still differ. The 2^256 figure is not a nonce-only bound. The tag-target figure in this revision is state-bound
 (`2^-512` for the one-block tag state, §4.5), and the key search is `2^-256`; neither is this row |
-| Key commitment **against a given ciphertext** (the target game) | `≈ 2^-256` per candidate key under A2′ — `≈ 1` second key over the whole key space, key-search level | reproducing the 256-bit `subkey = HC(K′, N₁)`: that one value determines `k_in`, `k_out` and `enc_seed`, hence the derived key pair, the recovered message, the inner digest and the tag alike — so the object is 256-bit and **the tag width does not set this bound**, exactly as in the context row above. The "pure tag" route is bounded by the tag's *effective state*, not by its 65 bytes: `2^-512` per candidate for `v0.3`'s one-block `(k_out, X)` state, which the `subkey` route dominates. The key enters the tag through `k_in` (the inner digest) and `k_out` (the tag's own derivation); `enc_seed` does **not** enter the tag at all — it keys the KDF *whose input is the tag*, which is how the tag binds the keystream material too. The literature's CMT-3 is *attacker-chosen*, not this — see below. A v0.4 alternative in `SECURITY-ANALYSIS.md` §4.11 removes A2/A2′ and makes the target `2^-512` per candidate **under the named A7-tag** (the tag's `(k_out, X)` state, binding at every length), with **A3′** retained as the 512-bit material second-key guard and the complete empty-message route (where the pair inequality and the tag state coincide at 512 bits) — so a key-space sweep expects `2^-256` second keys for **every** ciphertext length (not `2^-520` for a non-empty one: the 65-byte width does not set a target) — at the cost of a wire-format change; it is implemented additively behind the opt-in `v04` feature, and `v0.3` remains reachable at `v03::`. The opt-in `v0.5` revision (`SECURITY-ANALYSIS.md` §4.13) binds `enc_seed` into the tag, but its 72-byte message makes the tag a function of a **320-bit** BLAKE3 root state (`256-bit CV + 8-byte tail`): its target is `2^-320` per candidate and `2^-64` expected, **worse** than v0.4, and its CMT-3 bound falls to `2^160`. It is implemented behind `v05` but is not an RFC candidate; its one-block 64-byte repair is implemented as `v0.6` (`2^-520`/`2^-264` expected, CMT-3 `2^260`; §4.15) |
-| Commitment in the **attacker-chosen** games (invisible salamanders, CMT-1/CMT-3) | **Theorem 5 bounds the game: CMT-1 `≈2^128` and tight, CMT-3 `≈2^256` and tight under A6⁺; two routes complete at `2^128` with identical plaintexts, the different-message construction is `≈2^256`** | the adversary outputs both keys (or contexts), both messages and `(C,T)`, so `2^520` does not describe it. A `subkey` collision at `2^128` gives two keys whose derived material, tag and keystream all coincide — one `(C,T)` valid under both, decrypting to the **same** plaintext (the key half). A collision of the inner digest `X` between two *chosen AADs* under one key and one nonce does the same for the context half: equal tag, equal KDF output, equal keystream, one plaintext, completion immediate. The salamander — two *different* messages — needs `KS₁ ≠ KS₂`, hence two keys; the cheapest construction this file can find never searches the tag space: equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates, key-search level — the best known construction. A CMT-3 win on the outer tag requires the 512-bit pair `(k_out, X)` to collide, so further messages only add `q²/2^513`: Theorem 5's tight bound is `q²/2^512` under A6⁺, meeting the known `2^256` salamander. **For `v0.5`'s two-block tag the effective `R` state is 320 bits, so its CMT-3 bound is `2^160`, not `2^256`** (§4.5, §4.13). `SECURITY-ANALYSIS.md` §4.5, Thm 2, Thm 5 and §8.1 |
+| Key commitment **against a given ciphertext** (the target game) | `≈ 2^-256` per candidate key under A2′ — `≈ 1` second key over the whole key space, key-search level | reproducing the 256-bit `subkey = HC(K′, N₁)`: that one value determines `k_in`, `k_out` and `enc_seed`, hence the derived key pair, the recovered message, the inner digest and the tag alike — so the object is 256-bit and **the tag width does not set this bound**, exactly as in the context row above. The "pure tag" route is bounded by the tag's *effective state*, not by its 65 bytes: `2^-512` per candidate for `v0.3`'s one-block `(k_out, X)` state, which the `subkey` route dominates. The key enters the tag through `k_in` (the inner digest) and `k_out` (the tag's own derivation); `enc_seed` does **not** enter the tag at all — it keys the KDF *whose input is the tag*, which is how the tag binds the keystream material too. The literature's CMT-3 is *attacker-chosen*, not this — see below. A v0.4 alternative in `SECURITY-ANALYSIS.md` §4.11 removes A2/A2′ and makes the target `2^-512` per candidate **under the named A7-tag** (the tag's `(k_out, X)` state, binding at every length), with **A3′** retained as the 512-bit material second-key guard and the complete empty-message route (where the pair inequality and the tag state coincide at 512 bits) — so a key-space sweep expects `2^-256` second keys for **every** ciphertext length (not `2^-520` for a non-empty one: the 65-byte width does not set a target) — at the cost of a wire-format change; it is implemented additively behind the opt-in `v04` feature, and `v0.3` remains reachable at `v03::`. The opt-in `v0.5` revision (`SECURITY-ANALYSIS.md` §4.13) binds `enc_seed` into the tag, but its 72-byte message makes the tag a function of a **320-bit** BLAKE3 root state (`256-bit CV + 8-byte tail`): its target is `2^-320` per candidate and `2^-64` expected, **worse** than v0.4 — this target is why it is dominated and not an RFC candidate. Its generic 320-bit collision birthday `2^160` is only an upper-bound term, not a reached CMT-3 attack cost. The one-block 64-byte repair is implemented as `v0.6` (`2^-520`/`2^-264` expected, CMT-3 `≈2^256` graded, tying v0.4; §4.15) |
+| Commitment in the **attacker-chosen** games (invisible salamanders, CMT-1/CMT-3) | **Theorem 5 bounds the game: CMT-1 `≈2^128` and tight; for `v0.3`/`v0.4`, CMT-3 `≈2^256` and tight under A6⁺; `v0.6` ties at `≈2^256` by a graded attack; two routes complete at `2^128` with identical plaintexts** | the adversary outputs both keys (or contexts), both messages and `(C,T)`, so `2^520` does not describe it. A `subkey` collision at `2^128` gives two keys whose derived material, tag and keystream all coincide — one `(C,T)` valid under both, decrypting to the **same** plaintext (the key half). A collision of the inner digest `X` between two *chosen AADs* under one key and one nonce does the same for the context half: equal tag, equal KDF output, equal keystream, one plaintext, completion immediate. The salamander — two *different* messages — needs `KS₁ ≠ KS₂`, hence two keys; the cheapest construction this file can find never searches the tag space: equal `k_out` first (a birthday over ≈`2^128.5` sampled keys), then a chosen-message search for the 256-bit inner-digest equality `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)` — ≈`2^256` candidates, key-search level — the best known construction. A CMT-3 win on the outer tag requires the 512-bit pair `(k_out, X)` to collide, so further messages only add `q²/2^513`: Theorem 5's tight bound is `q²/2^512` under A6⁺, meeting the known `2^256` salamander. **For `v0.5`'s two-block tag the generic 320-bit state birthday `2^160` is only an upper-bound term, not a reached CMT-3 attack cost; for `v0.6` the seed-bound outer map is graded and CMT-3 costs `≈2^256`, tying `v0.4`** (§4.5, §4.13, §4.15). `SECURITY-ANALYSIS.md` §4.5, Thm 2, Thm 5 and §8.1 |
 | Tag collision resistance (the DAE bound's collision term) | **2^128 worst case** | the *chaining value*, not the tag: keyed BLAKE3's output is a function of its 256-bit state, so a state collision gives byte-identical tags of any length. The worst case is a repeated nonce; distinct nonces make `k_out` differ and improve the bound to `2^-512`-class per pair |
 
 **On forgery: 256 bits is the ceiling, not a choice.** Forgery resistance is
@@ -295,11 +304,12 @@ interchangeable with `v0.3`'s —
 and a larger reliance on BLAKE3 (all derived material and the key direction, not only the
 tag). It provides the full v0.3 entry-point set — `v04::encrypt`/`v04::decrypt`, the in-place
 detached pair and both bounded decrypt wrappers — and the `ultra` witness on all four;
-`tests/v04.rs` carries an independent reference
-model, a known-answer test and `tests/vectors_v04.txt`, generated by
-`tools/gen_v04_vectors.py` from the Python reference and replayed byte for byte: that fixture
-is the anchor for v0.4's three domain literals, which the Rust model cannot be, because it
-reads the crate's own constants.
+`tests/v04.rs` carries a dependency-built reference
+model (the vendored `blake3` path fork + RustCrypto `chacha20`), a known-answer test and
+`tests/vectors_v04.txt`, generated by `tools/gen_v04_vectors.py` from the Python reference
+and replayed byte for byte: that fixture is the primitive-independent cross-language anchor
+and the anchor for v0.4's three domain literals, which the Rust model cannot be, because it
+uses the same vendored `blake3` dependency and reads the crate's own constants.
 
 **A third revision, `v0.5`, is kept behind the opt-in `v05` feature as a tested stepping
 stone — not an RFC candidate.** It keeps v0.4's direct material derivation and changes the outer
@@ -307,8 +317,11 @@ tag to `T = B3(k_out, DOM_TAG ‖ enc_seed ‖ X)`, removing the empty-ciphertex
 72-byte message is **two BLAKE3 blocks**, and the root output depends only on a **320-bit**
 state (the 256-bit chaining value after block 0 plus the 8-byte tail), so the commitment
 target is `2^-320` per candidate (the named **A7-tag** tag-state route) and `2^-64` expected over
-the `2^256` key space — *worse* than v0.4's `2^-512`/`2^-256` — and the attacker-chosen CMT-3
-bound falls to `2^160`. The 65-byte tag does not set a target bound; its effective state does
+the `2^256` key space — *worse* than v0.4's `2^-512`/`2^-256`, which is the reason it is
+dominated and not an RFC candidate. The generic 320-bit-state collision birthday `2^160` is
+only an upper-bound term, not a reached CMT-3 attack cost: the single-ciphertext/message
+linkage keeps the best known attacks far above it, so no CMT-3 comparison is used to reject
+v0.5. The 65-byte tag does not set a target bound; its effective state does
 (`SECURITY-ANALYSIS.md` §4.5). **A7-tag** binds the target, **A3′** is the 512-bit material
 second-key guard and does not bind here, and **A1** is message-keystream only. It keeps the full
 v0.3 entry-point set and the `ultra` witness;
@@ -319,15 +332,18 @@ one-block repair.** The outer tag input is exactly 64 bytes,
 `T = B3(k_out, DOM_TAG ‖ enc_seed[0..24] ‖ X)`: one BLAKE3 block, a **704-bit** effective state
 (the 256-bit `k_out` plus the 448 free block bits) against the 520-bit output. The tag is
 therefore **output-bound**: the target is `2^-520` per second key, `2^-264` expected over the
-`2^256` key space, and the attacker-chosen CMT-3 birthday is `2^260` — strictly better than
-v0.4 on both axes. Only `enc_seed[0..24]` is tag-bound; the full 32 bytes key the KDF, which
-keeps the keystream material bound while fitting the input in one block. Its five named
-assumptions are unchanged: **A1 message-keystream only**, A3, **A3′** (the 512-bit material
-second-key guard, not a target route here), A6, and **A7-tag** (the binding tag-state target).
-`v0.6` has the **full
-v0.3 entry-point set**, the `ultra` witness, an independent Rust model/KAT (`tests/v06.rs`), and
-`tests/vectors_v06.txt` replayed from the Python reference; `SECURITY-ANALYSIS.md` §4.15 is its
-specification and §4.14 the revision-selection summary. **`v0.6` is the default**: a caller
+`2^256` key space — strictly better than v0.4 on the target. The attacker-chosen CMT-3 is
+`≈2^256`, a graded collision attack tying v0.4 (collide `(k_out, enc_seed[0..24])` at `2^224`,
+then match the linked-message 256-bit `X` at `2^256`); the `2^260` output birthday was only a
+generic upper-bound term, not an attack cost. Only `enc_seed[0..24]` is tag-bound; the full 32
+bytes key the KDF, which keeps the keystream material bound while fitting the input in one
+block. Its five named assumptions are unchanged: **A1 message-keystream only**, A3, **A3′** (the
+512-bit material second-key guard, not a target route here), A6, and **A7-tag** (the binding
+tag-state target). `v0.6` has the **full
+v0.3 entry-point set**, the `ultra` witness, a vendored-blake3 Rust reference model/KAT
+(`tests/v06.rs`), and `tests/vectors_v06.txt` replayed from the Python reference;
+`SECURITY-ANALYSIS.md` §4.15 is its specification and §4.14 the revision-selection summary.
+**`v0.6` is the default**: a caller
 who adds this crate and calls `encrypt` gets the seed-binding construction, and the crate
 root's six entry points are `v06`'s. `v0.3` is still compiled and tested and is reachable at
 `v03::encrypt` (or by building without the `v06` feature); the earlier reasoning — that the
@@ -363,19 +379,22 @@ with the per-assumption blast radius of a break written out in advance (§2.4 an
 witness — is not a hedge against any of this: it defends against faults in this crate's
 code, not against cryptanalysis of the primitives (see "What the witness is").
 
-**On commitment: this table said `2^260`, and that was wrong twice.** The reasoning was
-"commitment is a collision property, so an `n`-bit tag caps it at `2^(n/2)`, and 65 bytes
-gives `2^260`". First, the *target* form of commitment is not a birthday problem at all: an
-attacker has to make a *given* ciphertext open under a second key, which means reproducing the
-256-bit `subkey` that the tag and the keystream are both derived from — a target at `≈ 2^-256`
-per candidate key, i.e. key-search level, and *not* a number the width sets (see the bullets
-below).
-Second, collision resistance is not `2^260` either:
-keyed BLAKE3's XOF output is
-`compress(cv, tail, |tail|, counter, flags | ROOT)`, a function of the **256-bit chaining
-value** (plus the final block and the flags), so two inputs that agree on that state produce
-*byte-identical tags of any length*. Colliding that state is `2^128` by birthday, and no tag
-width can raise it. `SECURITY-ANALYSIS.md` §4.5 carries the argument.
+**On commitment: the old `2^260` claim was wrong, and the default's CMT-3 is `≈2^256`.** The
+reasoning was "commitment is a collision property, so an `n`-bit tag caps it at `2^(n/2)`,
+and 65 bytes gives `2^260`". First, the *target* form of commitment is not a birthday problem
+at all: an attacker has to make a *given* ciphertext open under a second key. In `v0.3` that
+means reproducing the 256-bit `subkey` (`≈ 2^-256` per candidate, key-search level); in `v0.6`,
+whose tag binds `enc_seed[0..24]` in one block, the effective state is 704 bits and the
+output-bound target is `2^-520` per candidate (`2^-264` expected). Neither number is set by
+the tag's collision width. Second, the v0.3 tag's *same-key* collision resistance is `2^128`,
+not `2^260`: keyed BLAKE3's XOF output is `compress(cv, tail, |tail|, counter, flags | ROOT)`,
+a function of the **256-bit chaining value**, so colliding that state is a `2^128` birthday
+and no tag width can raise it. Third, the attacker-chosen CMT-3 game is neither of those: for
+`v0.3`/`v0.4` it is the 512-bit joint `(k_out, X)` collision at `2^256` (tight under A6⁺), and
+for `v0.6` the seed-bound outer map is graded — collide `(k_out, enc_seed[0..24])` at `2^224`,
+then hit the linked-message 256-bit `X` target at `2^256` — so `v0.6` ties `v0.4` at `≈2^256`,
+and the `2^260` output birthday is only a generic non-tight upper-bound term.
+`SECURITY-ANALYSIS.md` §4.5 and §4.15 carry the arguments.
 
 **That `2^128` is also the bound on the event that matters most in practice: keystream
 reuse.** The per-message key pair is derived from the tag, so under one nonce two messages
@@ -432,12 +451,16 @@ do not cover them — in the target row, the number applies to a game whose obje
   `CMT-1`/`CMT-3` (and the "invisible salamanders" attack): the adversary *outputs the entire
   tuple* — two keys (or two contexts), two messages, and the `(C, T)` — and wins if one `(C, T)`
   validates under both. There is no fixed value to hit, so a target bound is the wrong shape for
-  it. **Theorem 5 supplies the bound that fits the whole of it:** `Pr[CMT-1] ≤ δ_I+δ_R+δ_D`,
-  `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is `≈2^256` and tight under A6⁺
-  (A6's 512-bit joint-map instance; only pairs with different `enc_seed` are charged, since
-  equal `enc_seed` and the common tag force equal keystreams — see below). Two of its three
-  routes complete immediately *because* their plaintexts coincide, and the third is priced by
-  construction:
+  it. **For `v0.3`/`v0.4`, Theorem 5 supplies the bound that fits the whole of it:**
+  `Pr[CMT-1] ≤ δ_I+δ_R+δ_D`, `Pr[CMT-3] ≤ δ_O+δ_R`; CMT-1 is `≈2^128` and tight, CMT-3 is
+  `≈2^256` and tight under A6⁺ (A6's 512-bit joint-map instance; only pairs with different
+  `enc_seed` are charged, since equal `enc_seed` and the common tag force equal keystreams —
+  see below). For the default `v0.6` the seed-bound outer map replaces that 512-bit object:
+  the same `Pr[CMT-3] ≤ δ_O+δ_R` statement has a generic output-birthday term `q²/2^521`, but
+  a graded collision attack (collide `(k_out, enc_seed[0..24])` at `2^224`, then match the
+  linked-message 256-bit `X` at `2^256`) wins at `≈2^256`, so `v0.6` ties `v0.4` rather than
+  improving CMT-3. Two of the three routes complete immediately *because* their plaintexts
+  coincide, and the third is priced by construction:
   * the **key** route: a `subkey` collision at `2^128` gives two keys whose derived material, tag
     and keystream all coincide — **key commitment, broken at `2^128`** — and the two keys decrypt
     the one `(C, T)` to the *same* plaintext;
@@ -472,7 +495,10 @@ do not cover them — in the target row, the number applies to a game whose obje
     search ≈`2^256` candidates for one whose second opening collides in the 256-bit inner digest,
     `X(k_in₂, C ⊕ KS₂(T)) = X(k_in₁, M₁)`; `KS₁ ≠ KS₂` generically gives `M₁ ≠ M₂`. A
     `≈ 2^520` fixed-point route searches the tag space and overestimates by `2^264`; this
-    matches Theorem 5's tight `q²/2^512` up to constants under A6⁺.
+    matches Theorem 5's tight `q²/2^512` up to constants under A6⁺ (in `v0.6` the same staged
+    construction starts with the 448-bit `(k_out, enc_seed[0..24])` material collision at
+    `2^224` and then spends `2^256` on the inner `X` target — stage 2 dominates, so the total
+    is `≈2^256`, tying `v0.4`).
   On top of that, the colliding-*tag* search is `q²/2^257` with birthday point `2^128` (the state
   collision above). So the construction's commitment in those games has three priced routes — two
   computed at `2^128` (Thm 2's `k_in`/`k_out` cascade for the key route, the 256-bit inner digest
@@ -483,15 +509,17 @@ do not cover them — in the target row, the number applies to a game whose obje
 **`2^128` bounds *collisions*, not *targets*.** The state shortcut above helps only when
 both sides of the collision are the adversary's to search. A tag that has to be hit as
 given — a forged tag, or a tag that must also validate under a *second* key — is a target,
-and the object such a target hangs from is 256-bit in every case this file prices: forgery is
+and in `v0.3` the object such a target hangs from is 256-bit: forgery is
 bounded by key search (`2^256`), and a second key succeeds by reproducing the 256-bit
 `subkey`, with probability `≈ 2^-256` per candidate, so a full key-space enumeration expects
-`≈ 1` second key. Neither is a `2^520` problem. That is the same shape as the context row
-above — there the object is the 256-bit inner digest `X`, here it is the 256-bit `subkey`, and
-no tag width reaches either; the width prices only a *fresh* tag guess, `2^-|T|` per attempt,
-which becomes the weakest link exactly when `|T|` is below 256 bits. A *target* tag hit is not
-`2^-|T|` at all: it is set by the tag's effective state (`2^-512` for `v0.3`'s one-block tag,
-§4.5), which the 256-bit `subkey` route dominates.
+`≈ 1` second key. In `v0.6` the tag's 704-bit state is output-bound, so the target is
+`2^-520` per candidate (`2^-264` expected). Neither is a tag-collision birthday. That is the
+same shape as the context row above — there the object is the 256-bit inner digest `X`, here
+in `v0.3` it is the 256-bit `subkey`, and no tag width reaches either; the width prices only
+a *fresh* tag guess, `2^-|T|` per attempt, which becomes the weakest link exactly when `|T|`
+is below 256 bits. A *target* tag hit is not `2^-|T|` at all: it is set by the tag's effective
+state (`2^-512` for `v0.3`'s one-block tag, `2^-520` for `v0.6`'s output-bound one-block tag,
+§4.5), which the `v0.3` 256-bit `subkey` route dominates there.
 So forgery and commitment *against a given* ciphertext are untouched by the correction.
 What `2^128` bounds is the
 `q²/2^257` collision term in the DAE bound and the two-time-pad event described under
@@ -989,12 +1017,13 @@ deployment.
   swap after one COW write.) `fork` is on this list because it is the one a server actually hits.
 - **Bounding the input is the caller's job.** `decrypt` allocates a plaintext buffer as
   large as its ciphertext argument, so the peak is at least twice the message — the
-  ciphertext the caller already holds, plus the plaintext. When
-  `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB, `derive_tag` also allocates a bounded
-  concatenation buffer, so that window peaks at `3·len(M) + len(A) + 48` bytes; under
-  `ultra` the witness adds a second recovered-plaintext buffer, so `4·len(M) + len(A) + 48`
-  (outside the window, the concat buffer is absent: the peak is `2·len(M)` without the
-  witness and `3·len(M)` with it, plus the small fixed buffers). The format's own
+  ciphertext the caller already holds, plus the plaintext. The default `v0.6` (and `v0.5`)
+  compute_tag streams the parts, so there is no concatenation buffer: the peak is
+  `2·len(M)` without the witness and `3·len(M)` with it, plus the small fixed buffers. In
+  `v0.3`/`v0.4`, when `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB, `derive_tag` also
+  allocates a bounded concatenation buffer, so that window peaks at `3·len(M) + len(A) + 48`
+  bytes; under `ultra` the witness adds a second recovered-plaintext buffer, so
+  `4·len(M) + len(A) + 48` (outside the window the concat buffer is absent). The format's own
   ceiling is `MAX_MSG_SIZE` (256 GiB, public, so a caller can check before it trusts a
   length off the wire; `decrypt_bounded` enforces a ciphertext policy limit before the
   allocation but does not bound the AAD, and `decrypt_bounded_with_aad` bounds both).
@@ -1006,10 +1035,11 @@ deployment.
   reads unbounded input has to cap it.
   The entry points' caller-sized buffers (the ciphertext, the plaintext, and `ultra`'s
   witness copies) are allocated before any key material exists and fallibly;
-  `tests/security.rs::every_allocation_happens_before_any_derivation` pins that. The
-  concatenation buffer inside `derive_tag` is allocated after `derive_material`, but its
-  `try_reserve_exact` refusal falls back to the three-part hash rather than returning, so
-  an allocation refusal there cannot return through live keys.
+  `tests/security.rs::every_allocation_happens_before_any_derivation` pins that. In
+  `v0.3`/`v0.4` the concatenation buffer inside `derive_tag` is allocated after
+  `derive_material`, but its `try_reserve_exact` refusal falls back to the three-part hash
+  rather than returning, so an allocation refusal there cannot return through live keys;
+  `v0.5`/`v0.6` stream the parts and allocate no concatenation buffer.
 - **A failed in-place decryption destroys the caller's buffer.** By design: the
   unverified plaintext must not be readable out of it, so it is wiped to zeros
   before the error is returned. Retry logic needs the ciphertext again; `decrypt`

@@ -10,7 +10,7 @@ finite/width-parametric case splits and the concrete encoding layout.
 | File | Claim in `SECURITY-ANALYSIS.md` | What is checked |
 | --- | --- | --- |
 | `Encoding.v` | A4 (§4.4) | The length-prefixed encoding is injective for an abstract byte type, an arbitrary fixed-width (8-byte), injective length code, and any 24-byte nonce length. Two layouts are proved: the shipped one (`pre ‖ N ‖ le64(|A|) ‖ le64(|M|) ‖ A ‖ M`) and a variant that also length-prefixes `N`. |
-| `Commitment.v` | Theorem 5 (§4.10) | (1) equal `enc_seed` forces equal plaintexts, so every CMT-3 pair has different seeds; (2) a CMT-3 pair cannot satisfy both inner-digest and tag collision-freedom; (3) a CMT-1 pair with collision-freedom of `HC` and of the `(k_in, k_out)` map has equal contexts. Primitives are uninterpreted functions; only function congruence is used. |
+| `Commitment.v` | Theorem 5 (§4.10) | Original `Model` (v0.3/v0.4 tag map `R(k_out, X)`): (1) equal `enc_seed` forces equal plaintexts, so every CMT-3 pair has different seeds; (2) a CMT-3 pair cannot satisfy both inner-digest and tag collision-freedom; (3) a CMT-1 pair with collision-freedom of `HC` and of the `(k_in, k_out)` map has equal contexts. `SeedBoundModel` extends the same case split to the v0.5/v0.6 tag shape `R(k_out, bseed(enc_seed), X)`: it proves a CMT-3 pair cannot satisfy inner-collision-freedom, outer-map collision-freedom and a different seed at once. Primitives are uninterpreted functions; only function congruence is used. Attack costs (including v0.6's graded `≈2^256`) are not mechanized here. |
 | `Counter.v` | §4.6 and the `MAX_MSG_SIZE` bound | For every length `L ≤ 2^38`, the ChaCha20 block count is `≤ 2^32` and the last counter is `≤ u32::MAX`; `2^38 + 64` bytes would need `2^32 + 1` blocks. BLAKE3's inner input `2^39 + 48` bytes is at most `2^29 + 1` chunks, so chunk indices stay `≤ 2^29`. Statements spell the limit as `2^32 * 64`; `max_msg_eq` records that this is `2^38`. Large `nat` literals are never unfolded (`Nat.of_num_uint` would become a unary `nat`), so the file is pure symbolic `Nat.pow` arithmetic. |
 | `Blake3.v` | §2.1 (the BLAKE3 layer), §4.5 (tag layout) | A **computable model of BLAKE3** — the compression function (seven rounds, the message permutation, the IV, the flag words), chunking, the binary tree with the counter offsets, and the extended root output — in `hash`, `keyed_hash` and `derive_key` modes. Words are unbounded naturals with explicit 32-bit masking, so the model is executable by `vm_compute`. This pins the *specification* the analysis assumes; the PRF property itself remains assumption A3. |
 | `Blake3Struct.v` | the widths the layout assumes | Structural theorems about the model: the compression output has 16 words, `first8` has 8, a block is 16 words, `block_bytes` has 4 bytes per word (so 64 bytes for a full block), the `output_wf` invariant (`o_cv` 8 words, `o_block` 16) is preserved by `parent_output`, and every root output block is 64 bytes. The widths are proved, not only observed in tests. |
@@ -47,7 +47,9 @@ states exactly what remains prose there.
   vectors), but its PRF property — like ChaCha20's — is a conjecture, not a
   theorem. The EasyCrypt files remove the mode steps and the generic counting,
   not the collision counting of the concrete tag or the primitive conjectures,
-  and the text does not claim otherwise.
+  and the text does not claim otherwise. `Commitment.v` likewise checks the
+  v0.5/v0.6 seed-bound structural case split only; the graded collision costs
+  and numeric bounds are in `tools/commitment_bound.py`/`tools/tag_state.py`.
 * The primitive PRF conjectures (A2, A3, A6, A7-tag) are assumptions, not
   theorems, in any of these tools. `tools/*separation*.py` exhibit models in
   which each fails, which is why they are stated as assumptions.

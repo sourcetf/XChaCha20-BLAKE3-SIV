@@ -16,6 +16,9 @@ assumption -- but it is not implied by the two marginal instances, and this tool
 is the finite witness.  (Every CMT-3 pair has `enc_seed1 != enc_seed2`, so the
 instance is only needed over those pairs; this toy ignores the seed, which makes
 the separation conservative -- the excluded equal-seed pairs are CMT-1.)
+Scope: the 512-bit `(k_out, X)` mapping of v0.3/v0.4. For v0.5/v0.6 the tag binds
+seed material, so this 512-bit object does not describe those revisions; see
+SECURITY-ANALYSIS.md §4.13/§4.15 and `commitment_bound.py --v05/--v06`.
 
 Toy family
 ----------

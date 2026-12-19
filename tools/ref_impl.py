@@ -291,8 +291,10 @@ def compute_tag_v05(k_in32, k_out32, enc_seed32, nonce24, aad, msg):
     The seed is bound into the outer input, so an empty ciphertext cannot bypass
     it.  The 72-byte outer message is two BLAKE3 blocks, so the root depends on a
     320-bit state (256-bit CV plus the 8-byte tail): the target commitment is
-    `2^-320` per candidate, *worse* than v0.4's `2^-512`, and CMT-3 is `2^160`
-    (`SECURITY-ANALYSIS.md` §4.5, `tools/tag_state.py`).
+    `2^-320` per candidate, *worse* than v0.4's `2^-512`.  The tag map's generic
+    birthday upper bound is `2^160`, but no CMT-3 construction is known to reach
+    it; v0.5 is dominated by v0.4 on the target axis (`SECURITY-ANALYSIS.md`
+    §4.5, `tools/tag_state.py`).
     """
     inner = blake3_keyed_xof(
         k_in32,
@@ -324,9 +326,12 @@ def decrypt_v05(key, nonce24, aad, ct, tag):
 # so BLAKE3 compresses one block and the root state is
 #   key 256 + (block 512 - fixed domain 64) = 704 bits
 # against a 520-bit output.  The tag is therefore output-bound: target 2^-520
-# per second key (expected 2^-264 over the 2^256 key space), attacker-chosen
-# CMT-3 birthday 2^260.  Only enc_seed[0..24] is tag-bound; the full 32 bytes
-# key the KDF, which is what binds the keystream material.
+# per second key (expected 2^-264 over the 2^256 key space).  CMT-3 is *not* the
+# 520-bit output birthday 2^260: the joint outer map is graded -- collide
+# (k_out, enc_seed[0..24]) (448 bits, birthday 2^224), then find the linked-
+# message X equality (256-bit target, 2^256) -- so CMT-3 costs ~2^256, tying
+# v0.4.  Only enc_seed[0..24] is tag-bound; the full 32 bytes key the KDF,
+# which is what binds the keystream material.
 
 def compute_tag_v06(k_in32, k_out32, enc_seed32, nonce24, aad, msg):
     """v0.6 tag: `B3(k_out, DOM_TAG || enc_seed[0..24] || X)`, a 64-byte input."""

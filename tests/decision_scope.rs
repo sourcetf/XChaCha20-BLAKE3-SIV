@@ -2229,3 +2229,114 @@ fn the_slice_fold_accumulator_is_the_compared_value() {
         fold[0]
     );
 }
+
+/// The opt-in revision modules carry the same two-gate shape as the crate root: the
+/// second gate is built from the independently-shaped comparison over two distinct
+/// volatile copies, and the decision consumes `gates.0` and `gates.1` — never the first
+/// gate twice and never a second gate that collapsed back to the first comparison.
+///
+/// `tests/ultra.rs` counts the strings in these files, but a one-line edit can keep every
+/// count while making the second gate equal the first (`accept_or_reject(gates.0,
+/// gates.0, …)`) or replacing `gate_pair` with `first` and leaving the independent
+/// comparison as a dead expression. These exact-shape assertions run in the default
+/// build (not only under `ultra`) and cover `v03.rs` through `v06.rs`.
+#[test]
+fn the_revisions_pin_the_same_two_gate_shape_per_entry_point() {
+    for (path, source) in [
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        let prefix = if path == "src/v03.rs" { "" } else { "crate::" };
+        assert_eq!(
+            flat.matches("let first = computed_tag.ct_eq(tag) & tag.ct_eq(&computed_tag);")
+                .count(),
+            2,
+            "{path}: both decrypt entry points must compute the first gate from the two \
+             differently-ordered subtle comparisons"
+        );
+        assert_eq!(
+            flat.matches("let gate_pair =").count(),
+            2,
+            "{path}: one `gate_pair` binding per decrypt entry point"
+        );
+        assert_eq!(
+            flat.matches("let second =").count(),
+            4,
+            "{path}: one `second` binding per `dual-mac` arm per decrypt entry point"
+        );
+        assert_eq!(
+            flat.matches("second_gate_comparison(").count(),
+            2,
+            "{path}: exactly two independent-comparison calls, one per decrypt entry point"
+        );
+        let gate_pair = format!(
+            "let gate_pair = {prefix}second_gate_comparison(&computed_tag_copy, &tag_copy) & witness_ok;"
+        );
+        assert_eq!(
+            flat.matches(gate_pair.as_str()).count(),
+            2,
+            "{path}: the second gate must be the independently shaped comparison over the \
+             volatile re-reads of the computed and received tags, not the first gate or a \
+             dead computation:\n  {gate_pair}"
+        );
+        let second_dual = "let second = gate_pair & recomputed_tag.ct_eq(&computed_tag) & recomputed_tag.ct_eq(tag);";
+        assert_eq!(
+            flat.matches(second_dual).count(),
+            2,
+            "{path}: the dual-mac second gate must AND in the independent recomputation"
+        );
+        let second_plain = "let second = gate_pair;";
+        assert_eq!(
+            flat.matches(second_plain).count(),
+            2,
+            "{path}: the non-dual-mac arm must bind `second` to the same `gate_pair`"
+        );
+        let accept =
+            format!("{prefix}accept_or_reject(gates.0, gates.1, &mut decision0, &mut decision1);");
+        assert_eq!(
+            flat.matches(accept.as_str()).count(),
+            2,
+            "{path}: both decrypt entry points must pass the two distinct gates to the decision"
+        );
+        assert_eq!(
+            flat.matches("(first, second)").count(),
+            2,
+            "{path}: each gate block must return `(first, second)`, not the first gate twice"
+        );
+        for forbidden in [
+            "accept_or_reject(gates.0, gates.0",
+            "accept_or_reject(gates.1, gates.1",
+            "accept_or_reject(gates.1, gates.0",
+            "let second = first",
+            "let second = gates.0",
+            "let second = gates.1",
+            "gate_pair = first",
+            "gate_pair = &first",
+            "gate_pair = gates.0",
+            "second_gate_comparison(&computed_tag_copy, &computed_tag_copy)",
+            "second_gate_comparison(&tag_copy, &tag_copy)",
+            "(first, first)",
+        ] {
+            assert!(
+                !flat.contains(forbidden),
+                "{path}: carries `{forbidden}`, which collapses the second gate into the first \
+                 or compares a value with itself"
+            );
+        }
+    }
+}

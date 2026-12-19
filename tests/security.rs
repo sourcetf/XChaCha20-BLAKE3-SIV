@@ -3324,6 +3324,9 @@ fn no_constant_cfg_attribute_can_deaden_the_crypto_source() {
     for (name, src) in [
         ("src/lib.rs", LIB),
         ("src/v03.rs", include_str!("../src/v03.rs")),
+        ("src/v04.rs", include_str!("../src/v04.rs")),
+        ("src/v05.rs", include_str!("../src/v05.rs")),
+        ("src/v06.rs", include_str!("../src/v06.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
     ] {
         // The brace-matched cut, not `src.find("mod tests {")`: production code appended
@@ -4177,10 +4180,13 @@ fn every_documented_wipe_has_a_witness() {
     };
     let proofs_source = strip_comments(include_str!("../src/proofs.rs"));
     let source = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         non_test_source(),
         witness_source,
-        proofs_source
+        proofs_source,
+        non_test_source_of(include_str!("../src/v04.rs")),
+        non_test_source_of(include_str!("../src/v05.rs")),
+        non_test_source_of(include_str!("../src/v06.rs"))
     );
     for n in [
         "zeroize_array",
@@ -4211,8 +4217,8 @@ fn every_documented_wipe_has_a_witness() {
                 "`{n}(` is called without the `crate::` prefix at line {line_no}: a bare name \
                  is shadowable by a local `fn` or a `use` in the same body, which turns the \
                  wipe into a no-op while every count stays green. Write `crate::{n}(…)`. \
-                 (This check covers `lib.rs`, `witness.rs` and `proofs.rs`; the per-site \
-                 loop above covers the table's entries.)"
+                 (This check covers `lib.rs`, `v03.rs`, `witness.rs`, `proofs.rs` and the \
+                 three revision modules; the per-site loop above covers the table's entries.)"
             );
         }
     }
@@ -4827,6 +4833,7 @@ fn no_counted_wipe_is_inside_a_closure() {
     // and the three opt-in revisions, whose entry points carry the same wipes.
     for (name, source) in [
         ("src/lib.rs", LIB),
+        ("src/v03.rs", include_str!("../src/v03.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
@@ -5066,6 +5073,18 @@ fn no_wipe_is_hidden_in_an_unexpanded_macro() {
         (
             "src/v03.rs",
             non_test_source_of(include_str!("../src/v03.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
         ),
         (
             "src/witness.rs",
@@ -8597,5 +8616,157 @@ fn the_second_derivation_has_an_explicit_cse_barrier() {
             2,
             "{path}: the volatile copy of `k_in` is key-derived and must be wiped"
         );
+    }
+}
+
+/// The secret-buffer wipes and stack scrub of every entry point are unconditional
+/// statements of the function body, not statements hidden inside a rejection arm.
+///
+/// `the_revisions_wipe_every_secret_buffer_per_entry_point` counts substrings anywhere
+/// in the function; moving `crate::zeroize_array(&mut k_in);` into an
+/// `if decision0.is_err() { … }` arm keeps that count unchanged while the success path
+/// leaks the derived key material. This test parses the AST: every buffer the success
+/// path returns past must be wiped by a direct top-level statement of the function
+/// body, and the unconditional `scrub_stack()` must be one too. The same scan covers
+/// `src/v03.rs`, `src/v04.rs`, `src/v05.rs` and `src/v06.rs`.
+#[test]
+fn the_revisions_wipes_and_scrub_are_unconditional_top_level_statements() {
+    fn function<'a>(file: &'a syn::File, name: &str) -> &'a syn::Block {
+        file.items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(f) if f.sig.ident == name => Some(&*f.block),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing top-level entry point `{name}`"))
+    }
+
+    fn direct_wipes(block: &syn::Block) -> Vec<String> {
+        let mut out = Vec::new();
+        for stmt in &block.stmts {
+            let syn::Stmt::Expr(expr, _) = stmt else {
+                continue;
+            };
+            let syn::Expr::Call(call) = expr else {
+                continue;
+            };
+            let syn::Expr::Path(path) = &*call.func else {
+                continue;
+            };
+            let Some(last) = path.path.segments.last() else {
+                continue;
+            };
+            let callee = last.ident.to_string();
+            if !matches!(
+                callee.as_str(),
+                "zeroize_array" | "zeroize_slice" | "zeroize_raw"
+            ) {
+                continue;
+            }
+            for arg in &call.args {
+                if let syn::Expr::Reference(r) = arg {
+                    if r.mutability.is_none() {
+                        continue;
+                    }
+                    if let syn::Expr::Path(p) = r.expr.as_ref() {
+                        if let Some(ident) = p.path.get_ident() {
+                            out.push(ident.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn direct_scrubs(block: &syn::Block) -> usize {
+        block
+            .stmts
+            .iter()
+            .filter(|stmt| {
+                let syn::Stmt::Expr(syn::Expr::Call(call), _) = stmt else {
+                    return false;
+                };
+                let syn::Expr::Path(path) = &*call.func else {
+                    return false;
+                };
+                path.path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "scrub_stack")
+            })
+            .count()
+    }
+
+    for (path, source) in [
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        let file = syn::parse_file(&source)
+            .unwrap_or_else(|e| panic!("{path} must parse after the non-test cut: {e}"));
+        for (name, required) in [
+            (
+                "encrypt",
+                &["k_in", "k_out", "enc_seed", "enc_key", "enc_nonce"][..],
+            ),
+            (
+                "encrypt_in_place_detached",
+                &["k_in", "k_out", "enc_seed", "enc_key", "enc_nonce"][..],
+            ),
+            (
+                "decrypt",
+                &[
+                    "k_in",
+                    "k_out",
+                    "enc_seed",
+                    "enc_key",
+                    "enc_nonce",
+                    "computed_tag",
+                ][..],
+            ),
+            (
+                "decrypt_in_place_detached",
+                &[
+                    "k_in",
+                    "k_out",
+                    "enc_seed",
+                    "enc_key",
+                    "enc_nonce",
+                    "computed_tag",
+                ][..],
+            ),
+        ] {
+            let body = function(&file, name);
+            let wipes = direct_wipes(body);
+            for buffer in required {
+                assert!(
+                    wipes.iter().any(|w| w == buffer),
+                    "{path}: `{name}` has no unconditional top-level \
+                     `crate::zeroize_array(&mut {buffer});`: a wipe moved into a \
+                     rejection arm keeps every substring count intact while the success \
+                     path leaves key-derived bytes in the frame (direct wipes: {wipes:?})"
+                );
+            }
+            assert!(
+                direct_scrubs(body) >= 1,
+                "{path}: `{name}` has no unconditional top-level `crate::scrub_stack();`; \
+                 the per-entry-point scrub count is text and does not see it moved into a \
+                 rejection arm"
+            );
+        }
     }
 }

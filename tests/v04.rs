@@ -1,9 +1,11 @@
-//! v0.4 acceptance tests, against an independent reference model.
+//! v0.4 acceptance tests, against a reference model built from the dependencies.
 //!
-//! The model below uses only the `blake3` and RustCrypto `chacha20` crates and the
-//! published domains; it never calls the crate's internal derivation. It is the
-//! same kind of check as `tests/vectors_differential.txt` is for v0.3, but computed
-//! from the §4.11 formulas rather than recorded from the implementation.
+//! The model below uses the vendored `blake3` path fork (the same dependency the
+//! crate uses, so it pins construction, layout and domains, not primitive
+//! independence) and RustCrypto `chacha20`; it never calls the crate's internal
+//! derivation. The primitive-independent, cross-language anchor is
+//! `tests/vectors_v04.txt` from `tools/ref_impl.py` (third-party Python `blake3`
+//! plus hand-written ChaCha20/HChaCha20, self-checked against published vectors).
 //!
 //! Run with: `cargo test --features v04`.
 
