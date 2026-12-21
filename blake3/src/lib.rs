@@ -238,7 +238,8 @@ fn counter_high(counter: u64) -> u32 {
 /// [`Display`]: https://doc.rust-lang.org/std/fmt/trait.Display.html
 /// [`FromStr`]: https://doc.rust-lang.org/std/str/trait.FromStr.html
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
-#[derive(Clone, Copy, Hash, Eq)]
+#[derive(Clone, Copy, Hash)]
+#[cfg_attr(feature = "ct_eq", derive(Eq))]
 pub struct Hash([u8; OUT_LEN]);
 
 impl Hash {
@@ -367,6 +368,7 @@ impl Zeroize for Hash {
 // this, so nobody "fixes" it by removing `Copy` and breaking the public API.
 
 /// This implementation is constant-time.
+#[cfg(feature = "ct_eq")]
 impl PartialEq for Hash {
     #[inline]
     fn eq(&self, other: &Hash) -> bool {
@@ -375,6 +377,7 @@ impl PartialEq for Hash {
 }
 
 /// This implementation is constant-time.
+#[cfg(feature = "ct_eq")]
 impl PartialEq<[u8; OUT_LEN]> for Hash {
     #[inline]
     fn eq(&self, other: &[u8; OUT_LEN]) -> bool {
@@ -383,6 +386,7 @@ impl PartialEq<[u8; OUT_LEN]> for Hash {
 }
 
 /// This implementation is constant-time if the target is 32 bytes long.
+#[cfg(feature = "ct_eq")]
 impl PartialEq<[u8]> for Hash {
     #[inline]
     fn eq(&self, other: &[u8]) -> bool {
@@ -1975,8 +1979,8 @@ impl Zeroize for Hasher {
         // keeps its storage across `clear` (which is what `reset` does) and its
         // spare slots are *uninitialized*, so entries above the current length can
         // still hold chaining values from an earlier use of this hasher -- or of
-        // another one that occupied the same memory. `zeroize`'s array impl writes
-        // each byte volatilely, which for 55 CV slots is 1760 stores.
+        // another one that occupied the same memory. `wipe_bytes_volatile` writes
+        // every byte of the 1760-byte range through 16-byte volatile stores.
         const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
         // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
         // exactly `STACK_BYTES` bytes at alignment 1, and every byte of that range is

@@ -1024,7 +1024,8 @@ fn the_hardened_second_gate_is_recomputed() {
 /// on `dual-mac`, which left the *default* build with a single comparison shape — so one fault
 /// that shortened that shape disarmed every gate at once, and the hand-measured result was an
 /// accept after 2,573 attempts. With both shapes present the same hand-made fault produced no
-/// forgery in 2,000,000 attempts, for **1.4 ns** per decryption, which is why the fold is now
+/// forgery in 2,000,000 attempts; the fold costs 3.8 ns including its barrier (the whole
+/// second gate is ~139 ns), which is why the fold is now
 /// unconditional.
 ///
 /// The assertion is deliberately about the *shape* rather than the call site: the defence used

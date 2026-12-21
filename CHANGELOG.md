@@ -8,6 +8,63 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Deep audit runner-flake fix: baseline timeout and shutdown-marker detection
+
+The scheduled `Deep checks` run on `a7d38e1` (50792486979) failed after hosted runners
+evicted sweep shards and one shard hit the sweep's own baseline timeout. No crate or wire
+format change.
+
+* **`tools/fi_instruction.sh` baseline timeout.** The unpatched `ultra` decision test takes
+  about 1 s on an idle host, so four concurrent shards under the fixed 5 s fault timeout
+  timed out on a loaded runner; `TimeoutExpired` escaped uncaught from the baseline and
+  failed shard 7/20. The baseline now has its own 120 s window and a timeout is classified
+  as could-not-run (exit 3), like the containment control, instead of an ordinary shard
+  failure.
+* **`.github/workflows/retry-runner-shutdown.yml` marker lookup.** GitHub sometimes exposes
+  only `"The operation was canceled."` or `"Process completed with exit code 143."` as the
+  check-run annotation for a runner-stopped job, while the explicit `"received a shutdown
+  signal"` wording remains in the job log. The classifier now checks annotations first and
+  falls back to the job log (still requiring the explicit shutdown/lost-communication
+  wording, so real verdicts and timeout-minutes hits stay red). The previous annotation-only
+  check classified all such stopped shards as `other` and left the run red without retrying.
+
+### Audit follow-up: gate-binding AST guard, dependency tightening, fresh fuzz lock
+
+A second review of `a7d38e1` found one remaining text-guard bypass and several low-risk
+dependency/cleanup items; the wire format is unchanged.
+
+* **F-1 (gate provenance).** The gate-shape guard was text-only, so inserting
+  `let gates = (gates.0, gates.0);` after the hardened gate block and before
+  `accept_or_reject` collapsed the second gate into the first with the whole suite green
+  (v03–v06). `tests/security.rs` now has an AST test pinning the single immutable `gates`
+  binding, its `(first, second)` block tail, the two `gates.0`/`gates.1` call operands,
+  and no shadowing/extra paths. **F-3:** the same AST test pins the top-level secret wipes
+  and `scrub_stack()` before the first decision call. **F-2:** allocation spelling lists
+  for `src/lib.rs` and the revisions are shared and include `<Vec<u8> as From<&[u8]>>::from`
+  / `From::from(`.
+* **F-4 (measured cost wording).** Updated the second-gate cost from the stale "1.4 ns"
+  to the measured 3.8 ns fold (including barrier) and ~139 ns whole gate (~134 ns of two
+  `subtle` passes) in `src/lib.rs`, `README.md`, `performance.md`,
+  `SECURITY-ANALYSIS.md` and `tests/decision_scope.rs`.
+* **D-1/D-2/D-4 (fork dependency hygiene).** `blake3`'s `constant_time_eq` is now optional
+  behind `ct_eq`, enabled by `std` in the fork's own build but not by the parent's
+  `default-features = false, features = ["zeroize"]` build, removing `constant_time_eq`,
+  `rustversion` and two build scripts from the parent's runtime/build closure; the
+  `arrayvec/zeroize` feature was removed (no caller); the `cpufeatures` floor is 0.3.2.
+  `fuzz/Cargo.lock` was refreshed (`cpufeatures 0.3.2`, `zeroize 1.9.2`, `cc 1.14.0`,
+  `libc 0.2.191`, etc.; the stale `constant_time_eq`/`rustversion` edges are gone).
+  **D-3:** `blake3/build.rs` emits rerun directives for toolchain env variables
+  (`AR`, `CPPFLAGS`, target-suffixed `CC`/`CFLAGS`/`AR`, etc.).
+* **AVX2 XOR/store fast path.** `x86_simd::xor_or_copy_512` handles the 512-byte `blocks8`
+  keystream XOR/store at AVX2 width (Separate, InPlace and Keystream inputs) instead of
+  routing it through the baseline-compiled generic `xor_or_copy`; no allocation, state or
+  wipe change, and the caller still wipes the keystream scratch. `tests/variable_latency.rs`
+  and `tests/README.md` record the three added `for` loops and one `match` (all public
+  length/variant tests).
+* Not adopted: **O1** changes v0.6's documented default no-concat-allocation contract;
+  **O4** drops the two-way `subtle` redundancy from gate2; O2b/O3/O5 alter large unsafe or
+  wipe-scope surfaces and remain separate design decisions.
+
 ### Audit follow-up: corrected v0.6 CMT-3 claim, structural guards, failure-path tests, ctgrind v04/v05, seed-bound Coq
 
 An external audit found two bound claims wrong, four test/documentation gaps and two

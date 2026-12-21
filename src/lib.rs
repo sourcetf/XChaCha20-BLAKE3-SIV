@@ -3379,9 +3379,9 @@ fn alloc_zeroed(len: usize) -> Result<Vec<u8>, Error> {
 /// default) and everything above it — not only `dual-mac`.** Gating it on `dual-mac` would
 /// leave the *default* build with one comparison shape, where one shortened-loop
 /// fault is enough. The cost is one extra 65-byte fold,
-/// the fold alone measured at **1.4 ns** before the optimizer barrier (the barrier adds a
-/// fixed handful of instructions; together well under 0.5% of a 64-byte decryption, 1.32 us)
-/// against a measured change from
+/// measured at **3.8 ns** including its optimizer barrier; the two `subtle` passes in
+/// `second_gate_comparison` cost another ~134 ns, so the whole second gate is ~139 ns
+/// (about 12% of a 0 B decrypt, 1.16 µs), against a measured change from
 /// "forgery after 2,573 attempts" to "none in 2,000,000". A defence with that ratio belongs in
 /// the default. (The `--no-default-features` build is deliberately the single-gate, single-shape
 /// baseline — it compiles neither this function nor `ct_eq_independent` — which is why the
@@ -3405,7 +3405,7 @@ fn second_gate_comparison(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choic
 /// gates defeats the purpose of having two.
 ///
 /// Unconditional *within the `hardened` family* since the cost was measured: one
-/// 65-byte fold (1.4 ns before the barrier), in exchange for turning a hand-modelled
+/// 65-byte fold (3.8 ns including the barrier), in exchange for turning a hand-modelled
 /// shortened-loop forgery from "accepted after 2,573 attempts" into "none in
 /// 2,000,000". It was `dual-mac`-only before that comparison, which left the
 /// *default* build on one comparison shape. It is not compiled at all under
@@ -4072,6 +4072,56 @@ mod x86_simd {
         crate::zeroize_array(&mut s);
     }
 
+    /// AVX2 XOR/store of a 512-byte keystream block against the caller's input/output.
+    ///
+    /// The `blocks8` arm used to hand its 512-byte scratch to the generic `xor_or_copy`,
+    /// which is compiled for the x86-64 baseline and therefore vectorises only to SSE2
+    /// (or stays scalar depending on the optimizer's loop choice). This is the same
+    /// elementwise operation at the width the keystream was produced at, with no new
+    /// allocation and no new state: the keystream scratch is still wiped by the caller.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn xor_or_copy_512(
+        input: &super::Input<'_>,
+        output: &mut [u8],
+        off: usize,
+        ks: &[u8; 512],
+    ) {
+        let out = &mut output[off..off + 512];
+        let ks_ptr = ks.as_ptr();
+        match input {
+            super::Input::Separate(inp) => {
+                let inp = &inp[off..off + 512];
+                let out_ptr = out.as_mut_ptr();
+                for i in 0..16 {
+                    let k = _mm256_loadu_si256(ks_ptr.add(i * 32) as *const __m256i);
+                    let d = _mm256_loadu_si256(inp.as_ptr().add(i * 32) as *const __m256i);
+                    _mm256_storeu_si256(
+                        out_ptr.add(i * 32) as *mut __m256i,
+                        _mm256_xor_si256(d, k),
+                    );
+                }
+            }
+            super::Input::InPlace => {
+                let out_ptr = out.as_mut_ptr();
+                for i in 0..16 {
+                    let k = _mm256_loadu_si256(ks_ptr.add(i * 32) as *const __m256i);
+                    let d = _mm256_loadu_si256(out_ptr.add(i * 32) as *const __m256i);
+                    _mm256_storeu_si256(
+                        out_ptr.add(i * 32) as *mut __m256i,
+                        _mm256_xor_si256(d, k),
+                    );
+                }
+            }
+            super::Input::Keystream => {
+                let out_ptr = out.as_mut_ptr();
+                for i in 0..16 {
+                    let k = _mm256_loadu_si256(ks_ptr.add(i * 32) as *const __m256i);
+                    _mm256_storeu_si256(out_ptr.add(i * 32) as *mut __m256i, k);
+                }
+            }
+        }
+    }
+
     /// Volatile-zero an array of 256-bit vectors with full-width stores.
     ///
     /// `zeroize_array` issues 16-byte volatile stores, so wiping the AVX2 state
@@ -4404,7 +4454,8 @@ fn chacha20_apply(
             while off + 512 <= n {
                 // SAFETY: AVX2 support was checked at runtime above.
                 unsafe { x86_simd::blocks8(key, ctr, nonce, &mut ks) };
-                xor_or_copy(input, output, off, &ks);
+                // SAFETY: as above; `ks` is 512 bytes and `off + 512 <= n`.
+                unsafe { x86_simd::xor_or_copy_512(input, output, off, &ks) };
                 ctr = ctr.wrapping_add(8);
                 off += 512;
             }

@@ -873,7 +873,18 @@ def child_limits():
 capture = tempfile.TemporaryFile()
 
 
-def run():
+FAULT_TIMEOUT = 5
+# The unpatched baseline is not a fault: on a hosted runner four cores run four shard
+# processes at once, and the `ultra` decision test takes about one second even on an
+# idle release build. A loaded runner can stretch that past the five-second fault window;
+# in the 2026-12-21 Deep run (50792486979) three `ultra` baselines timed out there and
+# escaped as an uncaught traceback, failing shard 7/20 and leaving the run red. The
+# baseline therefore gets its own generous window, and a timeout is classified as
+# could-not-run just like the containment control below rather than as a finding.
+BASELINE_TIMEOUT = 120
+
+
+def run(timeout=FAULT_TIMEOUT):
     # Bytes, decoded with `errors="replace"`: a corrupted binary that crashes can
     # write non-UTF-8 to stderr, and `text=True` turned that into a
     # `UnicodeDecodeError` escaping the shard (measured in the full sweep: 0xe1 and
@@ -885,9 +896,8 @@ def run():
         [binpath],
         stdout=capture.fileno(),
         stderr=subprocess.STDOUT,
-        timeout=5,  # a NOPed
-        # branch inside a loop hangs; the test itself needs milliseconds, so anything
-        # past a few seconds is that hang, not a slow success
+        timeout=timeout,  # a NOPed
+        # branch inside a loop hangs; finite faults need about the baseline duration
         preexec_fn=child_limits,
     )
     if r.returncode == 0:
@@ -919,18 +929,25 @@ def run():
     return "crashed"
 
 
-# A baseline: unpatched, the test must pass.
-base = run()
-if base != "rejected":
-    sys.exit(f"FAIL: the unpatched binary reports {base}, so nothing below is meaningful")
-
-
 def could_not_run(msg):
     """Exit 3: the sweep could not run. That is not a verdict -- verify.sh records
     3 as a skipped stage -- and it is the only honest answer for a scan set that
     does not cover what the symbol map says it should."""
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(3)
+
+
+# A baseline: unpatched, the test must pass.
+try:
+    base = run(timeout=BASELINE_TIMEOUT)
+except subprocess.TimeoutExpired:
+    could_not_run(
+        f"the unpatched decision test did not finish within {BASELINE_TIMEOUT} s on "
+        "this host, so whether the binary is healthy (and could be faulted) was not "
+        "established; run the shard on an idle host or raise the timeout deliberately"
+    )
+if base != "rejected":
+    sys.exit(f"FAIL: the unpatched binary reports {base}, so nothing below is meaningful")
 
 
 # Positive control for the limits: a child that allocates well past the cap must die

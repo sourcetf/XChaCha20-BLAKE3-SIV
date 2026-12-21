@@ -24,7 +24,8 @@ name: Retry a run the runner shut down
 #
 # What this does, and what it deliberately does not: it re-runs the stopped jobs of such a
 # run, once, bounded, and **only when every failed job carries one of the runner's own
-# shutdown annotations**. A job that failed with a verdict -- the sweep's FAIL lines, a
+# shutdown markers** -- in its check-run annotations or, when GitHub omitted the wording
+# there, in its job log. A job that failed with a verdict -- the sweep's FAIL lines, a
 # test failure, a tool error, the verdict job's arithmetic -- carries a different
 # annotation and is not retried, so this cannot turn a real finding into a green run by
 # repetition. The retried run's own conclusion is the one that counts, and `Deep checks`'
@@ -49,8 +50,8 @@ on:
     types: [completed]
 
 permissions:
-  actions: write  # `runs/{id}/rerun` and `rerun-failed-jobs`
-  checks: read    # `check-runs/{id}/annotations`, where the shutdown wording lives
+  actions: write  # `runs/{id}/rerun`, `rerun-failed-jobs`, and job logs
+  checks: read    # `check-runs/{id}/annotations`, where the shutdown wording may live
 
 jobs:
   rerun:
@@ -59,12 +60,13 @@ jobs:
     # (the case the header above and the classifier below are both written for) then
     # never reached the classifier at all, so the retry this workflow exists for did
     # not fire. `timed_out` is admitted for the same reason. This does not loosen the
-    # verdict: the annotation test further down still retries only a job carrying the
+    # verdict: the annotation/log test further down still retries only a job carrying the
     # runner's own "received a shutdown signal" / "lost communication with the server"
     # wording. A concurrency cancellation (a newer push supersedes the weekly run) and
     # a `timeout-minutes`/OOM kill also conclude `cancelled`/`timed_out`, but their
-    # annotations are a bare "The operation was canceled", which is classified `other`
-    # and left red -- the fail-closed direction, unchanged.
+    # annotations and logs carry only a bare "The operation was canceled" (or a bare
+    # 143), which is classified `other` and left red -- the fail-closed direction,
+    # unchanged.
     if: >-
       (github.event.workflow_run.conclusion == 'failure' ||
        github.event.workflow_run.conclusion == 'timed_out' ||
@@ -91,7 +93,7 @@ jobs:
           # `timed_out` job carrying the runner's shutdown wording is infra and is
           # retried, and one that does not (a `timeout-minutes` hit) is counted `other`
           # below and leaves the run red -- so a budget hit is never greened by
-          # repetition, and the "every failed job carries a shutdown annotation"
+          # repetition, and the "every failed job carries a shutdown marker"
           # invariant holds for `timed_out` as it does for `failure`/`cancelled`.
           gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id)\t\(.name)\t\(.conclusion)"' > "$jobs"
@@ -100,11 +102,12 @@ jobs:
             exit 0
           fi
 
-          # A job id doubles as its check-run id, and the annotations are where the
-          # runner's own wording survives. Only the explicit runner-shutdown /
-          # lost-communication wording is infrastructure. "The operation was canceled"
-          # alone, and a bare "exit code 143", are also what a job killed by its own
-          # timeout-minutes or an OOM kill says, so they deliberately stay red.
+          # A job id doubles as its check-run id, and the annotations are the first
+          # place the runner's own wording survives (the job log is the fallback in
+          # the loop below). Only the explicit runner-shutdown / lost-communication
+          # wording is infrastructure. "The operation was canceled" alone, and a bare
+          # "exit code 143", are also what a job killed by its own timeout-minutes or
+          # an OOM kill says, so they deliberately stay red.
           infra=0
           cancelled_infra=0
           other=0
@@ -120,37 +123,57 @@ jobs:
               continue
             fi
             notes="$(gh api --paginate "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')"
-            # Only the runner's explicit shutdown annotations are infra. A bare
+            # Only the runner's explicit shutdown wording is infra. A bare
             # "The operation was canceled" is also what a job killed by its own
             # `timeout-minutes` says, and retrying a budget hit would turn it green by
             # repetition. A canceled job without an explicit shutdown/lost marker stays
-            # red; that is the fail-closed direction.
+            # red; that is the fail-closed direction. A bare "exit code 143" is
+            # deliberately NOT accepted either: 143 is SIGTERM, which is also what a
+            # `timeout-minutes` hit or an OOM kill leaves.
             #
-            # A bare "exit code 143" is deliberately NOT accepted: 143 is SIGTERM, which
-            # is also what a `timeout-minutes` hit or an OOM kill leaves, so accepting it
-            # would re-run a budget/OOM failure as if it were infra. The runner's own
-            # shutdown text ("received a shutdown signal" / "lost communication with the
-            # server") is the specific marker; anything else stays red.
-            # `case`, not `printf ... | grep -q`: under `pipefail` grep exits at its
-            # first match, a large annotation set gives printf SIGPIPE, and the
-            # pipeline reports 141 -- so a real shutdown is read as "some other
-            # failure" and a recoverable run stays red.
+            # The wording is not always exposed as a check-run annotation: for the jobs
+            # whose annotation is only "The operation was canceled." or "Process
+            # completed with exit code 143." (measured on Deep run 50792486979), the
+            # annotation omitted the runner's own "received a shutdown signal" line
+            # while the job log still contained it. Check the annotations first and
+            # then the job log (the lost-communication jobs have only the annotation;
+            # their log endpoint can be unavailable). That distinction is what let
+            # the retry workflow classify eleven stopped shards as "other" and leave
+            # the run red without retrying anything.
+            shutdown=0
             case "$notes" in
               *"received a shutdown signal"*|*"lost communication with the server"*)
-                infra=$((infra + 1))
-                # `rerun-failed-jobs` is documented for *failed* jobs; a stopped job
-                # reported `cancelled` or `timed_out` is not a failure, so it may not be
-                # restored by that endpoint and the run needs the all-jobs `/rerun`.
-                if [ "$conclusion" = "cancelled" ] || [ "$conclusion" = "timed_out" ]; then
-                  cancelled_infra=$((cancelled_infra + 1))
-                fi
-                ;;
-              *)
-                other=$((other + 1))
-                echo "job $id did not carry an explicit runner-shutdown annotation:"
-                sed -n '1,3s/^/    /p' <<<"$notes"
+                shutdown=1
                 ;;
             esac
+            if [ "$shutdown" -eq 0 ]; then
+              job_log="$(mktemp)"
+              if curl -fsSL --max-time 60 \
+                -H "Authorization: token $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "User-Agent: retry-runner-shutdown" \
+                "https://api.github.com/repos/$REPO/actions/jobs/$id/logs" \
+                -o "$job_log" 2>/dev/null; then
+                if grep -Fq -e "received a shutdown signal" \
+                           -e "lost communication with the server" "$job_log"; then
+                  shutdown=1
+                fi
+              fi
+              rm -f "$job_log"
+            fi
+            if [ "$shutdown" -eq 1 ]; then
+              infra=$((infra + 1))
+              # `rerun-failed-jobs` is documented for *failed* jobs; a stopped job
+              # reported `cancelled` or `timed_out` is not a failure, so it may not be
+              # restored by that endpoint and the run needs the all-jobs `/rerun`.
+              if [ "$conclusion" = "cancelled" ] || [ "$conclusion" = "timed_out" ]; then
+                cancelled_infra=$((cancelled_infra + 1))
+              fi
+            else
+              other=$((other + 1))
+              echo "job $id did not carry an explicit runner-shutdown marker in its annotations or log:"
+              sed -n '1,3s/^/    /p' <<<"$notes"
+            fi
           done < "$jobs"
 
           if [ "$other" -ne 0 ]; then
@@ -159,7 +182,7 @@ jobs:
           fi
           if [ "$infra" -eq 0 ]; then
             # Only the derived verdict failed: that is its own finding, not lost work.
-            echo "No job carries a runner-shutdown annotation (derived verdict job: $derived); leaving the run red."
+            echo "No job carries a runner-shutdown marker (derived verdict job: $derived); leaving the run red."
             exit 0
           fi
           if [ "$cancelled_infra" -gt 0 ]; then

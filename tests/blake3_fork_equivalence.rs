@@ -57,8 +57,8 @@ fn reset_clears_the_hazmat_input_offset() {
     hasher.reset();
     hasher.update(b"abc");
     assert_eq!(
-        hasher.finalize(),
-        blake3::hash(b"abc"),
+        hasher.finalize().as_bytes(),
+        blake3::hash(b"abc").as_bytes(),
         "reset left initial_chunk_counter behind (upstream D-04)"
     );
 }

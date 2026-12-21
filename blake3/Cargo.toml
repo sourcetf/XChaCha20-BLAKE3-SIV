@@ -43,6 +43,7 @@ features = [
 ]
 
 [features]
+ct_eq = ["dep:constant_time_eq"]
 default = ["std"]
 digest = ["dep:digest"]
 mmap = [
@@ -58,13 +59,10 @@ no_sse41 = []
 prefer_intrinsics = []
 pure = []
 rayon = ["dep:rayon-core"]
-std = ["constant_time_eq/std"]
+std = ["ct_eq", "constant_time_eq/std"]
 traits-preview = ["dep:digest"]
 wasm32_simd = []
-zeroize = [
-    "dep:zeroize",
-    "arrayvec/zeroize",
-]
+zeroize = ["dep:zeroize"]
 
 [lib]
 name = "blake3"
@@ -84,6 +82,7 @@ version = "1.0.0"
 [dependencies.constant_time_eq]
 version = "0.6.2"
 default-features = false
+optional = true
 
 [dependencies.digest]
 version = "0.11.2"
@@ -148,4 +147,4 @@ version = "0.101"
 features = ["Win32_System_Memory"]
 
 [target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))'.dependencies.cpufeatures]
-version = "0.3.0"
+version = "0.3.2"

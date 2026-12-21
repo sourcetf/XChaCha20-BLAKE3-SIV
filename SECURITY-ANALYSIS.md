@@ -3126,7 +3126,8 @@ anywhere in this repository; that is the rule this section enforces.
 Two defences discussed elsewhere in this document are **not** in the table above, because each has
 a committed measurement already: the stack-residue claim is measured by `tools/stack_residue.sh`
 (with the residue it cannot reach stated on the row), and the second-comparison-shape defence has
-the fold measured at 1.4 ns before the optimizer barrier, and its effect hand-modelled in the README's fault table. (They are not
+the fold measured at 3.8 ns including its optimizer barrier (the two `subtle` passes in the
+same second gate add ~134 ns), and its effect hand-modelled in the README's fault table. (They are not
 rows in §8.5 either — §8.5 lists the *unimplemented* algorithms; these two are implemented — which
 is why this sentence names them here rather than pointing back at a §8.5 row.) What those two have
 in common with the table above is the rule: the claim and the measurement are written next to each

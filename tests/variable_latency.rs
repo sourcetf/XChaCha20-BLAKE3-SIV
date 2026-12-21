@@ -252,6 +252,11 @@ const DIVISION_METHODS: &[&str] = &[
 /// set only after `lock_range` succeeds and cleared after the normal unlock, so this
 /// branch depends on the page's public lock state, never on key, nonce, AAD or message
 /// content.
+/// `for` 26 -> 29 and `match` 7 -> 8 when the AVX2 512-byte helper `xor_or_copy_512`
+/// was added: its three fixed 16-iteration loops (one per `Input` variant, over a
+/// 512-byte keystream in 32-byte vectors) and its `match` on the input enum depend only
+/// on public message length and the variant chosen by the entry point, never on key,
+/// nonce, AAD or message content.
 const CONTROL_FLOW: &[(&str, usize)] = &[
     // 45 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
     // that hold them (the table above counted them when the six entry points lived in this
@@ -264,9 +269,9 @@ const CONTROL_FLOW: &[(&str, usize)] = &[
     // 16 `while`: the two added since the 14 are the word and tail loops of
     // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
     ("while", 16),
-    ("for", 26),
+    ("for", 29),
     ("loop", 3),
-    ("match", 7),
+    ("match", 8),
 ];
 
 /// The same table for `src/v03.rs`, which holds the six `v0.3` entry points since the

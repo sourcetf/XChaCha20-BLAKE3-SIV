@@ -3409,6 +3409,43 @@ fn body_of(marker: &str) -> (String, usize) {
     panic!("unbalanced braces in `{marker}`");
 }
 
+/// Allocation spellings that would bypass the `alloc_zeroed(` ordering check.
+///
+/// Shared by `every_allocation_happens_before_any_derivation` (`src/lib.rs` +
+/// `src/v03.rs`) and `the_revisions_allocate_before_they_derive` (`v04`–`v06`), so the
+/// two lists cannot drift. `<Vec<u8> as From<&[u8]>>::from(...)` was missed by both
+/// lists until a review inserted it after `derive_material` in
+/// `v06::decrypt_in_place_detached`: it contains neither `Vec::` nor `alloc_zeroed(`,
+/// and the whole suite stayed green.
+const ALLOCATION_SPELLINGS: &[&str] = &[
+    "vec![",
+    "vec! [",
+    // The bare path form, so the turbofish spelling `Vec::<u8>::with_capacity` is
+    // caught too: an injected `Vec::<u8>::with_capacity(1)` after `derive_enc`
+    // walked straight past a `Vec::with_capacity` match. `Box::` and `vec!` catch
+    // the turbofish and the space-before-bracket spellings.
+    "Vec::",
+    "Vec::from",
+    "vec::from",
+    // Fully-qualified trait calls: `<Vec<u8> as From<&[u8]>>::from(...)` and
+    // `From::from(...)` are allocations that no `Vec::` substring sees.
+    "From<",
+    "From::from(",
+    ">::from(",
+    ".into(",
+    "with_capacity",
+    "try_reserve",
+    ".to_vec(",
+    ".to_owned(",
+    ".collect(",
+    "Box::",
+    "Box::<",
+    "String::",
+    "Rc::",
+    "Arc::",
+    "alloc::alloc::alloc",
+];
+
 #[test]
 fn every_allocation_happens_before_any_derivation() {
     /// The body of `pub fn name(`: [`body_of`] with the marker spelled for an entry
@@ -3485,26 +3522,7 @@ fn every_allocation_happens_before_any_derivation() {
         "decrypt_in_place_detached",
     ] {
         let body = body(name);
-        for spelling in [
-            "vec![",
-            "vec! [",
-            // The bare path form, so the turbofish spelling `Vec::<u8>::with_capacity` is
-            // caught too: an injected `Vec::<u8>::with_capacity(1)` after `derive_enc`
-            // walked straight past a `Vec::with_capacity` match. `Box::` and `vec!` catch
-            // the turbofish and the space-before-bracket spellings.
-            "Vec::",
-            "Vec::from",
-            "with_capacity",
-            "try_reserve",
-            ".to_vec()",
-            ".to_owned(",
-            ".collect(",
-            "Box::",
-            "String::",
-            "Rc::",
-            "Arc::",
-            "alloc::alloc::alloc",
-        ] {
+        for spelling in ALLOCATION_SPELLINGS {
             assert!(
                 !body.contains(spelling),
                 "{name} allocates through `{spelling}`, which the ordering above cannot \
@@ -8440,15 +8458,9 @@ fn the_revisions_allocate_before_they_derive() {
                     "{path}: {name} allocates at byte {alloc}, after deriving key material at                      byte {derive}: an `AllocationFailed` from that `?` returns through live                      key material without wiping it. Move the allocation above the first                      derivation."
                 );
             }
-            // The same class under other spellings, as the `src/lib.rs` guard pins them.
-            for spelling in [
-                "vec![",
-                "Vec::",
-                "try_reserve",
-                ".to_vec(",
-                "Box::new",
-                ".collect(",
-            ] {
+            // The same class under every spelling, using the shared list so the
+            // revision copies cannot carry a narrower checklist than `src/lib.rs`.
+            for spelling in ALLOCATION_SPELLINGS {
                 for (at, _) in body.match_indices(spelling) {
                     assert!(
                         at < derive,
@@ -8766,6 +8778,305 @@ fn the_revisions_wipes_and_scrub_are_unconditional_top_level_statements() {
                 "{path}: `{name}` has no unconditional top-level `crate::scrub_stack();`; \
                  the per-entry-point scrub count is text and does not see it moved into a \
                  rejection arm"
+            );
+        }
+    }
+}
+
+/// The `gates` value passed to `accept_or_reject` is the one produced by the hardened
+/// gate block, and the secret wipes precede the decision call.
+///
+/// `the_revisions_pin_the_same_two_gate_shape_per_entry_point` is text: it pins the
+/// literal gate block and the literal `accept_or_reject(gates.0, gates.1, ...)` call,
+/// but not that the call's `gates` is the binding the block produced. Inserting
+/// `let gates = (gates.0, gates.0);` after the block and before the call collapses the
+/// second gate into the first while every text pin stays green (measured on v03–v06).
+/// This test parses the AST: `gates` is bound once, immutably, to a block returning
+/// `(first, second)`, is referenced only in the decision call's two field accesses, and
+/// the call happens after that binding. It also pins the wipes and stack scrub ahead of
+/// the first decision call, so moving them after `accept_or_reject` (while still
+/// top-level, before the rejection arms) does not hide the derived keys behind the
+/// decision.
+#[test]
+fn the_hardened_gate_binding_is_unique_and_wipes_precede_the_decision() {
+    fn function<'a>(file: &'a syn::File, name: &str) -> &'a syn::Block {
+        file.items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(f) if f.sig.ident == name => Some(&*f.block),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing top-level entry point `{name}`"))
+    }
+
+    fn ident_is(expr: &syn::Expr, name: &str) -> bool {
+        matches!(expr, syn::Expr::Path(path) if path.path.is_ident(name))
+    }
+
+    fn mut_ref_is(expr: &syn::Expr, name: &str) -> bool {
+        match expr {
+            syn::Expr::Reference(reference) => {
+                reference.mutability.is_some() && ident_is(&reference.expr, name)
+            }
+            _ => false,
+        }
+    }
+
+    fn gates_field(expr: &syn::Expr, index: u32) -> bool {
+        let syn::Expr::Field(field) = expr else {
+            return false;
+        };
+        matches!(field.member, syn::Member::Unnamed(ref member) if member.index == index)
+            && ident_is(&field.base, "gates")
+    }
+
+    fn direct_wipe(stmt: &syn::Stmt) -> Option<String> {
+        let syn::Stmt::Expr(syn::Expr::Call(call), _) = stmt else {
+            return None;
+        };
+        let syn::Expr::Path(path) = &*call.func else {
+            return None;
+        };
+        let callee = path.path.segments.last()?.ident.to_string();
+        if !matches!(
+            callee.as_str(),
+            "zeroize_array" | "zeroize_slice" | "zeroize_raw"
+        ) {
+            return None;
+        }
+        let arg = call.args.first()?;
+        let syn::Expr::Reference(reference) = arg else {
+            return None;
+        };
+        reference.mutability?;
+        let syn::Expr::Path(target) = &*reference.expr else {
+            return None;
+        };
+        target.path.get_ident().map(ToString::to_string)
+    }
+
+    fn direct_scrub(stmt: &syn::Stmt) -> bool {
+        let syn::Stmt::Expr(syn::Expr::Call(call), _) = stmt else {
+            return false;
+        };
+        let syn::Expr::Path(path) = &*call.func else {
+            return false;
+        };
+        path.path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "scrub_stack")
+    }
+
+    #[derive(Default)]
+    struct GateUses {
+        bindings: usize,
+        mutable: bool,
+        paths: usize,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for GateUses {
+        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+            if pat.ident == "gates" {
+                self.bindings += 1;
+                self.mutable |= pat.mutability.is_some();
+            }
+            syn::visit::visit_pat_ident(self, pat);
+        }
+        fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+            if path.path.is_ident("gates") {
+                self.paths += 1;
+            }
+            syn::visit::visit_expr_path(self, path);
+        }
+    }
+
+    for (path, source) in [
+        (
+            "src/v03.rs",
+            non_test_source_of(include_str!("../src/v03.rs")),
+        ),
+        (
+            "src/v04.rs",
+            non_test_source_of(include_str!("../src/v04.rs")),
+        ),
+        (
+            "src/v05.rs",
+            non_test_source_of(include_str!("../src/v05.rs")),
+        ),
+        (
+            "src/v06.rs",
+            non_test_source_of(include_str!("../src/v06.rs")),
+        ),
+    ] {
+        let file = syn::parse_file(&source)
+            .unwrap_or_else(|e| panic!("{path} must parse after the non-test cut: {e}"));
+        for (name, required) in [
+            (
+                "decrypt",
+                &[
+                    "k_in",
+                    "k_out",
+                    "enc_seed",
+                    "enc_key",
+                    "enc_nonce",
+                    "computed_tag",
+                ][..],
+            ),
+            (
+                "decrypt_in_place_detached",
+                &[
+                    "k_in",
+                    "k_out",
+                    "enc_seed",
+                    "enc_key",
+                    "enc_nonce",
+                    "computed_tag",
+                ][..],
+            ),
+        ] {
+            let body = function(&file, name);
+            let mut gate_binding = None;
+            let mut decision_calls = Vec::new();
+            for (idx, stmt) in body.stmts.iter().enumerate() {
+                if let syn::Stmt::Local(local) = stmt {
+                    if let syn::Pat::Ident(pat) = &local.pat {
+                        if pat.ident == "gates" {
+                            assert!(
+                                pat.mutability.is_none(),
+                                "{path}: `{name}` binds `gates` mutably; the decision gate \
+                                 binding must be immutable so it cannot be reassigned"
+                            );
+                            let init = local
+                                .init
+                                .as_ref()
+                                .unwrap_or_else(|| panic!("{path}: `{name}` gates has no init"));
+                            let syn::Expr::Block(block) = &*init.expr else {
+                                panic!(
+                                    "{path}: `{name}` must bind `gates` directly to the gate \
+                                     block"
+                                );
+                            };
+                            let Some(syn::Stmt::Expr(tail, None)) = block.block.stmts.last() else {
+                                panic!(
+                                    "{path}: `{name}` gates block has no trailing tuple \
+                                     expression"
+                                );
+                            };
+                            let syn::Expr::Tuple(tuple) = tail else {
+                                panic!(
+                                    "{path}: `{name}` gates block must return the `(first, \
+                                     second)` tuple directly"
+                                );
+                            };
+                            assert_eq!(
+                                tuple.elems.len(),
+                                2,
+                                "{path}: `{name}` gates block must return two values"
+                            );
+                            assert!(
+                                ident_is(&tuple.elems[0], "first")
+                                    && ident_is(&tuple.elems[1], "second"),
+                                "{path}: `{name}` gates block must return `(first, second)`"
+                            );
+                            assert!(
+                                gate_binding.replace(idx).is_none(),
+                                "{path}: `{name}` binds `gates` more than once at top level"
+                            );
+                        }
+                    }
+                }
+                if let syn::Stmt::Expr(syn::Expr::Call(call), _) = stmt {
+                    if let syn::Expr::Path(func) = &*call.func {
+                        if func
+                            .path
+                            .segments
+                            .last()
+                            .is_some_and(|segment| segment.ident == "accept_or_reject")
+                        {
+                            decision_calls.push((idx, call));
+                        }
+                    }
+                }
+            }
+
+            let gate_binding = gate_binding.unwrap_or_else(|| {
+                panic!("{path}: `{name}` has no top-level `let gates = {{ ... }}` binding")
+            });
+            let mut hardened_calls = Vec::new();
+            for (idx, call) in &decision_calls {
+                if call.args.len() == 4
+                    && gates_field(&call.args[0], 0)
+                    && gates_field(&call.args[1], 1)
+                {
+                    assert!(
+                        mut_ref_is(&call.args[2], "decision0")
+                            && mut_ref_is(&call.args[3], "decision1"),
+                        "{path}: `{name}` hardened decision call must write the two \
+                         decision slots"
+                    );
+                    hardened_calls.push(*idx);
+                }
+            }
+            assert_eq!(
+                hardened_calls.len(),
+                1,
+                "{path}: `{name}` must have exactly one `accept_or_reject(gates.0, \
+                 gates.1, &mut decision0, &mut decision1)` call"
+            );
+            let hardened_call = hardened_calls[0];
+            assert!(
+                gate_binding < hardened_call,
+                "{path}: `{name}` decision call precedes the `gates` binding"
+            );
+            let first_decision = decision_calls
+                .iter()
+                .map(|(idx, _)| *idx)
+                .min()
+                .unwrap_or_else(|| panic!("{path}: `{name}` has no decision call"));
+            assert!(
+                gate_binding < first_decision,
+                "{path}: `{name}` binds `gates` after a decision call has already run"
+            );
+
+            let mut uses = GateUses::default();
+            syn::visit::Visit::visit_block(&mut uses, body);
+            assert_eq!(
+                uses.bindings, 1,
+                "{path}: `{name}` has {} bindings named `gates`; a second one shadows the \
+                 gate block before the decision call (the text pin still sees the original \
+                 block and the call)",
+                uses.bindings
+            );
+            assert!(
+                !uses.mutable,
+                "{path}: `{name}` has a mutable `gates` binding"
+            );
+            assert_eq!(
+                uses.paths, 2,
+                "{path}: `{name}` references `gates` {} times; it must be referenced only as \
+                 `gates.0`/`gates.1` in the decision call, so a shadowing binding or an \
+                 extra use cannot reach the call",
+                uses.paths
+            );
+
+            for buffer in required {
+                let wipe = body
+                    .stmts
+                    .iter()
+                    .take(first_decision)
+                    .enumerate()
+                    .find(|(_, stmt)| direct_wipe(stmt).is_some_and(|wiped| wiped == *buffer));
+                assert!(
+                    wipe.is_some(),
+                    "{path}: `{name}` does not wipe `{buffer}` at top level before the first \
+                     decision call; a wipe placed after `accept_or_reject` still satisfies \
+                     the top-level statement check"
+                );
+            }
+            assert!(
+                body.stmts.iter().take(first_decision).any(direct_scrub),
+                "{path}: `{name}` does not call `scrub_stack()` at top level before the first \
+                 decision call"
             );
         }
     }

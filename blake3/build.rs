@@ -383,6 +383,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // add the variables that we're likely to need.
     println!("cargo::rerun-if-env-changed=CC");
     println!("cargo::rerun-if-env-changed=CFLAGS");
+    for variable in [
+        "AR",
+        "CPPFLAGS",
+        "TARGET_CFLAGS",
+        "CROSS_COMPILE",
+        "CC_SHELL_ESCAPED_FLAGS",
+    ] {
+        println!("cargo::rerun-if-env-changed={variable}");
+    }
+    let target = std::env::var("TARGET").unwrap_or_default();
+    let underscored = target.replace('-', "_");
+    for prefix in ["CC", "CFLAGS", "AR"] {
+        for suffix in [&target, &underscored] {
+            if !suffix.is_empty() {
+                println!("cargo::rerun-if-env-changed={prefix}_{suffix}");
+            }
+        }
+    }
 
     // Ditto for source files, though these shouldn't change as often.
     for file in std::fs::read_dir("c")? {

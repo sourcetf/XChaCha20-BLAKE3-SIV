@@ -15,6 +15,13 @@ rust-version = "1.85"
 [features]
 default = ["std"]
 
+# Constant-time equality for `Hash`, used by the fork's own tests and by callers that
+# compare hashes. It is enabled by `std` (and therefore by default) to preserve the
+# upstream API, but the parent crate builds with `default-features = false` and
+# `zeroize` only: it never compares `Hash` values, so it does not need this dependency
+# or its `rustversion` build chain.
+ct_eq = ["dep:constant_time_eq"]
+
 # The NEON implementation does not participate in dynamic feature detection,
 # which is currently x86-only. If "neon" is on, NEON support is assumed. Note
 # that AArch64 always supports NEON, but support on ARMv7 varies. The NEON
@@ -34,7 +41,7 @@ wasm32_simd = []
 # for that.)
 # Also enables the `std` feature of the `constant_time_eq` dependency, which
 # toggles a runtime feature check on 64-bit ARM targets.
-std = ["constant_time_eq/std"]
+std = ["ct_eq", "constant_time_eq/std"]
 
 # The `rayon` feature (disabled by default, but enabled for docs.rs) adds the
 # `update_rayon` and (in combination with `mmap` below) `update_mmap_rayon`
@@ -51,7 +58,7 @@ rayon = ["dep:rayon-core"]
 mmap = ["std", "dep:memmap2"]
 
 # Implement the zeroize::Zeroize trait for types in this crate.
-zeroize = ["dep:zeroize", "arrayvec/zeroize"]
+zeroize = ["dep:zeroize"]
 
 # This crate implements traits from the RustCrypto project, exposed here as the
 # "traits-preview" feature. However, these traits aren't stable, and they're
@@ -116,7 +123,7 @@ features = ["mmap", "rayon", "serde", "zeroize"]
 
 [dependencies]
 arrayvec = { version = "0.7.4", default-features = false }
-constant_time_eq = { version = "0.6.2", default-features = false }
+constant_time_eq = { version = "0.6.2", default-features = false, optional = true }
 cfg-if = "1.0.0"
 digest = { version = "0.11.2", features = ["mac"], optional = true }
 memmap2 = { version = "0.9", optional = true }
@@ -125,7 +132,7 @@ serde = { version = "1.0", default-features = false, features = ["derive"], opti
 zeroize = { version = "1", default-features = false, optional = true }
 
 [target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))'.dependencies]
-cpufeatures = "0.3.0"
+cpufeatures = "0.3.2"
 
 [dev-dependencies]
 hmac = "0.13.0"
