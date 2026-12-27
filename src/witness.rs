@@ -674,17 +674,15 @@ impl Hasher {
         // never 0: `update` calls this with `chunk_counter + 1` for a counter that starts at
         // 0. The one way to reach 0 is the counter wrapping at `u64::MAX`, where the tree
         // position is meaningless in every BLAKE3 implementation (the input would be 2^64
-        // bytes). Without this the merge loop below, for which `0 & 1 == 0` is true, pops an
-        // empty stack and panics on `len - 1` -- a confusing index error for an impossible
-        // input, in place of a statement of the precondition.
-        debug_assert!(
+        // bytes). This is a release-effective precondition, not a debug-only check: in
+        // release a wrapped counter with an empty stack would otherwise subtract one from
+        // a zero length. `checked_sub` below also fails closed with a diagnostic if an
+        // internal invariant ever let the stack run dry while the loop still wants a pop.
+        assert!(
             total_chunks != 0,
             "chunk count 0 means the chunk counter wrapped; the tree position is undefined"
         );
         let mut chunks = total_chunks;
-        // `chunks != 0` is not reachable today (the `debug_assert!` above says why), but
-        // the loop is written so the impossible case cannot underflow `len - 1` or spin in
-        // release, where the assert is compiled out.
         while chunks != 0 && chunks & 1 == 0 {
             // The popped CV is key-derived; wipe the slot it leaves behind as well as the copy
             // this function folds, so nothing in the stack's storage outlives its use.
@@ -693,7 +691,11 @@ impl Hasher {
             // old bytes in storage the stack still owns -- and wiping the returned copy would
             // not touch them. An audit pointed at this comment, which claimed the slot was
             // wiped when it was not. Zero the slot first, then shorten.
-            let last = self.cv_stack.len - 1;
+            let last = self
+                .cv_stack
+                .len
+                .checked_sub(1)
+                .expect("BLAKE3 CV stack underflow: chunk tree position exceeds pushed CVs");
             let mut left = self.cv_stack.cvs[last];
             wipe_words(&mut self.cv_stack.cvs[last]);
             self.cv_stack.len = last;

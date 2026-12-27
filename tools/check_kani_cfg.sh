@@ -121,9 +121,9 @@ cd "$WORK/crate"
 # satisfied because its plant lived in lib.rs). The count is taken from the same
 # source-derived parser the Formal matrix is planned with -- `tools/kani_shards.py
 # --count`, run on the copy -- rather than a second regex here, so a harness that
-# parser cannot see is a failure in this gate too. 19 is the committed count; a
+# parser cannot see is a failure in this gate too. 21 is the committed count; a
 # change that removes harnesses has to update this number *and* the matrix.
-COMMITTED_HARNESSES=19
+COMMITTED_HARNESSES=21
 harness_count="$("$PYTHON" tools/kani_shards.py --count 2>"$WORK/kani-count.err" || true)"
 case "$harness_count" in
   ''|*[!0-9]*)
@@ -142,7 +142,7 @@ echo "harness count: $harness_count (== the $COMMITTED_HARNESSES committed)"
 
 # Every gate in this file, `tools/kani_shards.py` and the Formal matrix count harnesses in
 # `src/proofs.rs` only, so a `#[kani::proof]` written in another source file is invisible to
-# all of them: the count stays 19, `--plan` does not name it, and Kani -- which does compile
+# all of them: the count stays 21, `--plan` does not name it, and Kani -- which does compile
 # it, being `#[cfg(kani)]` -- may not run it in the shard that was planned. Measured on a
 # scratch copy: `#[cfg(kani)] #[kani::proof] fn stray() {}` appended to `src/lib.rs` left
 # every one of those gates green. Harnesses live in `src/proofs.rs` by convention; this keeps

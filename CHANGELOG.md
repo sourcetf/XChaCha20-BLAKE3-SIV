@@ -8,6 +8,78 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Issue A40/A41 follow-up: whole-copy guard catches method-form and chained copies
+
+The existing `no_wiped_binding_is_rebound_reassigned_or_laundered` guard checked a bare
+path, five copying methods on a bare receiver, and four `Call` spellings. Two method-form
+twins escaped it and were measured green on `1e806d2`:
+
+* `let stolen: Vec<u8> = subkey.into();` — `into` was in the `Call` whitelist, but a
+  method call's receiver is never passed through `root_is`;
+* `let stolen: Vec<u8> = subkey.iter().copied().collect();` — the chain root is `iter`,
+  which is not a wiped name, and each receiver step was inspected alone.
+
+The guard now matches the whole receiver subtree for copy-producing methods (`into`,
+`collect`, `try_into`, `to_string` and the existing copy methods; `copied`/`cloned` are
+adapters, and a chain only counts when the final method produces an owned copy such as
+`collect`), adds `collect` to the `Call` form, and keeps read-only chains such as
+`expected.as_slice().ct_eq(stored)` clean. A synthetic negative-control test,
+`the_whole_copy_guard_sees_method_form_and_chained_copies`, pins both original plants
+and the broader method/qualified/pointer-read/generic-collect forms, with read-only
+controls (`len`, indexing, `ct_eq`, `as_slice`) that must stay quiet. `tests/security.rs`
+is now 51 tests on this tree (the original 50 plus the new control). The `build.rs`
+manifest parser now also accepts the dotted, quoted and inline-table `[package]` spellings
+Cargo accepts (with regression tests, including that dotted keys nested in another table
+do not qualify as package identity). Kani's stale "four concrete tag" wording, the
+`zeroize_array` production-shape claim, and the shared-hash allocation notes in `lib.rs`
+were brought in line with the code. The A4 injectivity tool now verifies the shared
+`tag_inner_hash` call for v0.5/v0.6 instead of looking for a per-revision `head` layout
+that no longer exists. No production code or wire format changed.
+
+### Review follow-up: shared tag fast path, Kani/Fuzz coverage, and safeguard hardening
+
+A line-by-line review of the v0.6 path found the tag fast-path and formal/fuzz
+coverage had not followed the v0.5/v0.6 code split, plus several build/test/proof
+gaps. All adopted fixes keep the wire formats unchanged and preserve the
+security-first contract:
+
+* **P1/P2 — shared inner tag hash.** `derive_tag`'s contiguous 2–64 KiB fast path
+  (with `try_reserve_exact` fallback and `zeroize_slice`) moved into the single
+  shared `tag_inner_hash` used by v0.3/v0.4 `derive_tag` and by v0.5/v0.6
+  `compute_tag`. The default v0.6/v0.5 tags regain the mid-size BLAKE3 batch
+  speedup; the allocation contract in README/crate docs and the wipe-witness table
+  were updated. New concrete Kani harnesses `tag_matches_the_model_with_v06_seed_binding`
+  and `tag_matches_the_model_with_v05_seed_binding` pin the 64-byte one-block and
+  72-byte two-block seed-bound outer layouts and all 65 output bytes (Kani total
+  21 harnesses; `COMMITTED_HARNESSES=21`).
+* **P3/P8 — zeroization proofs.** `zeroize_array_clears_all_bytes` now also proves
+  the production `[u8; 8]`, `[u8; 40]`, `[u8; 64]` and `[u8; 73]` shapes; stale
+  8-byte chunk/alignment comments were corrected to the 16-byte `AlignedZero`
+  implementation.
+* **P4 — fuzz coverage.** `fuzz/fuzz_targets/roundtrip.rs` now checks in-place tag
+  equality (`t2 == tag`), `decrypt_bounded_with_aad`'s `AadTooLong`/`MessageTooLong`
+  bounds, and every compiled revision through allocating, in-place and both
+  bounded entry points. Added fuzz features forwarding `v04`/`v05`/`ultra` with
+  dependency default features off; CI/`verify.sh` add a
+  `--no-default-features --features v04,v05` run covering root v0.3 and v0.4/v0.5.
+* **P5 — build guards.** `build.rs` now validates the vendored `blake3`/`subtle`
+  manifests' package name/version against 1.8.7/2.6.1 and watches the `blake3`
+  directory (because a missing `rerun-if-changed` path forces a rerun every build)
+  so creating/removing `blake3/upstream-sync` triggers the refusal. Added parser
+  unit tests.
+* **P6/P7/P9/P10/P12 — low-level hardening.** Added API-level doc warnings on the
+  opt-in weaker v0.4/v0.5 constructors; made `witness.rs`'s `CvStack` chunk-count
+  precondition and `checked_sub` release-effective with an accurate comment;
+  narrowed `v03.rs`'s witness import to `ultra`; unified the aarch64 NEON tail gate
+  to `n - off >= 256`; replaced production fixed-length `try_into().unwrap()` sites
+  with explicit infallible array construction (with a `NONCE_LEN >= 16` const
+  assertion); hoisted the scalar-tail 64-byte keystream scratch and wipe out of the
+  loop (one wipe instead of per block; `crate::zeroize_*` count 122).
+* **P11 — test-hook witnesses.** `Plaintext::drop` now records a post-wipe
+  spare-capacity witness used by the spare-tail test; `CORRUPT_CIPHERTEXT` fails
+  loudly on an empty ciphertext instead of silently skipping; rejection tests use
+  a panic-safe `test_fault::guard` that restores the prior mode on unwind.
+
 ### Deep audit runner-flake fix: baseline timeout and shutdown-marker detection
 
 The scheduled `Deep checks` run on `a7d38e1` (50792486979) failed after hosted runners

@@ -394,11 +394,13 @@ run against both):
   24–26% faster in the other direction). See the note in `Cargo.toml` for
   the portability story (it falls back to the Rust backends when the target has
   no compiler) and for the two cases that still pass `--features pure`.
-* **One contiguous buffer for the tag, for mid-sized messages.** BLAKE3's
-  incremental API only takes its batched path when a call starts on a chunk
-  boundary, so feeding it `head`, then `aad`, then `msg` dropped the whole message
-  onto the one-block-at-a-time path — 2.1–2.3x slower at 4–16 KiB. Messages from
-  2 KiB to 64 KiB are now hashed through one exact-sized, wiped buffer, which
-  removed the 4 KiB deficit entirely (it was 1.66x behind XChaCha20-Poly1305
-  there; it is now level). Above 64 KiB the copy costs more than the batching
-  saves, so the three-part call stays.
+* **One contiguous buffer for the tag, for mid-sized messages, shared by every
+  revision.** BLAKE3's incremental API only takes its batched path when a call
+  starts on a chunk boundary, so feeding it `head`, then `aad`, then `msg` dropped
+  the whole message onto the one-block-at-a-time path — 2.1–2.3x slower at
+  4–16 KiB. The shared inner tag hash (`tag_inner_hash`, used by `derive_tag`
+  and by v0.5/v0.6 `compute_tag`) hashes messages from 2 KiB to 64 KiB through
+  one exact-sized, wiped buffer (falling back to the three-part call if the
+  allocator refuses). That removed the 4 KiB deficit entirely (it was 1.66x
+  behind XChaCha20-Poly1305 there; it is now level). Above 64 KiB the copy costs
+  more than the batching saves, so the three-part call stays.

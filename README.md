@@ -26,25 +26,23 @@ assert_eq!(plaintext, b"secret message");
 A detached, in-place API is also available
 (`encrypt_in_place_detached` / `decrypt_in_place_detached`) for protocols that
 store the tag separately or want to avoid a second *message-sized* allocation.
-They do not allocate the message buffer. In the default `v0.6` (and `v0.5`) build they
-allocate nothing: the tag hash streams the AAD and message parts, with no concatenation
-buffer. In `v0.3`/`v0.4`, whose shared `derive_tag` has a contiguous fast path, the tag
-derivation may allocate at most one bounded 2–64 KiB temporary and falls back to the
-three-part hash if the allocator refuses. Under `ultra`, `decrypt_in_place_detached` also
-allocates two message-sized witness buffers fallibly (it can return `AllocationFailed`),
-because the independent check has to recover the plaintext itself. See the `# Allocation`
-note on `encrypt_in_place_detached` and the `ultra` section.
+They do not allocate the message buffer. All revisions share the inner tag hash's
+contiguous fast path: when `48 + len(A) + len(M)` lands in 2–64 KiB the tag derivation
+may allocate at most one bounded temporary and falls back to the three-part hash if the
+allocator refuses (outside that window it streams the parts without a concatenation
+buffer). Under `ultra`, `decrypt_in_place_detached` also allocates two message-sized
+witness buffers fallibly (it can return `AllocationFailed`), because the independent
+check has to recover the plaintext itself. See the `# Allocation` note on
+`encrypt_in_place_detached` and the `ultra` section.
 
 > **Bound your input before you decrypt.** `decrypt` allocates a plaintext buffer as large
 > as the ciphertext it is handed, so the call holds ciphertext **and** plaintext — at least
-> twice the message in memory. The default `v0.6` (and `v0.5`) tag hash streams the parts with
-> no concatenation buffer, so the peak is **`2·len(M)`** (ciphertext + plaintext), or
-> **`3·len(M)`** with `ultra`'s witness (a second recovered-plaintext buffer). In `v0.3`/`v0.4`
-> the shared `derive_tag` additionally allocates a bounded concatenation buffer when
-> `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB, so that window peaks at
-> **`3·len(M) + len(A) + 48`** bytes (**`4·len(M) + len(A) + 48`** under `ultra`) and outside
-> it at `2·len(M)` / `3·len(M)`. When the AAD dominates, the multiple of the message is not
-> the useful figure. The format's ceiling (`MAX_MSG_SIZE`, 256 GiB) is not a
+> twice the message in memory. All revisions share the inner tag hash's contiguous fast
+> path, which additionally allocates one bounded temporary when `48 + len(A) + len(M)` falls
+> in 2 KiB..=64 KiB; that window peaks at **`3·len(M) + len(A) + 48`** bytes
+> (**`4·len(M) + len(A) + 48`** under `ultra`, which adds a second recovered-plaintext
+> buffer), and outside it at **`2·len(M)`** / **`3·len(M)`**. When the AAD dominates, the
+> multiple of the message is not the useful figure. The format's ceiling (`MAX_MSG_SIZE`, 256 GiB) is not a
 > safe one: it is the largest message the *construction* supports, not the largest a
 > service should accept. A caller whose message length comes off the wire must cap it
 > itself: `decrypt_bounded(key, nonce, aad, ciphertext, tag, max_len)` enforces the
@@ -1017,29 +1015,27 @@ deployment.
   swap after one COW write.) `fork` is on this list because it is the one a server actually hits.
 - **Bounding the input is the caller's job.** `decrypt` allocates a plaintext buffer as
   large as its ciphertext argument, so the peak is at least twice the message — the
-  ciphertext the caller already holds, plus the plaintext. The default `v0.6` (and `v0.5`)
-  compute_tag streams the parts, so there is no concatenation buffer: the peak is
-  `2·len(M)` without the witness and `3·len(M)` with it, plus the small fixed buffers. In
-  `v0.3`/`v0.4`, when `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB, `derive_tag` also
-  allocates a bounded concatenation buffer, so that window peaks at `3·len(M) + len(A) + 48`
-  bytes; under `ultra` the witness adds a second recovered-plaintext buffer, so
-  `4·len(M) + len(A) + 48` (outside the window the concat buffer is absent). The format's own
-  ceiling is `MAX_MSG_SIZE` (256 GiB, public, so a caller can check before it trusts a
-  length off the wire; `decrypt_bounded` enforces a ciphertext policy limit before the
-  allocation but does not bound the AAD, and `decrypt_bounded_with_aad` bounds both).
-  Both allocating entry points are fallible,
-  so an allocator refusal
-  arrives as `Error::AllocationFailed` rather than as an `abort` the application
-  cannot catch — but a request the kernel *accepts* can still be OOM-killed while the
-  buffer is written to, and no in-process library can prevent that. A service that
-  reads unbounded input has to cap it.
-  The entry points' caller-sized buffers (the ciphertext, the plaintext, and `ultra`'s
-  witness copies) are allocated before any key material exists and fallibly;
-  `tests/security.rs::every_allocation_happens_before_any_derivation` pins that. In
-  `v0.3`/`v0.4` the concatenation buffer inside `derive_tag` is allocated after
-  `derive_material`, but its `try_reserve_exact` refusal falls back to the three-part hash
-  rather than returning, so an allocation refusal there cannot return through live keys;
-  `v0.5`/`v0.6` stream the parts and allocate no concatenation buffer.
+  ciphertext the caller already holds, plus the plaintext. All revisions share the inner
+  tag hash (`tag_inner_hash`) and its contiguous fast path: when
+  `48 + len(A) + len(M)` falls in 2 KiB..=64 KiB it also allocates one bounded
+  concatenation buffer, so that window peaks at `3·len(M) + len(A) + 48` bytes; under
+  `ultra` the witness adds a second recovered-plaintext buffer, so
+  `4·len(M) + len(A) + 48`. Outside that window the parts stream with no concatenation
+  buffer and the peak is `2·len(M)` without the witness and `3·len(M)` with it, plus the
+  small fixed buffers. The format's own ceiling is `MAX_MSG_SIZE` (256 GiB, public, so a
+  caller can check before it trusts a length off the wire; `decrypt_bounded` enforces a
+  ciphertext policy limit before the allocation but does not bound the AAD, and
+  `decrypt_bounded_with_aad` bounds both). Both allocating entry points are fallible, so
+  an allocator refusal arrives as `Error::AllocationFailed` rather than as an `abort` the
+  application cannot catch — but a request the kernel *accepts* can still be OOM-killed
+  while the buffer is written to, and no in-process library can prevent that. A service
+  that reads unbounded input has to cap it. The entry points' caller-sized buffers (the
+  ciphertext, the plaintext, and `ultra`'s witness copies) are allocated before any key
+  material exists and fallibly;
+  `tests/security.rs::every_allocation_happens_before_any_derivation` pins that. The
+  concatenation buffer inside `tag_inner_hash` is allocated after `derive_material`, but
+  its `try_reserve_exact` refusal falls back to the three-part hash rather than returning,
+  so an allocation refusal there cannot return through live keys in any revision.
 - **A failed in-place decryption destroys the caller's buffer.** By design: the
   unverified plaintext must not be readable out of it, so it is wiped to zeros
   before the error is returned. Retry logic needs the ciphertext again; `decrypt`
@@ -1246,7 +1242,8 @@ works unprivileged, and the emulator is extracted into `~/.local/bin`.
   key and both lengths reach the hash in the layout the spec fixes for the
   three-part inner shape; that a key change moves *some* output byte (that
   harness is one-sided; the concrete `tag_matches_the_model_with_*` comparisons
-  check all 65); that every byte position of its fixed 4-byte AAD and message
+  check all 65, including the v0.5 72-byte and v0.6 one-block 64-byte seed-bound
+  outer inputs); that every byte position of its fixed 4-byte AAD and message
   probes reaches the tag (longer lengths are covered by the runtime sweeps
   `test_tag_covers_every_aad_and_message_byte` and
   `test_tag_depends_on_every_aad_byte`, not by Kani); and that
@@ -1266,7 +1263,8 @@ works unprivileged, and the emulator is extracted into `~/.local/bin`.
   stub assertions are documentation, and the shape equivalence is pinned by
   `test_both_tag_call_shapes_hash_the_same_bytes`). Plus the ChaCha20 counter sequencing,
   length-limit harnesses, and a proof of `zeroize_array` over the production array types
-  (`[u8; 12]`, `[u8; 32]`, `[u8; 44]`, `[u8; 65]`, `[u32; 16]`). `-Z stubbing` is required, and the MAC is stubbed
+  (`[u8; 8]`, `[u8; 12]`, `[u8; 32]`, `[u8; 40]`, `[u8; 44]`, `[u8; 64]`,
+  `[u8; 65]`, `[u8; 73]`, `[u32; 16]`). `-Z stubbing` is required, and the MAC is stubbed
   through a single seam so no call site can escape the model. The suite runs with
   CBMC's extra pointer checks, in parallel shards — those checks were
   unaffordable on a hosted runner until the tag harness's input shapes became

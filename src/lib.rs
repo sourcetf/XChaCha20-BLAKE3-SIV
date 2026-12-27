@@ -111,14 +111,13 @@
 //!   [`decrypt`].
 //! * Detached, in-place: [`encrypt_in_place_detached`] /
 //!   [`decrypt_in_place_detached`], for protocols that keep the tag separate or
-//!   want to avoid a second allocation.  Under the default `v0.6` (and `v0.5`)
-//!   the tag hash streams the AAD and message parts with no concat allocation,
-//!   so these entry points allocate nothing in the default build.  In `v0.3`/`v0.4`,
-//!   which share `derive_tag`'s contiguous fast path, `derive_tag` tries one
+//!   want to avoid a second allocation.  They do not allocate the message buffer.
+//!   All revisions share `tag_inner_hash`'s contiguous fast path, which tries one
 //!   bounded buffer when `48 + aad.len() + msg.len()` lands in
 //!   `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT` (2 KiB..64 KiB; with an empty AAD that is
 //!   message lengths 2000..=65488, and every AAD byte moves both ends down by one),
-//!   falling back to the three-part hash if the allocator refuses.  Under `ultra`
+//!   falling back to the three-part hash if the allocator refuses; outside that
+//!   window the parts stream with no concat allocation.  Under `ultra`
 //!   `decrypt_in_place_detached` allocates two witness buffers fallibly, so it can
 //!   return [`Error::AllocationFailed`].  The message-sized buffers are all
 //!   fallible — the fast path falls back to the three-part hash, and the witness
@@ -344,7 +343,7 @@
 extern crate alloc;
 
 // `vec!` is only used by the tests. The library's own buffers go through
-// `alloc_zeroed` (fallible on purpose); `derive_tag`'s contiguous fast path tries
+// `alloc_zeroed` (fallible on purpose); `tag_inner_hash`'s contiguous fast path tries
 // `try_reserve_exact` and falls back to the three-part hash when the allocator
 // refuses, and `locked`'s `Page::new` turns a null return into `Err(ENOMEM)` rather
 // than aborting. Not *every* allocation goes through `alloc_zeroed`: the fast path
@@ -406,13 +405,35 @@ pub(crate) mod test_fault {
         MODE.with(|m| m.get())
     }
 
+    /// Panic-safe mode setter: resets the previous mode on drop so a failing assertion
+    /// inside a test cannot leak the injected fault to later tests on the same thread.
+    pub(crate) struct ModeGuard(u8);
+
+    impl Drop for ModeGuard {
+        fn drop(&mut self) {
+            set(self.0);
+        }
+    }
+
+    pub(crate) fn guard(mode: u8) -> ModeGuard {
+        let previous = self::mode();
+        set(mode);
+        ModeGuard(previous)
+    }
+
     /// Corrupt a witness output under the current mode. Called from `src/witness.rs`'s
     /// encryption entry points, which is the only place a witness answer exists before a
     /// gate compares it.
     pub(crate) fn corrupt_witness(tag: &mut [u8; crate::TAG_LEN], ciphertext: &mut [u8]) {
         match mode() {
             CORRUPT_TAG => tag[0] ^= 1,
-            CORRUPT_CIPHERTEXT if !ciphertext.is_empty() => ciphertext[0] ^= 1,
+            CORRUPT_CIPHERTEXT => {
+                assert!(
+                    !ciphertext.is_empty(),
+                    "CORRUPT_CIPHERTEXT mode requires a non-empty ciphertext to corrupt"
+                );
+                ciphertext[0] ^= 1;
+            }
             _ => {}
         }
     }
@@ -447,6 +468,11 @@ pub(crate) mod test_counters {
         /// reference to uninitialized or deinitialized storage.
         pub static KEY_DROP_LAST: core::cell::Cell<Option<[u8; crate::KEY_LEN]>> =
             const { core::cell::Cell::new(None) };
+
+        /// Post-wipe spare-capacity summary captured from inside `Plaintext::drop` on
+        /// this thread: `(spare_bytes, bitwise OR of the bytes)`.
+        pub static PLAINTEXT_DROP_TAIL: core::cell::Cell<Option<(usize, u8)>> =
+            const { core::cell::Cell::new(None) };
     }
 
     pub(crate) fn record_key_drop(bytes: &[u8; crate::KEY_LEN]) {
@@ -455,6 +481,24 @@ pub(crate) mod test_counters {
 
     pub(crate) fn take_key_drop_witness() -> Option<[u8; crate::KEY_LEN]> {
         KEY_DROP_LAST.with(|slot| slot.replace(None))
+    }
+
+    pub(crate) fn record_plaintext_drop_tail(tail: *const u8, len: usize, cap: usize) {
+        let spare = cap - len;
+        let mut nonzero = 0u8;
+        let mut i = 0usize;
+        while i < spare {
+            // SAFETY: `tail` is the base of the live `Vec<u8>` allocation, `len + i` is
+            // within `cap`, and the caller invokes this immediately after `zeroize_raw`
+            // initialized the spare bytes with volatile zero stores.
+            nonzero |= unsafe { core::ptr::read_volatile(tail.add(len + i)) };
+            i += 1;
+        }
+        PLAINTEXT_DROP_TAIL.with(|slot| slot.set(Some((spare, nonzero))));
+    }
+
+    pub(crate) fn take_plaintext_drop_tail_witness() -> Option<(usize, u8)> {
+        PLAINTEXT_DROP_TAIL.with(|slot| slot.replace(None))
     }
 }
 
@@ -584,6 +628,10 @@ pub const TAG_LEN: usize = 65;
 
 /// Nonce length: 24 bytes (192 bits, XChaCha20 extension).
 pub const NONCE_LEN: usize = 24;
+
+// HChaCha20 consumes the first 16 bytes of the 24-byte nonce. Binding the width here
+// keeps the `nonce[..16]` copies below infallible rather than a runtime panic path.
+const _: () = assert!(NONCE_LEN >= 16);
 
 /// Domain-separation constant placed in the first 4 bytes of the 12-byte
 /// ChaCha20 **nonce** of the subkey-derivation block; the counter stays 0.
@@ -938,6 +986,8 @@ impl Drop for Plaintext {
             // `Vec` (still alive: we are in its owner's `Drop`); no live reference
             // covers that region.
             unsafe { crate::zeroize_raw(self.0.as_mut_ptr().add(len), cap - len) };
+            #[cfg(test)]
+            crate::test_counters::record_plaintext_drop_tail(self.0.as_ptr(), len, cap);
         }
     }
 }
@@ -2994,7 +3044,9 @@ fn derive_material(
     enc_seed: &mut [u8; 32],
 ) {
     let mut subkey = [0u8; 32];
-    hchacha20_into(key, &nonce[0..16].try_into().unwrap(), &mut subkey);
+    let mut nonce16 = [0u8; 16];
+    nonce16.copy_from_slice(&nonce[..16]);
+    hchacha20_into(key, &nonce16, &mut subkey);
     let mut subkey_nonce = [0u8; 12];
     subkey_nonce[0..4].copy_from_slice(&SUBKEY_DOMAIN);
     subkey_nonce[4..12].copy_from_slice(&nonce[16..24]);
@@ -3028,7 +3080,7 @@ fn derive_material(
 ///   assembly, which CBMC rejects.  Stubbing one seam removes all of it.
 ///
 /// Taking a slice of parts rather than one concatenated buffer keeps the key out
-/// of a growable heap allocation: the callers pass stack arrays. `derive_tag` does
+/// of a growable heap allocation: the callers pass stack arrays. `tag_inner_hash` does
 /// build one contiguous buffer for mid-sized messages (it is measurably faster, see
 /// there); that buffer is exact-sized and wiped before it is dropped, so no copy of
 /// the key is stranded.
@@ -3118,11 +3170,109 @@ fn blake3_keyed_xof(key: &[u8; 32], data: &[u8], out: &mut [u8]) {
 /// Total sizes of the inner hash's input — the `8 + NONCE_LEN + 16` head plus AAD
 /// plus message (`48 + aad.len() + msg.len()`), not the message length alone — whose
 /// tag is hashed through one contiguous buffer instead of three `update` calls. See
-/// `derive_tag` for why, and for the measurements.
+/// `tag_inner_hash` for why, and for the measurements.
 const TAG_CONCAT_LIMIT: usize = 65_536;
 /// Below this, the copy wins nothing measurable: at most one 1 KiB chunk to batch,
 /// where BLAKE3 gains little from a single call.
 const TAG_CONCAT_MIN: usize = 2_048;
+
+/// Inner tag hash shared by every revision:
+/// `X = BLAKE3_keyed(k_in, DOM_PRE || N || le64(|A|) || le64(|M|) || A || M)`.
+///
+/// The digest is written through `inner` (out-parameter rather than a by-value return,
+/// for the same reason as `derive_enc`: no unnamed key-derived return temporary) and is
+/// wiped by the caller that owns it.
+///
+/// How the bytes are *fed* does not change the hash -- only their order does -- so this
+/// is free to pick whichever call shape is faster:
+///
+/// BLAKE3's incremental API only takes its batched SIMD path (`hash_many`)
+/// when a call starts on a chunk boundary. Feeding it `head`, then `aad`, then
+/// `msg` starts the big call part-way into a chunk, which drops the whole
+/// message onto the one-block-at-a-time path. Measured on x86_64, per message:
+///
+/// ```text
+///     size     three updates   one contiguous   ratio
+///     1 KiB         1120 ns          1089 ns     1.0x
+///     4 KiB         2796 ns          1310 ns     2.1x
+///    16 KiB         4734 ns          2098 ns     2.3x
+///    64 KiB        10239 ns          7478 ns     1.4x
+///     1 MiB       117795 ns        112902 ns     1.0x
+/// ```
+///
+/// A contiguous buffer costs a copy (about 0.07 ns/byte), so the win is
+/// size-bounded: below one chunk there is nothing to batch, and above
+/// ~64 KiB the copy costs more than the batching saves.  (The table was
+/// measured before the two-level change, when the head was 80 bytes; it is now
+/// 48, which shifts the totals but not the shape of the trade.)
+///
+/// `checked_add`, not `+`: on a 32-bit target this sum can overflow, because
+/// `check_lengths` cannot fire there (`MAX_MSG_SIZE` = 2^38 > `u32::MAX`, as
+/// `test_length_guard_cannot_fire_on_32_bit` records), so `aad.len() + msg.len()` is
+/// bounded only by the address space. Reaching it needs ~4 GiB of live slices, so it is
+/// not exploitable -- but a *wrapping* sum would pick a branch by accident, and an
+/// `overflow-checks` build would panic on a caller's input. `None` is the honest
+/// answer: "larger than any total this fast path serves".
+///
+/// Within `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT` the parts are copied once into one
+/// exact-sized contiguous heap buffer and `zeroize_slice`d before it is dropped. Outside
+/// the window, and when the allocator refuses, the parts are fed incrementally and no
+/// buffer is allocated for them. The buffer cannot grow (`try_reserve_exact` reserves the
+/// whole total before anything is written), so that one allocation is all there is, and
+/// it is wiped before it is freed; no key material enters it: nothing in the inner hash's
+/// *input* is secret in the key-material sense, because the key is used as a key, not as
+/// data.
+fn tag_inner_hash(
+    k_in: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    msg: &[u8],
+    inner: &mut [u8; 32],
+) {
+    // Fixed-width head (domain, nonce, two lengths), then AAD and M. The head is public
+    // — it holds no key material — so unlike the single-level revision it needs no wipe.
+    let mut head = [0u8; 8 + NONCE_LEN + 16];
+    head[0..8].copy_from_slice(&DOM_PRE);
+    head[8..8 + NONCE_LEN].copy_from_slice(nonce);
+    head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+    head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
+
+    let window = head
+        .len()
+        .checked_add(aad.len())
+        .and_then(|t| t.checked_add(msg.len()))
+        .filter(|t| (TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT).contains(t));
+    match window {
+        // The contiguous buffer is a performance choice, so a refusal falls back to the
+        // three-part call instead of aborting. `Vec::with_capacity` would abort on
+        // refusal, on the false assumption that a refusal means the process has no
+        // memory left at all: with a budget just above the caller's own buffers, an unauthenticated
+        // ~2 KiB input reaches this arm and the process dies with SIGABRT (core dump
+        // included), which contradicts the entry points' contract that an allocator
+        // refusal is `Error::AllocationFailed` rather than an abort, and skips every
+        // wipe on the way out. The two shapes hash the same bytes
+        // (`test_both_tag_call_shapes_hash_the_same_bytes`), so a refusal costs speed
+        // for that call and changes nothing else -- and the speed it costs is known:
+        // inside the window the contiguous shape is 1.08-1.87x faster than the
+        // three-part one (an audit measured the pairs), so a refused allocation makes
+        // one call take that much longer rather than failing the request. The arm is bounded by construction:
+        // `total <= TAG_CONCAT_LIMIT` whatever the input length is.
+        Some(total) => {
+            let mut cat = Vec::new();
+            if cat.try_reserve_exact(total).is_ok() {
+                // Cannot reallocate: `total` bytes are already reserved.
+                cat.extend_from_slice(&head);
+                cat.extend_from_slice(aad);
+                cat.extend_from_slice(msg);
+                blake3_keyed_multi(k_in, &[&cat], inner);
+                crate::zeroize_slice(&mut cat);
+            } else {
+                blake3_keyed_multi(k_in, &[&head, aad, msg], inner);
+            }
+        }
+        None => blake3_keyed_multi(k_in, &[&head, aad, msg], inner),
+    }
+}
 
 /// The 520-bit tag, computed in **two levels**.
 ///
@@ -3162,17 +3312,9 @@ const TAG_CONCAT_MIN: usize = 2_048;
 ///   `("ab", "c")` and `("a", "bc")` would hash identically. The two `u64`
 ///   length fields remove that.
 ///
-/// The parts are not always fed incrementally: within
-/// `TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT` they are copied once into one exact-sized
-/// contiguous heap buffer — BLAKE3 only takes its batched SIMD path when a call
-/// starts on a chunk boundary, and the copy wins at mid sizes (the body has the
-/// measurements) — which is `zeroize_slice`d before it is dropped. Outside the
-/// window, and when the allocator refuses, the parts are fed incrementally and no
-/// buffer is allocated for them. The buffer cannot grow (`try_reserve_exact`
-/// reserves the whole total before anything is written), so that one allocation is
-/// all there is, and it is wiped before it is freed; no key material enters it:
-/// nothing in the inner hash's *input* is secret in the key-material sense,
-/// because the key is used as a key, not as data.
+/// The inner hash is the shared [`tag_inner_hash`] (same contiguous-buffer fast path
+/// and allocator-refusal fallback as every revision), so v0.3/v0.4's tag pays the same
+/// mid-size cost as v0.5/v0.6.
 fn derive_tag(
     k_in: &[u8; 32],
     k_out: &[u8; 32],
@@ -3183,80 +3325,8 @@ fn derive_tag(
     #[cfg(test)]
     test_counters::DERIVE_TAG_CALLS.with(|c| c.set(c.get() + 1));
 
-    // Inner hash: fixed-width head (domain, nonce, two lengths), then AAD and M.
-    // The head is public — it holds no key material — so unlike the single-level
-    // revision it needs no wipe.  The digest it produces is key-derived and is
-    // wiped below.
-    let mut head = [0u8; 8 + NONCE_LEN + 16];
-    head[0..8].copy_from_slice(&DOM_PRE);
-    head[8..8 + NONCE_LEN].copy_from_slice(nonce);
-    head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
-    head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
-
     let mut inner = [0u8; 32];
-    // How the bytes are *fed* does not change the hash -- only their order does --
-    // so this is free to pick whichever call shape is faster:
-    //
-    // BLAKE3's incremental API only takes its batched SIMD path (`hash_many`)
-    // when a call starts on a chunk boundary. Feeding it `head`, then `aad`, then
-    // `msg` starts the big call part-way into a chunk, which drops the whole
-    // message onto the one-block-at-a-time path. Measured on x86_64, per message:
-    //
-    //     size     three updates   one contiguous   ratio
-    //     1 KiB         1120 ns          1089 ns     1.0x
-    //     4 KiB         2796 ns          1310 ns     2.1x
-    //    16 KiB         4734 ns          2098 ns     2.3x
-    //    64 KiB        10239 ns          7478 ns     1.4x
-    //     1 MiB       117795 ns        112902 ns     1.0x
-    //
-    // A contiguous buffer costs a copy (about 0.07 ns/byte), so the win is
-    // size-bounded: below one chunk there is nothing to batch, and above
-    // ~64 KiB the copy costs more than the batching saves.  (The table was
-    // measured before the two-level change, when the head was 80 bytes; it is now
-    // 48, which shifts the totals but not the shape of the trade.)
-    //
-    // `checked_add`, not `+`: on a 32-bit target this sum can overflow, because
-    // `check_lengths` cannot fire there (`MAX_MSG_SIZE` = 2^38 > `u32::MAX`, as
-    // `test_length_guard_cannot_fire_on_32_bit` records), so `aad.len() + msg.len()` is
-    // bounded only by the address space. Reaching it needs ~4 GiB of live slices, so it is
-    // not exploitable -- but a *wrapping* sum would pick a branch by accident, and an
-    // `overflow-checks` build would panic on a caller's input. `None` is the honest
-    // answer: "larger than any total this fast path serves".
-    let window = head
-        .len()
-        .checked_add(aad.len())
-        .and_then(|t| t.checked_add(msg.len()))
-        .filter(|t| (TAG_CONCAT_MIN..=TAG_CONCAT_LIMIT).contains(t));
-    match window {
-        // The contiguous buffer is a performance choice, so a refusal falls back to the
-        // three-part call instead of aborting. `Vec::with_capacity` would abort on
-        // refusal, on the false assumption that a refusal means the process has no
-        // memory left at all: with a budget just above the caller's own buffers, an unauthenticated
-        // ~2 KiB input reaches this arm and the process dies with SIGABRT (core dump
-        // included), which contradicts the entry points' contract that an allocator
-        // refusal is `Error::AllocationFailed` rather than an abort, and skips every
-        // wipe on the way out. The two shapes hash the same bytes
-        // (`test_both_tag_call_shapes_hash_the_same_bytes`), so a refusal costs speed
-        // for that call and changes nothing else -- and the speed it costs is known:
-        // inside the window the contiguous shape is 1.08-1.87x faster than the
-        // three-part one (an audit measured the pairs), so a refused allocation makes
-        // one call take that much longer rather than failing the request. The arm is bounded by construction:
-        // `total <= TAG_CONCAT_LIMIT` whatever the input length is.
-        Some(total) => {
-            let mut cat = Vec::new();
-            if cat.try_reserve_exact(total).is_ok() {
-                // Cannot reallocate: `total` bytes are already reserved.
-                cat.extend_from_slice(&head);
-                cat.extend_from_slice(aad);
-                cat.extend_from_slice(msg);
-                blake3_keyed_multi(k_in, &[&cat], &mut inner);
-                crate::zeroize_slice(&mut cat);
-            } else {
-                blake3_keyed_multi(k_in, &[&head, aad, msg], &mut inner);
-            }
-        }
-        None => blake3_keyed_multi(k_in, &[&head, aad, msg], &mut inner),
-    }
+    tag_inner_hash(k_in, nonce, aad, msg, &mut inner);
 
     // Outer hash: `DOM_TAG || X`, one short call under the independent key.
     let mut outer = [0u8; 8 + 32];
@@ -3431,8 +3501,25 @@ fn ct_eq_independent(a: &[u8; TAG_LEN], b: &[u8; TAG_LEN]) -> subtle::Choice {
     let mut acc = 0u64;
     let mut i = 0usize;
     while i + 8 <= TAG_LEN {
-        let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap())
-            ^ u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let x = u64::from_le_bytes([
+            a[i],
+            a[i + 1],
+            a[i + 2],
+            a[i + 3],
+            a[i + 4],
+            a[i + 5],
+            a[i + 6],
+            a[i + 7],
+        ]) ^ u64::from_le_bytes([
+            b[i],
+            b[i + 1],
+            b[i + 2],
+            b[i + 3],
+            b[i + 4],
+            b[i + 5],
+            b[i + 6],
+            b[i + 7],
+        ]);
         // Hide the accumulator from the optimizer after every word. Without this,
         // LLVM is entitled to recognize an OR-fold over independent loads as a
         // short-circuiting comparison and emit an early exit, which would make this
@@ -3474,8 +3561,25 @@ fn ct_eq_independent_slice(a: &[u8], b: &[u8]) -> subtle::Choice {
     let mut acc = (a.len() ^ b.len()) as u64;
     let mut i = 0usize;
     while i + 8 <= n {
-        let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap())
-            ^ u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let x = u64::from_le_bytes([
+            a[i],
+            a[i + 1],
+            a[i + 2],
+            a[i + 3],
+            a[i + 4],
+            a[i + 5],
+            a[i + 6],
+            a[i + 7],
+        ]) ^ u64::from_le_bytes([
+            b[i],
+            b[i + 1],
+            b[i + 2],
+            b[i + 3],
+            b[i + 4],
+            b[i + 5],
+            b[i + 6],
+            b[i + 7],
+        ]);
         acc = core::hint::black_box(acc | x);
         i += 8;
     }
@@ -3775,11 +3879,17 @@ fn chacha20_state_words(key: &[u8; 32], counter: u32, nonce: &[u8; 12], out: &mu
     out[2] = 0x79622d32;
     out[3] = 0x6b206574;
     for i in 0..8 {
-        out[4 + i] = u32::from_le_bytes(key[i * 4..i * 4 + 4].try_into().unwrap());
+        out[4 + i] =
+            u32::from_le_bytes([key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]]);
     }
     out[12] = counter;
     for i in 0..3 {
-        out[13 + i] = u32::from_le_bytes(nonce[i * 4..i * 4 + 4].try_into().unwrap());
+        out[13 + i] = u32::from_le_bytes([
+            nonce[4 * i],
+            nonce[4 * i + 1],
+            nonce[4 * i + 2],
+            nonce[4 * i + 3],
+        ]);
     }
 }
 
@@ -3908,9 +4018,9 @@ mod x86_simd {
             _mm_loadu_si128(key.as_ptr() as *const __m128i),
             _mm_loadu_si128(key.as_ptr().add(16) as *const __m128i),
             _mm_set_epi32(
-                u32::from_le_bytes(nonce[8..12].try_into().unwrap()) as i32,
-                u32::from_le_bytes(nonce[4..8].try_into().unwrap()) as i32,
-                u32::from_le_bytes(nonce[0..4].try_into().unwrap()) as i32,
+                u32::from_le_bytes([nonce[8], nonce[9], nonce[10], nonce[11]]) as i32,
+                u32::from_le_bytes([nonce[4], nonce[5], nonce[6], nonce[7]]) as i32,
+                u32::from_le_bytes([nonce[0], nonce[1], nonce[2], nonce[3]]) as i32,
                 counter as i32,
             ),
         ];
@@ -4480,7 +4590,7 @@ fn chacha20_apply(
         // Same range gate as the x86 blocks: a short message never enters the
         // four-lane loop, so it should not pay for zero-filling and wiping the
         // 256-byte keystream scratch.
-        if n >= 256 {
+        if n - off >= 256 {
             let mut ks = [0u8; 256];
             while off + 256 <= n {
                 // SAFETY: this block is compiled only when the target enables NEON.
@@ -4507,20 +4617,18 @@ fn chacha20_apply(
     // block) and does a lane transpose the scalar path does not need. A small
     // message is latency- and memory-bound, not issue-bound. `block1` avoids both
     // the 4x work and the 256-byte scratch: it writes only the one 64-byte block.
+    let mut ks = [0u8; 64];
     while off + CHACHA20_BLOCK <= n {
-        let mut ks = [0u8; 64];
         chacha20_block_tail(key, ctr, nonce, &mut ks);
         xor_or_copy(input, output, off, &ks);
         ctr = ctr.wrapping_add(1);
         off += CHACHA20_BLOCK;
-        crate::zeroize_array(&mut ks);
     }
     if off < n {
-        let mut ks = [0u8; 64];
         chacha20_block_tail(key, ctr, nonce, &mut ks);
         xor_or_copy(input, output, off, &ks[..n - off]);
-        crate::zeroize_array(&mut ks);
     }
+    crate::zeroize_array(&mut ks);
 }
 
 /// XOR `input` with ChaCha20 keystream, writing result to `output`.
@@ -4630,7 +4738,9 @@ pub mod v04;
 /// 320 bits, so it is dominated by v0.4; it is kept as a tested stepping stone,
 /// not an RFC candidate. Additive; the default v0.6 API is unchanged. See the
 /// module documentation and `SECURITY-ANALYSIS.md` §4.13.
-#[cfg(feature = "v05")]
+/// `kani` also compiles this module so the proof harnesses can pin v0.5's 72-byte
+/// outer tag layout alongside the default v0.6 one; it changes no production boundary.
+#[cfg(any(feature = "v05", kani))]
 pub mod v05;
 
 /// Opt-in v0.6 direct-material variant: v0.5's seed binding in a one-block,
@@ -6148,7 +6258,13 @@ mod tests {
         // The drop must wipe both regions and must not panic: the pointer it hands to
         // `zeroize_raw` is deliberately unaligned (`len` is 16, the base is 16-aligned at
         // best), which is the case the leading-byte loop in that function exists for.
+        let _ = crate::test_counters::take_plaintext_drop_tail_witness();
         drop(plaintext);
+        assert_eq!(
+            crate::test_counters::take_plaintext_drop_tail_witness(),
+            Some((spare, 0u8)),
+            "Plaintext::drop left a nonzero byte in the spare-capacity tail"
+        );
     }
 
     /// A thread sized for [`stack_requirement_bytes`] survives a round trip.
@@ -7541,7 +7657,7 @@ mod tests {
             BREAK_TAG_FOLD,
             BREAK_SLICE_FOLD,
         ] {
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             let err = encrypt(&key, &nonce, aad, &msg)
                 .err()
                 .unwrap_or_else(|| panic!("encrypt accepted a disagreement under mode {mode}"));
@@ -7560,7 +7676,7 @@ mod tests {
             BREAK_SLICE_FOLD,
         ] {
             let mut buf = msg.clone();
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             let err = encrypt_in_place_detached(&key, &nonce, aad, &mut buf)
                 .err()
                 .unwrap_or_else(|| {
@@ -7606,7 +7722,7 @@ mod tests {
             BREAK_TAG_FOLD,
             BREAK_SLICE_FOLD,
         ] {
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             assert!(
                 crate::v03::encrypt(&key, &nonce, aad, &msg).is_err(),
                 "v03::encrypt accepted a disagreement under mode {mode}"
@@ -7642,7 +7758,7 @@ mod tests {
             BREAK_TAG_FOLD,
             BREAK_SLICE_FOLD,
         ] {
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             assert!(
                 crate::v04::encrypt(&key, &nonce, aad, &msg).is_err(),
                 "v04::encrypt accepted a disagreement under mode {mode}"
@@ -7677,7 +7793,7 @@ mod tests {
             BREAK_TAG_FOLD,
             BREAK_SLICE_FOLD,
         ] {
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             assert!(
                 crate::v05::encrypt(&key, &nonce, aad, &msg).is_err(),
                 "v05::encrypt accepted a disagreement under mode {mode}"
@@ -7712,7 +7828,7 @@ mod tests {
             BREAK_TAG_FOLD,
             BREAK_SLICE_FOLD,
         ] {
-            crate::test_fault::set(mode);
+            let _mode_guard = crate::test_fault::guard(mode);
             assert!(
                 crate::v06::encrypt(&key, &nonce, aad, &msg).is_err(),
                 "v06::encrypt accepted a disagreement under mode {mode}"

@@ -116,6 +116,7 @@ name = "xchacha20-blake3-siv"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "getrandom",
  "subtle",
  "zeroize",
 ]

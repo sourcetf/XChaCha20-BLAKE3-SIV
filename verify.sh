@@ -520,6 +520,11 @@ if [ "$KANI_ONLY" -eq 0 ]; then
         t = $0
         sub(/^[[:space:]]*Running /, "", t)
         sub(/[[:space:]]*\(.*$/, "", t)
+        # Cargo prints `tests/foo.rs` on Unix and `tests\foo.rs` on Windows. Treat both
+        # separators as `/` before stripping: otherwise a Windows run leaves
+        # `tests\foo.rs` in the table, every required target reads as missing while the
+        # log shows each binary ran (measured on this tree).
+        gsub(/\\/, "/", t)
         if (t ~ /^tests\//)         { sub(/^tests\//, "", t); sub(/\.rs$/, "", t) }
         else if (t ~ /^unittests /) { t = "lib" }
         target = t
@@ -1320,7 +1325,7 @@ if [ "$RUN_FUZZ" -eq 1 ]; then
     # "no panic, no out-of-bounds, every corruption rejected" assertions apply to it too.
     # Half the budget, because every input does a second full decryption.
     #
-    # `xchacha20-blake3-siv/ultra` is a *dependency* feature; if it were silently dropped
+    # The fuzz crate's `ultra` feature forwards to `xchacha20-blake3-siv/ultra`; if it were silently dropped
     # this would be a second run of the first configuration. Build first and require the
     # witness symbols to be in the binary, so a dropped flag is a failure rather than a
     # duplicate.
@@ -1331,7 +1336,7 @@ if [ "$RUN_FUZZ" -eq 1 ]; then
     # had sixteen witness symbols in it -- the same trap `tools/ctgrind.sh` documents.
     fuzz_bin="$FUZZ_TARGET_DIR/$(rustc +nightly -vV | sed -n 's/^host: //p')/release/roundtrip"
     cargo +nightly fuzz build roundtrip --target-dir "$FUZZ_TARGET_DIR" \
-      --features xchacha20-blake3-siv/ultra
+      --features ultra
     # A missing nm or a build that wrote somewhere unexpected used to reach the same
     # "the ultra feature did not apply" branch as a dropped feature; say which is which.
     command -v nm >/dev/null 2>&1 \
@@ -1344,7 +1349,14 @@ if [ "$RUN_FUZZ" -eq 1 ]; then
       fuzz_half=$((FUZZ_SECONDS / 2))
       [ "$fuzz_half" -ge 1 ] || fuzz_half=1
       cargo +nightly fuzz run roundtrip --target-dir "$FUZZ_TARGET_DIR" \
-        --features xchacha20-blake3-siv/ultra -- -max_total_time="$fuzz_half" -max_len=8192
+        --features ultra -- -max_total_time="$fuzz_half" -max_len=8192
+      # The target always covers root and explicit v0.3; disabling default features
+      # makes the root v0.3, and `v04,v05` forwards the opt-in revisions into the same
+      # per-input pass so their allocating, in-place and bounded entry points are fuzzed.
+      fuzz_rev=$((FUZZ_SECONDS / 2))
+      [ "$fuzz_rev" -ge 1 ] || fuzz_rev=1
+      cargo +nightly fuzz run roundtrip --no-default-features --features v04,v05 \
+        --target-dir "$FUZZ_TARGET_DIR" -- -max_total_time="$fuzz_rev" -max_len=8192
       lock_guard_end "cargo fuzz"
     else
       echo "FAILED: no witness symbols in $fuzz_bin -- the ultra feature did not apply," >&2
@@ -1645,10 +1657,10 @@ if [ "$RUN_KANI" -eq 1 ]; then
     # `set -o pipefail` (top of file) makes a non-zero `cargo kani` fail the pipeline,
     # which the `if !` sees.
     # `-j 2`, not Kani's "one job per core" default: on a 32-core host with a
-    # large symbolic harness, the default run of all 19 harnesses hit Kani
-    # 0.68.0's internal `No exit code?` panic after 11/19; `-j 2` completed
-    # 19/19. The per-shard job counts in `tools/kani_shards.py` are bounded for
-    # the same memory reason. `--output-format=terse` is required by `-j > 1`.
+    # large symbolic harness, the default run of the earlier harness set hit Kani
+    # 0.68.0's internal `No exit code?` panic before completion; `-j 2` completed
+    # the full suite. The per-shard job counts in `tools/kani_shards.py` are bounded
+    # for the same memory reason. `--output-format=terse` is required by `-j > 1`.
     # `cargo kani` is a plugin and takes no `--locked` (measured: "unexpected argument
     # '--locked' found"), so it resolves the graph itself and would rewrite `Cargo.lock` on
     # a tree whose lock is stale -- reporting success for a graph the repository does not

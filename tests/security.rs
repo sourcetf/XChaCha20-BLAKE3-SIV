@@ -3843,12 +3843,16 @@ fn every_documented_wipe_has_a_witness() {
             ],
         },
         Site {
+            label: "tag_inner_hash",
+            marker: "fn tag_inner_hash(",
+            // The inner hash's contiguous-buffer fast path is shared by every revision;
+            // the one allocation there is wiped before it is freed.
+            wipes: &[("zeroize_slice(&mut cat);", 1, &[])],
+        },
+        Site {
             label: "derive_tag",
             marker: "fn derive_tag(",
             wipes: &[
-                // The one allocation in the two-level tag: the concatenated inner-hash
-                // input, wiped before it is freed.
-                ("zeroize_slice(&mut cat);", 1, &[]),
                 // The inner digest is a PRF output under `k_in`; the outer input is that
                 // digest under a domain word.
                 ("zeroize_array(&mut inner);", 1, &[]),
@@ -3927,8 +3931,8 @@ fn every_documented_wipe_has_a_witness() {
     // size of the table, so a deletion has to edit them too and the diff says why.
     assert_eq!(
         sites.len(),
-        13,
-        "the wipe table has {} sites, expected 13: a deleted Site must be a deliberate \
+        14,
+        "the wipe table has {} sites, expected 14: a deleted Site must be a deliberate \
          change to this count",
         sites.len()
     );
@@ -3947,8 +3951,8 @@ fn every_documented_wipe_has_a_witness() {
     // green until this count existed).
     let wipe_calls = full_wipe_calls();
     assert_eq!(
-        wipe_calls, 123,
-        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 123. \
+        wipe_calls, 122,
+        "the non-test source contains {wipe_calls} `crate::zeroize_*` call(s), expected 122. \
          This count is the backstop the per-site table cannot provide: a wipe added in a \
          function the table does not list would otherwise be unwitnessed. Count it, add the \
          site, or record why the new wipe is not listed."
@@ -4252,6 +4256,7 @@ fn every_documented_wipe_has_a_witness() {
         "Page::drop (locked)",
         "LockedKey::drop (locked)",
         "derive_material",
+        "tag_inner_hash",
         "derive_tag",
         "derive_enc",
         "blake3_keyed_multi (keyed seam)",
@@ -5167,6 +5172,7 @@ fn counted_definitions_are_unique() {
     for marker in [
         "fn derive_material(",
         "fn derive_tag(",
+        "fn tag_inner_hash(",
         "fn derive_enc(",
         "fn zeroize_raw(",
         "fn accept_or_reject(",
@@ -5194,9 +5200,9 @@ fn counted_definitions_are_unique() {
 ///
 /// These functions are documented as wiping key-derived state, but no behavioural test
 /// sees a volatile store, and `tools/stack_residue.sh` scans entry points rather than
-/// these frames. Source-shape counts are the guard. `chacha20_apply` has five `ks` wipes
-/// (one per dispatch arm and the scalar tail); a deleted one leaves a keystream block in
-/// the frame.
+/// these frames. Source-shape counts are the guard. `chacha20_apply` has four `ks` wipes
+/// (one per SIMD dispatch arm and one shared scalar-tail wipe); a deleted one leaves a
+/// keystream block in the frame.
 #[test]
 fn primitive_wipe_sites_have_a_witness() {
     for (marker, call, expected) in [
@@ -5216,7 +5222,7 @@ fn primitive_wipe_sites_have_a_witness() {
             1,
         ),
         ("fn hchacha20_into(", "crate::zeroize_array(&mut s);", 1),
-        ("fn chacha20_apply(", "crate::zeroize_array(&mut ks);", 5),
+        ("fn chacha20_apply(", "crate::zeroize_array(&mut ks);", 4),
     ] {
         let (body, _) = body_of(marker);
         assert_eq!(
@@ -5868,8 +5874,11 @@ fn each_wiped_binding_is_declared_once_in_the_block_that_wipes_it() {
 ///    nested block that re-binds the name is refused. Sibling `#[cfg]` blocks bind the same
 ///    name once each, which is why the rule is per chain and not per function.
 /// 4. **A whole copy of a wiped name is itself wiped.** `let stolen = subkey;`,
-///    `subkey.to_vec()` and `Vec::from(subkey)` each leave a second copy in the frame; the
-///    rule that lets the crate's own `let orig = s;` stand is that `orig` is wiped too.
+///    `subkey.to_vec()`, `subkey.into()`, a chained `subkey.iter().copied().collect()`,
+///    `Vec::from(subkey)` and `unsafe { ptr::read(&subkey) }` each leave a second copy in
+///    the frame; the rule that lets the crate's own `let orig = s;` stand is that `orig`
+///    is wiped too. Read-only chains (`subkey.as_slice()`, `subkey.len()`, element reads,
+///    `ct_eq`) are not copies and stay allowed.
 /// 5. **No exit leaves the function between a binding and its wipe.** An `if … { return; }`
 ///    ahead of the wipes makes every path that takes it skip them; the counts still see the
 ///    wipe, because it is still there.
@@ -5923,6 +5932,10 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "hchacha20_into",
         "blake3_keyed_multi",
         "blake3_keyed_xof",
+        // Shared inner-tag derivation: fills the caller's `inner` digest via
+        // `blake3_keyed_multi`, and the caller wipes it afterwards.
+        "tag_inner_hash",
+        "crate::tag_inner_hash",
         "integrity_tag",
         "x86_simd::block1",
         "x86_simd::blocks4",
@@ -6619,9 +6632,23 @@ fn mentions_field(expr: &syn::Expr, text: &str) -> bool {
     m.hit
 }
 
-/// Whether a `let`'s initialiser is a *whole copy* of `name`: a bare path (`let b = a;`), or a
-/// copying method on it (`a.to_vec()`, `a.clone()`, …). Field and element reads
-/// (`a[0]`, `a.len()`) are not copies of the secret and are not counted.
+/// Whether a `let`'s initialiser is a *whole copy* of `name`.
+///
+/// This is deliberately broad because a whole-copy plant can be spelled through many
+/// expression shapes while still keeping a second copy in the frame:
+/// a bare path (`let b = a;`), a copying method (`a.to_vec()`, `a.clone()`, `a.into()`),
+/// a chained iterator copy (`a.iter().copied().collect()`, `a.into_iter().collect()`),
+/// a path-qualified constructor/conversion (`Vec::from(a)`, `Clone::clone(&a)`), a
+/// pointer read (`ptr::read(&a)`, `ptr::read_volatile(a)`), or a compound value
+/// (`(a, 0)`, `[a; 2]`, `Some(a)`). Struct literals are deliberately excluded: the
+/// crate moves fields into self-wiping wrappers (`witness::Output`'s `Drop`), so
+/// treating every struct literal as a leak would false-positive on that pattern.
+/// Field/element reads (`a[0]`, `a.len()`) and
+/// read-only chains (`a.as_slice()`, `a.iter().len()`, `a.ct_eq(b)`) are not whole
+/// copies of the secret and must stay quiet.
+///
+/// The final operation is the ownership copy; the receiver/parent chain is inspected
+/// for the name, not compared against a read-only spelling blocklist.
 fn copies_from_pattern(init: &syn::Expr, name: &str) -> bool {
     fn root_is(expr: &syn::Expr, name: &str) -> bool {
         match expr {
@@ -6631,15 +6658,98 @@ fn copies_from_pattern(init: &syn::Expr, name: &str) -> bool {
         }
     }
 
+    fn mentions_name(expr: &syn::Expr, name: &str) -> bool {
+        struct M<'a> {
+            name: &'a str,
+            hit: bool,
+        }
+        impl<'ast, 'a> syn::visit::Visit<'ast> for M<'a> {
+            fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+                if p.path.segments.iter().any(|s| s.ident == self.name) {
+                    self.hit = true;
+                }
+                syn::visit::visit_expr_path(self, p);
+            }
+        }
+        let mut m = M { name, hit: false };
+        syn::visit::Visit::visit_expr(&mut m, expr);
+        m.hit
+    }
+
+    // A read-only borrow of a place does not copy; a borrow of an owned copy does.
+    fn is_place(expr: &syn::Expr, name: &str) -> bool {
+        match expr {
+            syn::Expr::Path(p) => p.path.get_ident().is_some_and(|i| i == name),
+            syn::Expr::Paren(p) => is_place(&p.expr, name),
+            syn::Expr::Index(i) => is_place(&i.expr, name),
+            syn::Expr::Field(f) => is_place(&f.base, name),
+            _ => false,
+        }
+    }
+
+    fn last_stmt_expr(stmts: &[syn::Stmt]) -> Option<&syn::Expr> {
+        match stmts.last() {
+            Some(syn::Stmt::Expr(e, _)) => Some(e),
+            _ => None,
+        }
+    }
+
+    // Whether an argument passed to a copy-producing constructor carries the whole
+    // binding: `Vec::from(a)`, `Vec::from(&a)`, `Clone::clone(&a)`,
+    // `core::ptr::read(&a)`, `Some(a)`. A field/element read (`Some(a[0])`) is not a
+    // whole copy even though the name appears inside it.
+    fn arg_copies(expr: &syn::Expr, name: &str) -> bool {
+        match expr {
+            syn::Expr::Reference(r) => arg_copies(&r.expr, name),
+            syn::Expr::Path(_) => root_is(expr, name),
+            syn::Expr::Paren(p) => arg_copies(&p.expr, name),
+            syn::Expr::Index(_) | syn::Expr::Field(_) => false,
+            _ => mentions_name(expr, name),
+        }
+    }
+
     match init {
-        syn::Expr::Path(_) | syn::Expr::Paren(_) => root_is(init, name),
+        syn::Expr::Paren(p) => copies_from_pattern(&p.expr, name),
+        syn::Expr::Path(_) => root_is(init, name),
+        syn::Expr::Reference(r) => {
+            if is_place(&r.expr, name) {
+                false
+            } else {
+                copies_from_pattern(&r.expr, name)
+            }
+        }
         syn::Expr::MethodCall(m) => {
-            const COPYING: [&str; 5] = ["to_vec", "to_owned", "clone", "to_array", "to_bytes"];
-            COPYING.contains(&m.method.to_string().as_str()) && root_is(&m.receiver, name)
+            // The final method must be a copy-producing operation; then the receiver
+            // chain may be an iterator/borrow chain rooted in the name.
+            const COPYING: [&str; 9] = [
+                "to_vec",
+                "to_owned",
+                "clone",
+                "to_array",
+                "to_bytes",
+                "into",
+                "collect",
+                "try_into",
+                "to_string",
+            ];
+            COPYING.contains(&m.method.to_string().as_str()) && mentions_name(&m.receiver, name)
         }
         syn::Expr::Call(c) => {
-            // `Vec::from(a)`, `Box::new(a)`, `[u8; N]::from(a)`.
-            const COPYING: [&str; 4] = ["from", "new", "try_from", "into"];
+            // Path-qualified conversions and pointer reads copy/recover the value.
+            const COPYING: [&str; 12] = [
+                "from",
+                "new",
+                "try_from",
+                "into",
+                "collect",
+                "clone",
+                "read",
+                "read_volatile",
+                "take",
+                "replace",
+                "Some",
+                "Ok",
+            ];
             let callee = match &*c.func {
                 syn::Expr::Path(p) => p
                     .path
@@ -6649,9 +6759,163 @@ fn copies_from_pattern(init: &syn::Expr, name: &str) -> bool {
                     .unwrap_or_default(),
                 _ => String::new(),
             };
-            COPYING.contains(&callee.as_str()) && c.args.iter().any(|a| root_is(a, name))
+            COPYING.contains(&callee.as_str()) && c.args.iter().any(|a| arg_copies(a, name))
         }
+        syn::Expr::Block(b) => {
+            last_stmt_expr(&b.block.stmts).is_some_and(|e| copies_from_pattern(e, name))
+        }
+        syn::Expr::Unsafe(u) => {
+            last_stmt_expr(&u.block.stmts).is_some_and(|e| copies_from_pattern(e, name))
+        }
+        syn::Expr::TryBlock(t) => {
+            last_stmt_expr(&t.block.stmts).is_some_and(|e| copies_from_pattern(e, name))
+        }
+        syn::Expr::Tuple(t) => t.elems.iter().any(|e| copies_from_pattern(e, name)),
+        syn::Expr::Array(a) => a.elems.iter().any(|e| copies_from_pattern(e, name)),
+        syn::Expr::Repeat(r) => copies_from_pattern(&r.expr, name),
+        // Field/index reads copy only the field/element, not the whole binding. Struct
+        // literals are not treated as whole-binding copies because the crate moves fields
+        // into self-wiping wrappers (e.g. `witness::Output`'s `Drop`), which are not
+        // leaks.
         _ => false,
+    }
+}
+
+/// The whole-copy rule must notice every measured method-form, chained, qualified and
+/// pointer-read copy shape. These shapes all compile with no warning; the first two were
+/// measured green before the control was added:
+/// `let stolen: Vec<u8> = subkey.into();` and
+/// `let stolen: Vec<u8> = subkey.iter().copied().collect();`.
+#[test]
+fn the_whole_copy_guard_sees_method_form_and_chained_copies() {
+    let wrap = |body: &str| format!("{body}{}mod tests {{ }}", '\n');
+    for (name, body) in [
+        (
+            "method-form `.into()`",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.into(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "iterator chain `.iter().copied().collect()`",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.iter().copied().collect(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "iterator chain `.into_iter().collect()`",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.into_iter().collect(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "path-qualified `Clone::clone(&subkey)`",
+            "fn f() { let subkey = [0u8; 32]; let stolen = Clone::clone(&subkey); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "unsafe `ptr::read(&subkey)`",
+            "fn f() { let subkey = [0u8; 32]; let stolen = unsafe { core::ptr::read(&subkey) }; crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "iterator chain through `.rev().copied().collect()`",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.iter().rev().copied().collect(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "`cloned().collect::<Vec<_>>()` on a chain",
+            "fn f() { let subkey = [0u8; 32]; let stolen = subkey.iter().cloned().collect::<Vec<_>>(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a bare path copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen = subkey; crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a `.to_vec()` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen = subkey.to_vec(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a `Vec::from` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen = Vec::from(subkey); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a generic `let v: Vec<_> = subkey.iter().collect()` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<_> = subkey.iter().collect(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a `subkey.as_slice().to_vec()` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.as_slice().to_vec(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "an unsafe `core::ptr::read(&subkey)` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen: [u8; 32] = unsafe { core::ptr::read(&subkey) }; crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+        (
+            "a `subkey.iter().map(|b| *b).collect::<Vec<_>>()` copy",
+            "fn f() { let subkey = [0u8; 32]; let stolen: Vec<u8> = subkey.iter().map(|b| *b).collect::<Vec<_>>(); crate::zeroize_array(&mut subkey); let _ = stolen; }",
+        ),
+    ] {
+        let file = syn::parse_file(&wrap(body)).expect("synthetic source must parse");
+        let mut found = Vec::new();
+        struct Find<'a>(&'a mut Vec<String>);
+        impl<'ast, 'a> syn::visit::Visit<'ast> for Find<'a> {
+            fn visit_local(&mut self, l: &'ast syn::Local) {
+                if let Some(init) = &l.init {
+                    if copies_from_pattern(&init.expr, "subkey") {
+                        self.0.push("hit".to_string());
+                    }
+                }
+                syn::visit::visit_local(self, l);
+            }
+        }
+        let mut f = Find(&mut found);
+        syn::visit::Visit::visit_file(&mut f, &file);
+        assert!(
+            !found.is_empty(),
+            "the whole-copy guard missed the `{name}` shape: {body}"
+        );
+    }
+
+    // Negative controls: these touch the wiped binding without creating a second copy
+    // (a field/element read, a length, a read-only comparison or a borrow). The rule
+    // must not collapse into "any mention of the name is a copy".
+    for (name, body) in [
+        (
+            "a length read",
+            "fn f() { let subkey = [0u8; 32]; let n = subkey.len(); crate::zeroize_array(&mut subkey); let _ = n; }",
+        ),
+        (
+            "an element read",
+            "fn f() { let subkey = [0u8; 32]; let b = subkey[0]; crate::zeroize_array(&mut subkey); let _ = b; }",
+        ),
+        (
+            "a read-only constant-time comparison",
+            "fn f() { let subkey = [0u8; 32]; let c = subkey.ct_eq(&subkey); crate::zeroize_array(&mut subkey); let _ = c; }",
+        ),
+        (
+            "a borrowed slice",
+            "fn f() { let subkey = [0u8; 32]; let _ = subkey.as_slice(); crate::zeroize_array(&mut subkey); }",
+        ),
+        (
+            "an element read inside a constructor",
+            "fn f() { let subkey = [0u8; 32]; let x = Some(subkey[0]); crate::zeroize_array(&mut subkey); let _ = x; }",
+        ),
+        (
+            "an iterator adapter assigned to a binding",
+            "fn f() { let subkey = [0u8; 32]; let it = subkey.iter().copied(); crate::zeroize_array(&mut subkey); let _ = it; }",
+        ),
+    ] {
+        let file = syn::parse_file(&wrap(body)).expect("synthetic source must parse");
+        let mut found = Vec::new();
+        struct Find<'a>(&'a mut Vec<String>);
+        impl<'ast, 'a> syn::visit::Visit<'ast> for Find<'a> {
+            fn visit_local(&mut self, l: &'ast syn::Local) {
+                if let Some(init) = &l.init {
+                    if copies_from_pattern(&init.expr, "subkey") {
+                        self.0.push("hit".to_string());
+                    }
+                }
+                syn::visit::visit_local(self, l);
+            }
+        }
+        let mut f = Find(&mut found);
+        syn::visit::Visit::visit_file(&mut f, &file);
+        assert!(
+            found.is_empty(),
+            "the whole-copy guard falsely flagged `{name}` as a copy: {body}"
+        );
     }
 }
 

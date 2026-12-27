@@ -62,7 +62,7 @@ use alloc::vec::Vec;
 
 use crate::{
     alloc_zeroed, blake3_keyed_multi, chacha20_apply, chacha20_keystream, check_lengths,
-    derive_enc, Error, Input, Plaintext, DOM_PRE, DOM_TAG, NONCE_LEN, TAG_LEN,
+    derive_enc, Error, Input, Plaintext, DOM_TAG, NONCE_LEN, TAG_LEN,
 };
 
 /// Domain for `k_in = B3(K, DOM_KIN ‖ N)`.
@@ -100,7 +100,7 @@ fn derive_material(
 
 /// The 65-byte tag with `enc_seed` bound into the outer input:
 /// `B3(k_out, DOM_TAG ‖ enc_seed ‖ B3(k_in, DOM_PRE ‖ … ‖ A ‖ M))`.
-fn compute_tag(
+pub(crate) fn compute_tag(
     k_in: &[u8; 32],
     k_out: &[u8; 32],
     enc_seed: &[u8; 32],
@@ -108,14 +108,8 @@ fn compute_tag(
     aad: &[u8],
     msg: &[u8],
 ) -> [u8; TAG_LEN] {
-    let mut head = [0u8; 8 + NONCE_LEN + 16];
-    head[0..8].copy_from_slice(&DOM_PRE);
-    head[8..8 + NONCE_LEN].copy_from_slice(nonce);
-    head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
-    head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
-
     let mut inner = [0u8; 32];
-    blake3_keyed_multi(k_in, &[&head, aad, msg], &mut inner);
+    crate::tag_inner_hash(k_in, nonce, aad, msg, &mut inner);
 
     let mut outer = [0u8; 8 + 32 + 32];
     outer[0..8].copy_from_slice(&DOM_TAG);
@@ -131,6 +125,11 @@ fn compute_tag(
 }
 
 /// Encrypt under v0.5, returning `(ciphertext, tag)`.
+///
+/// **Weaker commitment than the default v0.6:** v0.5's 72-byte outer tag input
+/// spans two BLAKE3 blocks and has a 320-bit effective state (`2^-320` target,
+/// `2^-64` expected), so it is a tested stepping stone, not an RFC candidate and
+/// not recommended for new data.
 ///
 /// The buffer is allocated before any key material exists, for the same reason as
 /// the default `encrypt`: an [`Error::AllocationFailed`] must not return through
@@ -682,7 +681,7 @@ mod tests {
             DOM_KIN,
             DOM_KOUT,
             DOM_SEED,
-            DOM_PRE,
+            crate::DOM_PRE,
             DOM_TAG,
             crate::DOM_ENC,
         ];
