@@ -8,6 +8,18 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Dependency updates and EasyCrypt archive pin
+
+Merged the weekly Dependabot updates: `cc` 1.14.0 -> 1.15.0 in the root and
+`blake3/` locks (#39, #41) and `taiki-e/install-action` 2.91.0 -> 2.91.4 at all
+seven sites (#40). `fuzz/Cargo.lock` is synced to `cc` 1.15.0 as well, so all
+three graphs agree (the same reason the earlier `cc` bump applied all three
+locks together). `formal/easycrypt/ci_check.sh` fetches Why3 1.4.0's official
+release tarball through opam's content-addressed cache, because GitLab's tag
+archive began returning an anti-bot HTML page instead of the tarball; the
+SHA-256 pin verifies the archive, and `autoconf` now runs only when the shipped
+`configure` script is absent.
+
 ### Issue A40/A41 follow-up: whole-copy guard catches method-form and chained copies
 
 The existing `no_wiped_binding_is_rebound_reassigned_or_laundered` guard checked a bare
