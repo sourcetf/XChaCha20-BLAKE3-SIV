@@ -1104,7 +1104,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
         with:
           tool: cargo-audit@0.22.2
       - name: audit the dependency tree
@@ -1123,7 +1123,7 @@ jobs:
         # `subtle/Cargo.lock` carries the fork's own `rand`/`getrandom` dev tree,
         # which is outside the root graph's lock.
         run: cargo audit --deny warnings --file subtle/Cargo.lock
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny check
