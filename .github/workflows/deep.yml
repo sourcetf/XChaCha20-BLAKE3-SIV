@@ -1051,7 +1051,7 @@ jobs:
           # kills the writer with SIGPIPE and fails the pipeline on the binary that was
           # correct.
           cargo +nightly fuzz build roundtrip \
-            --features xchacha20-blake3-siv/ultra --target "$host"
+            --features ultra --target "$host"
           symbols="$(nm -C "fuzz/target/$host/release/roundtrip" | grep -c 'witness::' || true)"
           if [ "${symbols:-0}" -eq 0 ]; then
             echo "FAIL: no witness symbols in the fuzz binary -- the ultra feature did" >&2
@@ -1059,7 +1059,15 @@ jobs:
             exit 1
           fi
           echo "witness symbols in the fuzz binary: $symbols"
-          cargo +nightly fuzz run roundtrip --features xchacha20-blake3-siv/ultra \
+          cargo +nightly fuzz run roundtrip --features ultra \
+            --target "$host" -- \
+            "-workers=$workers" "-jobs=$workers" -max_len=8192 -max_total_time=900 -print_final_stats=1
+          # `--no-default-features --features v04,v05` makes the crate root v0.3 and
+          # compiles the opt-in v0.4/v0.5 revisions into the target. Every input then
+          # exercises the allocating, in-place and both bounded entry points of root
+          # v0.3, explicit v0.3, v0.4 and v0.5; the default run above covers root v0.6
+          # plus explicit v0.3.
+          cargo +nightly fuzz run roundtrip --no-default-features --features v04,v05 \
             --target "$host" -- \
             "-workers=$workers" "-jobs=$workers" -max_len=8192 -max_total_time=900 -print_final_stats=1
 
@@ -1176,12 +1184,13 @@ jobs:
         run: |
           set -euo pipefail
           host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
-          # `--features` here names a *dependency* feature, `xchacha20-blake3-siv/ultra`.
-          # If it were ever silently dropped, this step would be a duplicate of the one
-          # above and nothing would say so -- so build first and require the binary to
-          # actually contain the witness, which exists only under that feature. Same
-          # pattern as `tools/check_kani_cfg.sh`: a check on the artefact, not on the flag.
-          cargo +nightly fuzz build roundtrip --features xchacha20-blake3-siv/ultra \
+          # `--features ultra` is the fuzz crate's feature forwarding to
+          # `xchacha20-blake3-siv/ultra` (via the fuzz crate's `ultra` rider). If it were silently dropped, this step
+          # would be a duplicate of the one above and nothing would say so -- so build
+          # first and require the binary to actually contain the witness, which exists
+          # only under that feature. Same pattern as `tools/check_kani_cfg.sh`: a check
+          # on the artefact, not on the flag.
+          cargo +nightly fuzz build roundtrip --features ultra \
             --target "$host"
           # `grep -c`, not `nm | grep -q`: this shell runs with `-o pipefail`, and `grep -q`
           # exits at the first match, killing the writer with SIGPIPE and failing the
@@ -1193,7 +1202,18 @@ jobs:
             exit 1
           fi
           echo "witness symbols in the fuzz binary: $symbols"
-          cargo +nightly fuzz run roundtrip --features xchacha20-blake3-siv/ultra \
+          cargo +nightly fuzz run roundtrip --features ultra \
+            --target "$host" -- -max_len=8192 -max_total_time=150 -print_final_stats=1
+
+      # The opt-in revisions are `pub mod` APIs too; the default target only calls the
+      # root (v0.6) and explicit v0.3. This run disables default features so the root
+      # is v0.3, and enables v0.4/v0.5 so the target's per-revision pass covers their
+      # allocating, in-place and bounded entry points as well.
+      - name: fuzz v0.3 root and v0.4/v0.5 revisions
+        run: |
+          set -euo pipefail
+          host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
+          cargo +nightly fuzz run roundtrip --no-default-features --features v04,v05 \
             --target "$host" -- -max_len=8192 -max_total_time=150 -print_final_stats=1
 
       # A crashing input is written to fuzz/artifacts; upload it so the failure

@@ -48,10 +48,23 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 
-/// `(dependency name, vendored directory, upstream version label, patch ledger)`.
-const VENDORED_FORKS: [(&str, &str, &str, &str); 2] = [
-    ("blake3", "blake3", "BLAKE3 1.8.7", "blake3/PATCHES.md"),
-    ("subtle", "subtle", "subtle 2.6.1", "subtle/PATCHES.md"),
+/// `(dependency name, vendored directory, upstream version label, expected package
+/// version, patch ledger)`.
+const VENDORED_FORKS: [(&str, &str, &str, &str, &str); 2] = [
+    (
+        "blake3",
+        "blake3",
+        "BLAKE3 1.8.7",
+        "1.8.7",
+        "blake3/PATCHES.md",
+    ),
+    (
+        "subtle",
+        "subtle",
+        "subtle 2.6.1",
+        "2.6.1",
+        "subtle/PATCHES.md",
+    ),
 ];
 
 fn main() {
@@ -73,27 +86,146 @@ fn main() {
     // Each vendored fork's own manifest, checked by existence rather than by a substring
     // of the parent manifest: `cargo package` strips the path dependency and does not ship
     // the directory, so an extracted `.crate` fails here; the git checkout has it and passes.
-    for (_, dir, upstream, _) in VENDORED_FORKS {
-        if !manifest_dir.join(dir).join("Cargo.toml").exists() {
-            panic!(
+    // Also check the fork's package name and version against the version the fork's local
+    // patch ledger is written against: the existence check alone accepted any tree dropped
+    // in its place while the panic text still claimed unpatched BLAKE3 1.8.7 / subtle 2.6.1.
+    for (name, dir, upstream, version, ledger) in VENDORED_FORKS {
+        let fork_manifest = manifest_dir.join(dir).join("Cargo.toml");
+        let text = match std::fs::read_to_string(&fork_manifest) {
+            Ok(text) => text,
+            Err(error) => panic!(
                 "this crate is source-only and requires the vendored `{dir}/` tree; \
-                 `cargo package` would rewrite the path dependency to unpatched crates.io \
-                 {upstream}. Use the git checkout (or a repository archive) instead."
-            );
-        }
+                 reading {} failed ({error}). `cargo package` would rewrite the path \
+                 dependency to unpatched crates.io {upstream}. Use the git checkout (or a \
+                 repository archive) instead.",
+                fork_manifest.display()
+            ),
+        };
+        check_vendored_package(&text, name, upstream, version, ledger);
     }
     // The dependency edges themselves. `cargo package` is caught by the existence check
     // above; this catches a source-tree manifest whose `path` key was dropped, which would
     // compile and resolve crates.io crates while the vendored trees sit unused beside it.
     let manifest = std::fs::read_to_string(manifest_dir.join("Cargo.toml"))
         .expect("the parent manifest must be readable");
-    for (name, dir, upstream, ledger) in VENDORED_FORKS {
+    for (name, dir, upstream, _, ledger) in VENDORED_FORKS {
         check_is_a_path_dependency(&manifest, name, dir, upstream, ledger);
     }
     println!("cargo:rerun-if-changed=Cargo.toml");
+    // Watch `blake3` (the parent directory) rather than `blake3/upstream-sync`: Cargo
+    // reruns a build script unconditionally on every build when a rerun-if-changed path
+    // is absent, while watching the existing parent still fires when the comparison
+    // branch's `upstream-sync/` directory is created or removed. That keeps the
+    // upstream-sync refusal below from silently going stale across a branch switch.
+    // The vendored manifests' own identity is checked above too, so a swapped tree's
+    // changed Cargo.toml must retrigger this script as well.
+    println!("cargo:rerun-if-changed=blake3");
     println!("cargo:rerun-if-changed=blake3/Cargo.toml");
     println!("cargo:rerun-if-changed=subtle/Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The `(name, version)` fields of the `[package]` table in a Cargo manifest.
+///
+/// Uses the same comment/string-aware lexer as the dependency parser, so a commented
+/// `version = "..."` or a version-shaped string in another table cannot satisfy it.
+/// Cargo accepts table headers, dotted keys, quoted keys, inline tables and literal
+/// strings for the same package identity; the legal spellings are all handled here so a
+/// valid manifest is not misread as an unreviewed fork.
+fn package_name_and_version(manifest: &str) -> (Option<String>, Option<String>) {
+    let mut lex = StringLexState::default();
+    let mut in_root = true;
+    let mut in_package = false;
+    let mut name = None;
+    let mut version = None;
+
+    fn assign_package_field(
+        name: &mut Option<String>,
+        version: &mut Option<String>,
+        field: &str,
+        value: &str,
+    ) {
+        match field {
+            "name" => *name = parse_value_string(value),
+            "version" => *version = parse_value_string(value),
+            _ => {}
+        }
+    }
+
+    for raw in manifest.lines() {
+        let Some(sanitized) = sanitize_line(raw, &mut lex) else {
+            continue;
+        };
+        let line = sanitized.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_root = false;
+            in_package = parse_header_inner(line)
+                .and_then(parse_dotted_key)
+                .is_some_and(|segments| segments.len() == 1 && segments[0] == "package");
+            continue;
+        }
+        let Some((key, value)) = split_key_value(line) else {
+            continue;
+        };
+        let Some(segments) = parse_dotted_key(key) else {
+            continue;
+        };
+        let value = value.trim();
+        if !in_package {
+            // Dotted key at the document root (not inside another table):
+            // `package.name = "..."`, `"package".version = "..."`, or
+            // `package = { name = "...", ... }`. A dotted key inside `[dependencies]`
+            // is relative to that table and must not be mistaken for the package
+            // identity.
+            if in_root {
+                if segments.len() == 2 && segments[0] == "package" {
+                    assign_package_field(&mut name, &mut version, &segments[1], value);
+                } else if segments.len() == 1 && segments[0] == "package" && value.starts_with('{')
+                {
+                    for field in inline_table_fields(value) {
+                        if field.key.len() == 1 {
+                            assign_package_field(
+                                &mut name,
+                                &mut version,
+                                &field.key[0],
+                                &field.raw,
+                            );
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        // Inside `[package]`, a dotted key is relative to that table:
+        // `package.name = ...` would mean `package.package.name`, not the field.
+        if segments.len() == 1 {
+            assign_package_field(&mut name, &mut version, &segments[0], value);
+        }
+    }
+    (name, version)
+}
+
+/// Require the vendored fork manifest to be the named package at the expected version.
+fn check_vendored_package(
+    manifest: &str,
+    expected_name: &str,
+    upstream: &str,
+    expected_version: &str,
+    ledger: &str,
+) {
+    let (name, version) = package_name_and_version(manifest);
+    if name.as_deref() != Some(expected_name) || version.as_deref() != Some(expected_version) {
+        panic!(
+            "the vendored fork manifest declares package {:?} version {:?}, expected \
+             `{expected_name}` {expected_version} ({upstream}). The local fixes recorded in \
+             {ledger} are written against that upstream base; a different tree must be \
+             audited and its patch ledger updated before use.",
+            name, version
+        );
+    }
 }
 
 /// Whether a `path` value names the vendored fork.
@@ -985,5 +1117,114 @@ mod tests {
         let err = check("[dependencies]\nsubtle = { note = { path = \"subtle\" } }\n")
             .expect_err("nested path should not count");
         assert!(err.contains("subtle"), "{err}");
+    }
+
+    #[test]
+    fn accepts_matching_vendored_package_identity() {
+        let manifest = "[package]\nname = \"subtle\"\nversion = \"2.6.1\"\n";
+        check_vendored_package(
+            manifest,
+            "subtle",
+            "subtle 2.6.1",
+            "2.6.1",
+            "subtle/PATCHES.md",
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_vendored_version_or_name() {
+        let wrong_version = "[package]\nname = \"subtle\"\nversion = \"2.6.0\"\n";
+        assert!(std::panic::catch_unwind(|| check_vendored_package(
+            wrong_version,
+            "subtle",
+            "subtle 2.6.1",
+            "2.6.1",
+            "subtle/PATCHES.md"
+        ))
+        .is_err());
+        let wrong_name = "[package]\nname = \"other\"\nversion = \"2.6.1\"\n";
+        assert!(std::panic::catch_unwind(|| check_vendored_package(
+            wrong_name,
+            "subtle",
+            "subtle 2.6.1",
+            "2.6.1",
+            "subtle/PATCHES.md"
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_dotted_and_quoted_package_keys() {
+        // Cargo accepts all of these legal TOML spellings for the package identity.
+        for manifest in [
+            "package.name = \"blake3\"
+package.version = \"1.8.7\"
+",
+            "[package]
+\"name\" = \"blake3\"
+\"version\" = \"1.8.7\"
+",
+            "\"package\".name = \"blake3\"
+\"package\".version = \"1.8.7\"
+",
+            "[package]
+name = 'blake3'
+version = '1.8.7'
+",
+            "package = { name = \"blake3\", version = \"1.8.7\" }
+",
+        ] {
+            assert_eq!(
+                package_name_and_version(manifest),
+                (Some("blake3".to_string()), Some("1.8.7".to_string())),
+                "manifest was {manifest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn package_identity_ignores_package_prefix_inside_package_table() {
+        // `[package] package.name = ...` is a nested table key, not package.name; Cargo
+        // would still read the real `name = "other"`, so treating the dotted key as
+        // identity would let a mismatched tree pass this check.
+        let manifest = "[package]
+name = \"other\"
+version = \"0.0.0\"
+package.name = \"blake3\"
+package.version = \"1.8.7\"
+";
+        assert_eq!(
+            package_name_and_version(manifest),
+            (Some("other".to_string()), Some("0.0.0".to_string()))
+        );
+    }
+
+    #[test]
+    fn package_identity_ignores_dotted_keys_in_other_tables() {
+        let manifest = "[dependencies]
+package.name = \"not-the-fork\"
+package.version = \"0.0.0\"
+[package]
+name = \"blake3\"
+version = \"1.8.7\"
+";
+        assert_eq!(
+            package_name_and_version(manifest),
+            (Some("blake3".to_string()), Some("1.8.7".to_string()))
+        );
+        let manifest = "[dependencies]
+package.name = \"not-the-fork\"
+package.version = \"0.0.0\"
+";
+        assert_eq!(package_name_and_version(manifest), (None, None));
+    }
+
+    #[test]
+    fn package_version_ignores_comments_and_other_tables() {
+        let manifest = "[dependencies]\nversion = \"9.9.9\"\n[package]\nname = \"blake3\"\n# version = \"0.0.0\"\nversion = \"1.8.7\"\n";
+        assert_eq!(
+            package_name_and_version(manifest),
+            (Some("blake3".to_string()), Some("1.8.7".to_string()))
+        );
     }
 }

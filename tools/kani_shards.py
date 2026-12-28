@@ -79,10 +79,11 @@ SHARDS = [
     # measured on the audit host. Its own sequential shard keeps it parallel with the
     # others instead of stretching the tag shard; see the harness's doc comment.
     ("witness-anchor", ["tag_matches_the_independent_witness"], 1),
-    # The four concrete tag comparisons, one per empty/non-empty AAD/message shape.
-    # Their prefix must be tested before the broad `tag_` entry below. One harness per
-    # shape rather than one four-shape harness: CBMC took ~17 minutes on the merged
-    # version, while each single shape is a few minutes and four fit in one wave.
+    # The concrete tag comparisons: four per empty/non-empty AAD/message shape plus the
+    # v0.5 72-byte and v0.6 one-block seed-bound outer-layout harnesses. Their prefix must
+    # be tested before the broad `tag_` entry below. One harness per shape rather than one
+    # merged harness: CBMC took ~17 minutes on the merged version, while each single shape
+    # is a few minutes and the six fit in one shard at two jobs at a time.
     # `jobs=2`, not 4: with four CBMC processes Kani 0.68.0 exited with an internal
     # "No exit code?" panic on the audit host after the first harness; two at a time
     # is the same setting the other shards use and completes reliably.

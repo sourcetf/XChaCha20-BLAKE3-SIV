@@ -667,21 +667,21 @@ fn the_three_blake3_input_spaces_are_disjoint() {
     // Writing the prefix is not *hashing* it: the inner hash is fed `head` either as
     // one part of the three-part call or through the contiguous buffer, and the outer
     // hash is fed `outer`. A mutant that dropped one of those -- measured with
-    // `blake3_keyed_multi(k_in, &[&cat], &mut inner)` rewritten to `&[aad, msg]`, which
+    // `blake3_keyed_multi(k_in, &[&cat], inner)` rewritten to `&[aad, msg]`, which
     // removes the prefix, the nonce and both length fields from every mid-sized
     // message's tag input -- left every assertion above, and the whole census, green.
     // These four lines are the consumption half of S1; a new call shape has to be
     // written down here before the lemma is complete again.
     for (site, expected, what) in [
         (
-            "blake3_keyed_multi(k_in, &[&head, aad, msg], &mut inner)",
+            "blake3_keyed_multi(k_in, &[&head, aad, msg], inner)",
             2,
             "the three-part inner hash must absorb `head`, the domain-prefixed buffer \
              (once per call shape: the fallback and the `None` arm, whose lines end in \
              `;` and `,` respectively, which is why the pin stops before the `,`)",
         ),
         (
-            "blake3_keyed_multi(k_in, &[&cat], &mut inner)",
+            "blake3_keyed_multi(k_in, &[&cat], inner)",
             1,
             "the contiguous inner hash must absorb `cat`, the domain-prefixed copy",
         ),
@@ -761,7 +761,7 @@ fn the_derivation_nonce_does_not_use_xchacha20s_nul_padding() {
     // (which would evaluate ChaCha20 at the same domain point XChaCha20-Poly1305 uses)
     // and for a stale second half, while its four other assertions stayed green.
     assert!(
-        body.contains("let mut subkey = [0u8; 32];\n    hchacha20_into(key, &nonce[0..16].try_into().unwrap(), &mut subkey);"),
+        body.contains("let mut nonce16 = [0u8; 16];\n    nonce16.copy_from_slice(&nonce[..16]);\n    hchacha20_into(key, &nonce16, &mut subkey);"),
         "the subkey must come from `HChaCha20(key, nonce[0..16])` -- that input slice is \
          what the different-ChaCha20-domain-point argument is about"
     );
@@ -827,10 +827,11 @@ fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
         .next()
         .expect("v05.rs must have a source half");
 
-    // Three material calls + the tag's inner/outer pair; the keystream and the
+    // Three material calls + the outer tag hash; the inner tag hash is the shared
+    // `crate::tag_inner_hash` pinned by the lib.rs S1 census. The keystream and the
     // in-place apply pair are separate primitive uses.
     for (name, want) in [
-        ("blake3_keyed_multi(", 5usize),
+        ("blake3_keyed_multi(", 4usize),
         ("chacha20_keystream(", 2usize),
         ("chacha20_apply(", 2usize),
     ] {
@@ -847,6 +848,12 @@ fn the_v05_primitive_uses_are_the_ones_the_analysis_covers() {
             "the {d} domain must reach the keyed-BLAKE3 input"
         );
     }
+    assert_eq!(
+        body.matches("crate::tag_inner_hash(k_in, nonce, aad, msg, &mut inner);")
+            .count(),
+        1,
+        "v0.5's inner tag hash must go through the shared `tag_inner_hash`"
+    );
     assert!(
         body.contains("enc_seed") && body.contains("outer[8..8 + 32].copy_from_slice(enc_seed)"),
         "v0.5's outer tag input must bind enc_seed"
@@ -864,10 +871,11 @@ fn the_v06_primitive_uses_are_the_ones_the_analysis_covers() {
         .next()
         .expect("v06.rs must have a source half");
 
-    // Same primitive inventory as v0.5: three material calls + the tag's
-    // inner/outer pair (q_c+4 in the tag hybrid), and the keystream/apply pair.
+    // Same primitive inventory as v0.5: three material calls + the outer tag hash
+    // (q_c+4 in the tag hybrid; the inner hash is the shared `crate::tag_inner_hash`
+    // pinned by the lib.rs S1 census), and the keystream/apply pair.
     for (name, want) in [
-        ("blake3_keyed_multi(", 5usize),
+        ("blake3_keyed_multi(", 4usize),
         ("chacha20_keystream(", 2usize),
         ("chacha20_apply(", 2usize),
     ] {
@@ -884,6 +892,12 @@ fn the_v06_primitive_uses_are_the_ones_the_analysis_covers() {
             "the {d} domain must reach the keyed-BLAKE3 input"
         );
     }
+    assert_eq!(
+        body.matches("crate::tag_inner_hash(k_in, nonce, aad, msg, &mut inner);")
+            .count(),
+        1,
+        "v0.6's inner tag hash must go through the shared `tag_inner_hash`"
+    );
     assert!(
         body.contains("outer[8..8 + 24].copy_from_slice(&enc_seed[..24])"),
         "v0.6's one-block outer tag input must bind exactly enc_seed[0..24]"

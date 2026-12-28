@@ -13,6 +13,18 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 
+# Fuzz-build feature selectors. The default set matches the crate's shipped default
+# (`hardened` + `v06`); `v04`/`v05` compile the opt-in revisions into the target's
+# additional API checks, and `ultra` adds the witness. `--no-default-features` turns the
+# crate root into v0.3, which the target always checks explicitly as well.
+[features]
+default = ["hardened", "v06"]
+hardened = ["xchacha20-blake3-siv/hardened"]
+v06 = ["xchacha20-blake3-siv/v06"]
+v04 = ["xchacha20-blake3-siv/v04"]
+v05 = ["xchacha20-blake3-siv/v05"]
+ultra = ["xchacha20-blake3-siv/ultra"]
+
 # There is no libFuzzer option key in this manifest: cargo-fuzz 0.13 has no
 # `[fuzz]`/`max_len` table (checked against its source), so `-max_len=8192` and the
 # other libFuzzer flags are passed on the command line -- the CI fuzz runs in
@@ -22,6 +34,7 @@ libfuzzer-sys = "0.4"
 [dependencies.xchacha20-blake3-siv]
 version = "0.1.0"
 path = ".."
+default-features = false
 
 # The parent uses the maintained BLAKE3 and subtle forks under `../blake3` and
 # `../subtle` as direct path dependencies. No `[patch]` is needed here: those

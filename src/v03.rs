@@ -23,7 +23,7 @@ use crate::{
 // The witness module is imported under its bare name so the call sites read the same way
 // they did in the crate root (`witness::decrypt(...)`), which is what
 // `decision_scope`'s binding-shape guard looks for.
-#[cfg(any(feature = "ultra", kani))]
+#[cfg(feature = "ultra")]
 use crate::witness;
 
 // Each of these is used only where its own `cfg` compiles the code that calls it, so the
@@ -238,7 +238,7 @@ pub fn encrypt(
 /// # Allocation
 ///
 /// The message buffer is not allocated here, but this entry point is not
-/// allocation-free: `derive_tag`'s contiguous fast path may allocate one bounded
+/// allocation-free: `tag_inner_hash`'s contiguous fast path may allocate one bounded
 /// temporary (the inner-hash input, 2 KiB..=64 KiB) when the 48-byte head plus the
 /// AAD and message lands in that window. A refused allocation falls back to the
 /// three-part hash, so it changes performance rather than the result.
@@ -357,7 +357,7 @@ pub fn encrypt_in_place_detached(
 ///
 /// **This allocates a plaintext buffer as large as `ciphertext`** — a second one under
 /// `ultra`, for the independent witness's plaintext. When
-/// `48 + len(aad) + len(ciphertext)` falls in 2 KiB..=64 KiB, `derive_tag` also allocates
+/// `48 + len(aad) + len(ciphertext)` falls in 2 KiB..=64 KiB, `tag_inner_hash` also allocates
 /// a bounded concatenation buffer, so the peak is `3·len(M) + len(A) + 48` (the
 /// ciphertext, the plaintext, and that buffer; `4·len(M) + len(A) + 48` under `ultra`,
 /// which adds a second plaintext-sized buffer) in that window. Bound untrusted input
@@ -587,7 +587,7 @@ pub fn decrypt(
 /// an over-long AAD is refused only by the format limit ([`crate::MAX_MSG_SIZE`]), so a
 /// service that reads the AAD off the wire has to cap it separately — `max_len`
 /// bounds the ciphertext/plaintext-sized buffers, not the total allocation or work.
-/// `derive_tag` may still allocate up to 64 KiB from `aad + ciphertext`, and hashing
+/// `tag_inner_hash` may still allocate up to 64 KiB from `aad + ciphertext`, and hashing
 /// the AAD is not bounded by `max_len`, so cap the AAD separately as well.
 ///
 /// ```
@@ -694,7 +694,7 @@ pub fn decrypt_bounded_with_aad(
 /// The plaintext buffer is the caller's, but this is not allocation-free: under
 /// `ultra` the independent witness needs two buffers of its own, allocated
 /// fallibly, so the call can return [`Error::AllocationFailed`] — and on that
-/// path the buffer is zeroized, as promised above. `derive_tag`'s concatenated
+/// path the buffer is zeroized, as promised above. `tag_inner_hash`'s concatenated
 /// fast path makes one bounded allocation too, but a refusal there degrades to
 /// the three-part hash rather than failing or aborting.
 pub fn decrypt_in_place_detached(

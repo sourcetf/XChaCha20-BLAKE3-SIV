@@ -102,6 +102,10 @@ fn derive_material(
 
 /// Encrypt under v0.4, returning `(ciphertext, tag)`.
 ///
+/// **Weaker commitment than the default v0.6:** v0.4's outer tag is
+/// `DOM_TAG ‖ X` and does not bind `enc_seed`, so it has the empty-message
+/// `(k_in, k_out)` route and is not recommended for new data.
+///
 /// The buffer is allocated before any key material exists, for the same reason as
 /// the default `encrypt`: an [`Error::AllocationFailed`] must not return through
 /// live secrets.

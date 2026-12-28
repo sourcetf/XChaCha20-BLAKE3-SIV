@@ -45,7 +45,7 @@
 //!    error rather than a genuine counterexample. Harnesses therefore compare
 //!    scalars or short fields instead of whole slices.
 //!
-//! Sixteen of the nineteen harnesses carry an explicit `#[kani::unwind]`; the other
+//! Eighteen of the twenty-one harnesses carry an explicit `#[kani::unwind]`; the other
 //! three contain no loops.  The bounds are deliberately generous, and the
 //! unwinding assertions they turn on are what make a bound that is ever too low
 //! fail the harness rather than silently truncate the loop it guards.
@@ -139,14 +139,15 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 /// the first aligned byte and left the prefix intact — is
 /// `zeroize_slice_clears_unaligned_window` below, which sweeps all eight offsets.
 ///
-/// `unwind(40)` is sized against the `len` bound above: `len <= 25` is at most three
-/// 8-byte chunk stores (24 bytes) plus a 1-byte tail, so the chunk loop, the tail store
-/// loop and the verification loop each unroll far fewer than 40 times on a 64-bit target.
-/// The relationship is not decorative — if the `% 26` above is ever raised without raising
-/// this, CBMC's unwinding assertions report the truncated unrolling as a *failure* rather
-/// than letting the proof go through on a partial loop, so the two numbers cannot silently
-/// drift apart in the unsafe direction. (Raising `unwind` needs no corresponding change:
-/// the extra bound is simply unused.)
+/// `unwind(40)` is sized against the `len` bound above: `zeroize_raw` aligns in 16-byte
+/// steps (`AlignedZero([u8; 16])`), so a worst-case `len <= 25` prefix alignment includes
+/// up to 15 leading bytes, at most one 16-byte chunk store, up to 10 tail bytes, and a
+/// verification loop of 25 iterations -- all below 40. The relationship is not decorative
+/// — if the `% 26` above is ever raised without raising this, CBMC's unwinding assertions
+/// report the truncated unrolling as a *failure* rather than letting the proof go through
+/// on a partial loop, so the two numbers cannot silently drift apart in the unsafe
+/// direction. (Raising `unwind` needs no corresponding change: the extra bound is simply
+/// unused.)
 #[kani::proof]
 #[kani::unwind(40)]
 fn zeroize_slice_clears_all_bytes() {
@@ -166,19 +167,29 @@ fn zeroize_slice_clears_all_bytes() {
 /// `zeroize_array` must clear every byte of every production array type.
 ///
 /// The functional harnesses stub `zeroize_array` out so a proof does not pay for volatile
-/// stores it never reads. This harness supplies the proof of the wrapper itself, but only
-/// over the concrete lengths it constructs: `[u8; 12]` (`enc_nonce`), `[u8; 32]` (`Key`),
-/// `[u8; 44]` (`derive_enc`'s material), `[u8; 65]` (`TAG_LEN`) and `[u32; 16]` (the
-/// ChaCha20 state). CBMC proves per concrete instantiation, so the crate's other
-/// instantiations are **not** covered here: `[u8; 40]` (`derive_tag`'s outer, five `usize`
-/// chunks), `[u8; 73]` (`derive_enc`'s input, nine chunks plus a byte) and `[u8; 64]`
-/// (`derive_material`'s `block0`/`block1`, and `chacha20_apply`'s scalar-tail `ks`). A
-/// proof over `[u8; 32]` alone would not say anything about the 44/65-byte tail stores.
+/// stores it never reads. This harness supplies the proof of the wrapper itself over every
+/// concrete **byte** shape production instantiates: `[u8; 8]` (locked integrity tags),
+/// `[u8; 12]` (`enc_nonce`), `[u8; 32]` (`Key` and derived keys), `[u8; 40]`
+/// (`derive_tag`'s outer, two 16-byte chunks plus an 8-byte tail), `[u8; 44]`
+/// (`derive_enc`'s material), `[u8; 64]` (`derive_material`'s `block0`/`block1`,
+/// `derive_enc`'s `input` is 73, and `chacha20_apply`'s scalar-tail `ks`), `[u8; 65]`
+/// (`TAG_LEN`), `[u8; 73]` (`derive_enc`'s input, four chunks plus leading/trailing
+/// bytes), plus `[u32; 16]` (the ChaCha20 state). The `[[u32; 4]; 16]` NEON transpose
+/// scratch and `[u32; 4]` counter array are covered by the same generic `ZeroizePlain`
+/// implementation but are not proved here: CBMC proves per concrete instantiation, so
+/// they are named explicitly rather than silently claimed. A future array shape is still
+/// not covered automatically until added here and noted in the source-shape census.
 /// It does not and cannot prove that a call site is present -- `tests/security.rs`'s exact
 /// source-shape counts are the device for that.
 #[kani::proof]
 #[kani::unwind(80)]
 fn zeroize_array_clears_all_bytes() {
+    let mut a8: [u8; 8] = kani::any();
+    crate::zeroize_array(&mut a8);
+    for b in a8.iter() {
+        assert_eq!(*b, 0u8);
+    }
+
     let mut a12: [u8; 12] = kani::any();
     crate::zeroize_array(&mut a12);
     for b in a12.iter() {
@@ -191,15 +202,33 @@ fn zeroize_array_clears_all_bytes() {
         assert_eq!(*b, 0u8);
     }
 
+    let mut a40: [u8; 40] = kani::any();
+    crate::zeroize_array(&mut a40);
+    for b in a40.iter() {
+        assert_eq!(*b, 0u8);
+    }
+
     let mut a44: [u8; 44] = kani::any();
     crate::zeroize_array(&mut a44);
     for b in a44.iter() {
         assert_eq!(*b, 0u8);
     }
 
+    let mut a64: [u8; 64] = kani::any();
+    crate::zeroize_array(&mut a64);
+    for b in a64.iter() {
+        assert_eq!(*b, 0u8);
+    }
+
     let mut a65: [u8; 65] = kani::any();
     crate::zeroize_array(&mut a65);
     for b in a65.iter() {
+        assert_eq!(*b, 0u8);
+    }
+
+    let mut a73: [u8; 73] = kani::any();
+    crate::zeroize_array(&mut a73);
+    for b in a73.iter() {
         assert_eq!(*b, 0u8);
     }
 
@@ -220,15 +249,15 @@ fn zeroize_array_clears_all_bytes() {
 /// backing keeps every loop under the `unwind(24)` bound.  With a 32-byte
 /// backing the suffix loop could run 32 times and CBMC reported a *spurious*
 /// "unwinding assertion loop 2" failure rather than a counterexample.  Nothing
-/// is lost by shrinking it: `off` still sweeps all eight misalignments and `len`
-/// still reaches 15, so a window with `off > 0` exercises the byte-prefix path
-/// and (when `len + off >= 16`) at least one full `usize` chunk write --
-/// `zeroize_raw` skips the `8 - off` bytes before the next alignment boundary, so
-/// the condition is on the aligned length, not on `len` alone (with `off = 1` a
-/// 9-byte window is one byte short of a chunk). `len` is at
-/// most 15 here, so at most **one** chunk store fits; the longer multi-chunk
-/// iteration is covered by `zeroize_slice_clears_all_bytes` (lengths 0..=25) and by
-/// the 24-byte windows of `test_zeroize_covers_unaligned_prefix` in `lib.rs`, not here.
+/// is lost by shrinking it: `off` still sweeps eight offset values (0..=7) relative to
+/// the backing start, and `len` reaches 15, so windows with a nonzero prefix exercise
+/// `zeroize_raw`'s leading-byte loop to the next 16-byte alignment (`ALIGNED_ZERO` is a
+/// 16-byte `AlignedZero`, so the previous note's `8 - off` / 9-byte chunk threshold was
+/// stale). A full 16-byte aligned chunk needs an aligned span of 16 bytes, which this
+/// 16-byte backing only reaches for aligned offsets; `zeroize_slice_clears_all_bytes`
+/// covers lengths up to 25 (one 16-byte chunk plus edges), and
+/// `test_zeroize_covers_unaligned_prefix` in `lib.rs` sweeps 24-byte windows over all
+/// offsets.
 #[kani::proof]
 #[kani::unwind(24)]
 fn zeroize_slice_clears_unaligned_window() {
@@ -272,9 +301,11 @@ fn zeroize_slice_clears_unaligned_window() {
 // (the figure `tools/kani_shards.py` records for the same shard) — so none of those is
 // exact for another host. The original thirteen-harness shard set ran in ~875 s with
 // the slowest single harness at ~460 s (an audit measured the suite). The suite is now
-// nineteen harnesses: the four concrete tag comparisons are one shape each in their
+// twenty-one harnesses: the four concrete tag comparisons are one shape each in their
 // own `tag-concrete` shard (a single four-shape harness measured ~17 minutes under
-// CBMC), the concrete `derive_enc` comparison took 46 s on the audit host, and the
+// CBMC), the concrete v0.5/v0.6 outer-layout comparisons share that shard (six
+// `tag-concrete` harnesses total), the concrete `derive_enc` comparison took 46 s on
+// the audit host, and the
 // witness anchor took 3:44 in its own `witness-anchor` shard. The
 // *design* is unchanged — the permutation and the wipe are still stubbed where the
 // property does not need them, because symbolic-key harnesses over the real rounds
@@ -320,14 +351,11 @@ fn stub_chacha20_block_into(key: &[u8; 32], counter: u32, nonce: &[u8; 12], out:
 ///
 /// Zeroization is *not* left unverified: `zeroize_slice_clears_all_bytes`,
 /// `zeroize_array_clears_all_bytes` and `zeroize_slice_clears_unaligned_window` below
-/// exercise the real implementation directly. The array harness covers exactly five
-/// concrete lengths (`[u8; 12]`, `[u8; 32]`, `[u8; 44]`, `[u8; 65]`, `[u32; 16]`). CBMC
-/// proves per concrete instantiation, so the crate's other instantiations are **not**
-/// covered by it: `[u8; 40]` (`derive_tag`'s outer, five `usize` chunks), `[u8; 73]`
-/// (`derive_enc`'s input, nine chunks plus a byte -- the shape no harness reaches) and
-/// `[u8; 64]` (`derive_material`'s `block0`/`block1`, and `chacha20_apply`'s scalar-tail
-/// `ks`). The slice harness covers lengths 0..=25, including
-/// multi-chunk and tail stores. What none of them prove is that a *call site* is present -- `tests/security.rs`'s
+/// exercise the real implementation directly. The array harness covers every concrete
+/// production shape (`[u8; 8]`, `[u8; 12]`, `[u8; 32]`, `[u8; 40]`, `[u8; 44]`,
+/// `[u8; 64]`, `[u8; 65]`, `[u8; 73]`, `[u32; 16]`); CBMC proves per concrete
+/// instantiation. The slice harness covers lengths 0..=25, including multi-chunk and
+/// tail stores. What none of them prove is that a *call site* is present -- `tests/security.rs`'s
 /// exact source-shape counts are the device for that.
 fn noop_zeroize_array<T>(_value: &mut T) {}
 
@@ -668,12 +696,20 @@ fn max_msg_size_boundary_matches_counter_capacity() {
 //     against that harness, which was added later than the paragraph.
 
 /// Fixed width of the inner hash's head: domain word, nonce, and the two
-/// little-endian lengths.  Must match `derive_tag`.
+/// little-endian lengths.  Must match `tag_inner_hash`.
 const HEAD_LEN: usize = 8 + NONCE_LEN + 16;
 
-/// Width of the outer hash's input: `DOM_TAG || X`, the 32-byte inner digest.
+/// Width of the v0.3/v0.4 outer hash input: `DOM_TAG || X`, the 32-byte inner digest.
 /// Must match `derive_tag`.
 const OUTER_LEN: usize = 8 + 32;
+
+/// Width of the v0.5 outer hash input: `DOM_TAG || enc_seed || X` (two BLAKE3 blocks).
+/// Must match `v05::compute_tag`.
+const V05_OUTER_LEN: usize = 8 + 32 + 32;
+
+/// Width of the v0.6 one-block outer hash input: `DOM_TAG || enc_seed[0..24] || X`.
+/// Must match `v06::compute_tag`.
+const V06_OUTER_LEN: usize = 8 + 24 + 32;
 
 /// The two length fields at their fixed offsets in that head.
 ///
@@ -821,9 +857,15 @@ fn model_blake3_keyed_multi(key: &[u8; 32], parts: &[&[u8]], out: &mut [u8]) {
             assert!(parts[0].len() == 8 + TAG_LEN);
             assert!(out.len() == 44);
         } else if parts[0][0..8] == DOM_TAG[..] {
-            // The outer tag hash: `DOM_TAG || X`, exactly the 32-byte inner
-            // digest and nothing else, so a truncated digest cannot reach the tag.
-            assert!(parts[0].len() == OUTER_LEN);
+            // The outer tag hash.  v0.3/v0.4 use `DOM_TAG || X` (40 bytes, no seed
+            // binding); v0.6 binds `enc_seed[0..24]` in one 64-byte block; v0.5 binds
+            // the full `enc_seed` in a 72-byte two-block input.  Any other width is a
+            // layout bug this branch rejects.
+            assert!(
+                parts[0].len() == OUTER_LEN
+                    || parts[0].len() == V06_OUTER_LEN
+                    || parts[0].len() == V05_OUTER_LEN
+            );
             // ...and the caller must want the whole tag: `&mut tag[..40]` used to
             // satisfy every assertion in this file.
             assert!(out.len() == TAG_LEN);
@@ -1016,7 +1058,7 @@ fn tag_is_keyed_hash_of_the_whole_context() {
     assert!(MODEL_BLAKE3_CALLS.load(Ordering::Relaxed) >= 8);
 }
 
-/// Shared body for the four concrete tag-comparison harnesses below.
+/// Shared body for the four concrete `derive_tag` comparison harnesses below.
 ///
 /// Why concrete inputs at all, rather than a block in the symbolic harness: with
 /// symbolic keys the model folds whatever key it is handed, so nothing in the proof says
@@ -1029,10 +1071,11 @@ fn tag_is_keyed_hash_of_the_whole_context() {
 /// Why four separate harnesses: one harness that walked four shapes in a loop cost
 /// ~17 minutes under CBMC (measured: the `for` over differently-sized slices merged the
 /// shapes into one symbolic-length slice), while each single-shape harness is a few
-/// minutes and the `tag-concrete` shard runs four at once. The four shapes are all
-/// combinations of empty/non-empty AAD and message; a specialization conditioned on an
-/// empty field is invisible to the symbolic shapes, which exercise the call shape but
-/// do not inspect the tag value.
+/// minutes and the `tag-concrete` shard runs its harnesses in pairs. The four shapes are
+/// all combinations of empty/non-empty AAD and message; a specialization conditioned on
+/// an empty field is invisible to the symbolic shapes, which exercise the call shape but
+/// do not inspect the tag value. Two further concrete harnesses in the same shard pin
+/// v0.5's 72-byte and v0.6's one-block 64-byte seed-bound outer layouts.
 ///
 /// The nonce is deliberately **non-uniform**: with `[0x33; NONCE_LEN]`, a regression
 /// that used `nonce[0]` for every byte of the head would produce exactly the same tag
@@ -1080,7 +1123,8 @@ macro_rules! assert_tag_matches_model {
 /// The tag matches the model byte for byte with a non-empty AAD and message.
 ///
 /// What these harnesses do not generalise: the nonce is one fixed value (the symbolic
-/// shapes and the in-crate KATs cover variation), and these are four fixed inputs. They
+/// shapes and the in-crate KATs cover variation), and these are four fixed inputs (plus
+/// the two seed-bound revision harnesses below). They
 /// are structural regression checks — the tag must be the model evaluated on the
 /// documented construction — not a statement about every input.
 #[kani::proof]
@@ -1128,6 +1172,94 @@ fn tag_matches_the_model_with_empty_message() {
 #[kani::unwind(130)]
 fn tag_matches_the_model_with_empty_aad_and_message() {
     assert_tag_matches_model!(&[0x11u8; 32], &[0x22u8; 32], &TAG_TEST_NONCE, b"", b"");
+}
+
+/// Distinct seed bytes for the v0.5/v0.6 concrete outer-layout harnesses.
+const TAG_TEST_SEED: [u8; 32] = [
+    0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f,
+    0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f,
+];
+
+/// Reconstruct the documented inner head and evaluate the model over `aad || msg`.
+macro_rules! model_inner {
+    ($k_in:expr, $nonce:expr, $aad:expr, $msg:expr) => {{
+        let k_in: &[u8; 32] = $k_in;
+        let nonce: &[u8; NONCE_LEN] = $nonce;
+        let aad: &[u8] = $aad;
+        let msg: &[u8] = $msg;
+        let mut head = [0u8; HEAD_LEN];
+        head[..8].copy_from_slice(&DOM_PRE);
+        head[8..8 + NONCE_LEN].copy_from_slice(nonce);
+        head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+        head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());
+        let mut x = [0u8; 32];
+        model_blake3_keyed_multi(k_in, &[&head, aad, msg], &mut x);
+        x
+    }};
+}
+
+/// v0.6's one-block seed-bound outer layout matches the model on a concrete input.
+///
+/// The shared inner hash is already covered by the `derive_tag` harnesses above; this
+/// pins the default revision's `compute_tag` call shape and outer bytes end to end:
+/// exactly 64 bytes (`DOM_TAG || enc_seed[0..24] || X`), output width 65, and all 65
+/// tag bytes equal to the reconstruction.  A wrong outer length is rejected by the
+/// model's shape assertion; wrong key/domain/seed/inner placement changes the tag.
+#[kani::proof]
+#[kani::stub(blake3_keyed_multi, model_blake3_keyed_multi)]
+#[kani::stub(zeroize_array, noop_zeroize_array)]
+#[kani::unwind(130)]
+fn tag_matches_the_model_with_v06_seed_binding() {
+    let k_in = [0x11u8; 32];
+    let k_out = [0x22u8; 32];
+    let nonce = TAG_TEST_NONCE;
+    let aad: &[u8] = b"aad!";
+    let msg: &[u8] = b"message!";
+
+    let got = crate::v06::compute_tag(&k_in, &k_out, &TAG_TEST_SEED, &nonce, aad, msg);
+
+    let x = model_inner!(&k_in, &nonce, aad, msg);
+    let mut outer = [0u8; V06_OUTER_LEN];
+    outer[..8].copy_from_slice(&DOM_TAG);
+    outer[8..8 + 24].copy_from_slice(&TAG_TEST_SEED[..24]);
+    outer[8 + 24..].copy_from_slice(&x);
+    let mut want = [0u8; TAG_LEN];
+    model_blake3_keyed_multi(&k_out, &[&outer], &mut want);
+
+    let mut diff = 0u8;
+    for i in 0..TAG_LEN {
+        diff |= got[i] ^ want[i];
+    }
+    assert!(diff == 0);
+}
+
+/// v0.5's 72-byte seed-bound outer layout matches the model on a concrete input.
+#[kani::proof]
+#[kani::stub(blake3_keyed_multi, model_blake3_keyed_multi)]
+#[kani::stub(zeroize_array, noop_zeroize_array)]
+#[kani::unwind(130)]
+fn tag_matches_the_model_with_v05_seed_binding() {
+    let k_in = [0x11u8; 32];
+    let k_out = [0x22u8; 32];
+    let nonce = TAG_TEST_NONCE;
+    let aad: &[u8] = b"aad!";
+    let msg: &[u8] = b"message!";
+
+    let got = crate::v05::compute_tag(&k_in, &k_out, &TAG_TEST_SEED, &nonce, aad, msg);
+
+    let x = model_inner!(&k_in, &nonce, aad, msg);
+    let mut outer = [0u8; V05_OUTER_LEN];
+    outer[..8].copy_from_slice(&DOM_TAG);
+    outer[8..8 + 32].copy_from_slice(&TAG_TEST_SEED);
+    outer[8 + 32..].copy_from_slice(&x);
+    let mut want = [0u8; TAG_LEN];
+    model_blake3_keyed_multi(&k_out, &[&outer], &mut want);
+
+    let mut diff = 0u8;
+    for i in 0..TAG_LEN {
+        diff |= got[i] ^ want[i];
+    }
+    assert!(diff == 0);
 }
 
 /// Stub `blake3_keyed_multi` with the independent witness implementation.

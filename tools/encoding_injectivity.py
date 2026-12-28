@@ -79,10 +79,14 @@ HEAD_COPIES = [
     "head[8 + NONCE_LEN..16 + NONCE_LEN].copy_from_slice(&(aad.len() as u64).to_le_bytes());",
     "head[16 + NONCE_LEN..24 + NONCE_LEN].copy_from_slice(&(msg.len() as u64).to_le_bytes());",
 ]
-for text, rel in ((LIB, "lib.rs"), (V05, "v05.rs"), (V06, "v06.rs")):
+for text, rel in ((LIB, "lib.rs"),):
     check(f"{rel}: the length-prefixed head is the A4 layout",
           HEAD_DECL in text and all(line in text for line in HEAD_COPIES),
           "head declaration or one of the four field copies is missing")
+for text, rel in ((V05, "v05.rs"), (V06, "v06.rs")):
+    check(f"{rel}: the inner hash uses the shared tag_inner_hash A4 layout",
+          "crate::tag_inner_hash(k_in, nonce, aad, msg, &mut inner);" in text,
+          "revision no longer calls the shared tag_inner_hash")
 check("v04.rs: the inner hash reuses lib.rs's derive_tag (same A4 layout)",
       "derive_tag(" in V04, "v04 does not call the shared derive_tag")
 check("lib.rs: the inner hash consumes head || aad || msg in that order",

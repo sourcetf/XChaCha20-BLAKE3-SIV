@@ -1162,8 +1162,10 @@ fn the_second_gate_uses_two_comparison_shapes_wherever_the_gates_are_built() {
     );
     assert!(
         flat.contains(
-            "let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap()) \
-             ^ u64::from_le_bytes(b[i..i + 8].try_into().unwrap());"
+            "let x = u64::from_le_bytes([ a[i], a[i + 1], a[i + 2], a[i + 3], \
+             a[i + 4], a[i + 5], a[i + 6], a[i + 7], ]) \
+             ^ u64::from_le_bytes([ b[i], b[i + 1], b[i + 2], b[i + 3], \
+             b[i + 4], b[i + 5], b[i + 6], b[i + 7], ]);"
         ),
         "the fold must XOR the *same 8-byte word position* of both tags: `a` and `b` \
          appear in that order, one `from_le_bytes` each. A copy-paste of `a` into the \
@@ -2091,8 +2093,10 @@ fn the_slice_fold_is_the_same_fixed_shape() {
     }
     assert!(
         flat.contains(
-            "let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap()) ^ \
-             u64::from_le_bytes(b[i..i + 8].try_into().unwrap());"
+            "let x = u64::from_le_bytes([ a[i], a[i + 1], a[i + 2], a[i + 3], \
+             a[i + 4], a[i + 5], a[i + 6], a[i + 7], ]) ^ \
+             u64::from_le_bytes([ b[i], b[i + 1], b[i + 2], b[i + 3], \
+             b[i + 4], b[i + 5], b[i + 6], b[i + 7], ]);"
         ),
         "the fold must XOR the same 8-byte word position of both slices:\n{}",
         fold[0]
