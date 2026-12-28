@@ -6,15 +6,16 @@
 # packages provide OCaml 4.13 / dune 2.9, which that release supports.  The
 # runner is ubuntu-22.04 for the same reason.
 #
-# The Why3 tarball is GitLab INRIA's tag archive; EasyCrypt's is GitHub's
-# codeload archive.  The checksums below are what those servers served when
-# this script was written: if a server regenerates its archive the check fails
-# and the pin must be updated deliberately, not silently.
+# Why3 1.4.0 is the official release tarball served through opam's
+# content-addressed cache (the GitLab tag archive is behind an anti-bot
+# interstitial).  EasyCrypt's is GitHub's codeload archive.  The checksums
+# below are pinned: if a source serves a different archive the check fails and
+# the pin must be updated deliberately, not silently.
 set -euo pipefail
 
 WHY3_VERSION=1.4.0
-WHY3_URL="https://gitlab.inria.fr/why3/why3/-/archive/${WHY3_VERSION}/why3-${WHY3_VERSION}.tar.gz"
-WHY3_SHA=ffcdf1376b314a2d63d469ff00b221d785988f3f95fbda3097da9e52b09e66cf
+WHY3_URL="https://opam.ocaml.org/cache/sha256/68/68e7c1ae54b6f3cdb48e633ea64d68da01a45f5f7545ccf74eff1f32fa658053"
+WHY3_SHA=68e7c1ae54b6f3cdb48e633ea64d68da01a45f5f7545ccf74eff1f32fa658053
 
 EC_VERSION=r2022.04
 EC_URL="https://codeload.github.com/EasyCrypt/easycrypt/tar.gz/refs/tags/${EC_VERSION}"
@@ -63,8 +64,8 @@ if ! command -v why3 >/dev/null 2>&1; then
   rm -rf "why3-${WHY3_VERSION}"
   tar xzf why3.tar.gz
   cd "why3-${WHY3_VERSION}"
-  # The tag archive has no generated configure.
-  autoconf
+  # The release tarball ships a generated configure script.
+  [ -f configure ] || autoconf
   ./configure --prefix=/usr/local
   make -j"$(nproc)"
   $SUDO make install
