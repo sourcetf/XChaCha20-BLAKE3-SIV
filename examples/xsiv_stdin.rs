@@ -32,6 +32,9 @@
 
 use std::io::{self, BufRead, Write};
 
+#[cfg(feature = "masking")]
+use xchacha20_blake3_siv::masking::{decrypt, decrypt_in_place_detached, encrypt};
+#[cfg(not(feature = "masking"))]
 use xchacha20_blake3_siv::{decrypt, decrypt_in_place_detached, encrypt};
 
 fn from_hex(name: &str, field: &str) -> Vec<u8> {

@@ -323,6 +323,18 @@ const WITNESS_CONTROL_FLOW: &[(&str, usize)] = &[
     ("match", 0),
 ];
 
+/// The same table for `src/masking.rs` (feature `masking`), the first-order
+/// Boolean-masked engine. Every branch here is on a public length, block/chunk
+/// boundary, byte index or the accept/reject decision; none branches on a secret
+/// share word's value. `match` is zero.
+const MASKING_CONTROL_FLOW: &[(&str, usize)] = &[
+    ("if", 15),
+    ("while", 5),
+    ("for", 21),
+    ("loop", 0),
+    ("match", 2),
+];
+
 /// Replace every `"..."` literal with nothing, so a `/` inside one is not counted.
 fn strip_string_literals(code: &str) -> String {
     let mut out = String::with_capacity(code.len());
@@ -748,6 +760,7 @@ fn variable_latency_operations_are_inventoried() {
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
+        ("src/masking.rs", include_str!("../src/masking.rs")),
     ];
     // Block comments are removed by `strip_comments` *before* `has_division` runs. The
     // per-line function strips `//` and string literals but scanned `/* … */` as code, so
@@ -789,6 +802,7 @@ fn division_spelled_as_a_method_cannot_hide_from_the_inventory() {
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
+        ("src/masking.rs", include_str!("../src/masking.rs")),
     ];
     let mut found: Vec<String> = Vec::new();
     for (name, src) in sources {
@@ -919,6 +933,11 @@ fn control_flow_is_inventoried() {
             V03_CONTROL_FLOW,
         ),
         ("src/witness.rs", witness, WITNESS_CONTROL_FLOW),
+        (
+            "src/masking.rs",
+            include_str!("../src/masking.rs"),
+            MASKING_CONTROL_FLOW,
+        ),
     ] {
         let keys: Vec<&str> = table.iter().map(|(kw, _)| *kw).collect();
         assert_eq!(

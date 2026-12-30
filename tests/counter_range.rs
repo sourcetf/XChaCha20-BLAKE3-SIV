@@ -573,6 +573,7 @@ fn non_test_source() -> String {
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
+        ("src/masking.rs", include_str!("../src/masking.rs")),
     ];
     let mut out = String::new();
     for (name, text) in files {
@@ -633,6 +634,7 @@ fn every_source_file_is_scanned() {
 
     const SOURCES: &[&str] = &[
         "lib.rs",
+        "masking.rs",
         "proofs.rs",
         "v03.rs",
         "v04.rs",

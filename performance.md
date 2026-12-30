@@ -32,6 +32,27 @@ tables. `v0.3`'s extra keyed-BLAKE3 call and extra ChaCha20 derivation block are
 per-message cost**, so the change shows at the small sizes and is inside the noise floor from
 16 KiB up.
 
+## `masking` (first-order Boolean masking) — cost class
+
+Added 2026-12-30 behind `masking` (`["ultra", "v06"]`), not part of the
+`performance.md` bench tables above (those measure unmasked constructions):
+
+* Implementation: `src/masking.rs` (`masking::*`). Every 32-bit addition runs a
+  Kogge–Stone prefix of **11 masked ANDs** (`mand`), each consuming one fresh
+  PRG word plus two share-refresh words per `madd`, in both BLAKE3 (7 rounds × 8 G
+  × 6 adds = 336 masked adds per compression plus prefix overhead) and ChaCha20
+  (320 quarter-round adds + feed-forward per 64-byte block).
+* Expected magnitude on x86_64 desktop: **on the order of 100–300x** the unmasked
+  cost of the corresponding hash/stream operations in release builds (measured
+  single-block prototypes before integration were ~10.5 µs per masked BLAKE3
+  compression and ~10–14.6 µs per masked ChaCha20 block against ~0.1 µs unmasked,
+  i.e. ~100–300x; end-to-end includes `getrandom` seeding and volatile wipes).
+* `tests/masking.rs` runs in ~1 s in `cargo test --release --features masking
+  --test masking` and ~8 s in a debug build on the reference workstation (sizes
+  capped at 4 KiB in the largest integration test precisely so debug
+  `--all-features` legs stay fast).
+
+
 ## Post-ciphertext-witness re-measurement (2026-12-11)
 
 **What changed.** Under `ultra` the witness now cross-checks the *ciphertext* as well as the

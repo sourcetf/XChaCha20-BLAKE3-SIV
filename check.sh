@@ -302,8 +302,9 @@ stage "building"
 # place to force offline behaviour, and it is honoured without any flag here.
 cargo build --locked --release
 cargo build --locked --release --features rng
-ok "host release (default + rng)"
-record "build: host release x2"
+cargo build --locked --release --features masking
+ok "host release (default + rng + masking)"
+record "build: host release x3"
 
 if [ "$FAST" -eq 0 ]; then
   # A here-string, not a pipe: `grep -q` exits at the first match, which under `pipefail`

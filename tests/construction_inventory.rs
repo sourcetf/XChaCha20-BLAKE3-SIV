@@ -922,6 +922,7 @@ fn every_source_file_is_accounted_for() {
 
     const ACCOUNTED: &[&str] = &[
         "lib.rs",
+        "masking.rs",
         "proofs.rs",
         "v03.rs",
         "v04.rs",

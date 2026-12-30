@@ -102,6 +102,10 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: clippy (all features)
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: clippy (ultra, masking without pure)
+        # `--all-features` includes `pure` (BLAKE3's portable backend). Lint the
+        # exact feature set of the fourth release bundle as well.
+        run: cargo clippy --locked --all-targets --features ultra,masking -- -D warnings
 
       # The manifest-parser unit tests live in build.rs itself (aliases, dotted
       # keys, quoted/spaced headers, literal and multi-line strings). A build
@@ -311,6 +315,13 @@ jobs:
           - profile: release, v06 with ultra
             args: --release --features v06,ultra
             cache: release-v06-ultra
+          # The fourth release configuration: `ultra` plus first-order Boolean
+          # masking of v0.6 (crate::masking, also driven by `xsiv_stdin` when
+          # `masking` is enabled). Its whole-file `#![cfg(feature = "masking")]`
+          # test target only runs in legs that name `masking` or `--all-features`.
+          - profile: release, ultra and masking
+            args: --release --features ultra,masking
+            cache: release-ultra-masking
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -342,7 +353,7 @@ jobs:
             tests/encrypt_fault.rs tests/locked.rs \
             tests/mac_commitment.rs tests/plaintext_drop.rs tests/plaintext_wipe.rs \
             tests/security.rs tests/threads.rs tests/timing.rs tests/ultra.rs \
-            tests/variable_latency.rs tests/v04.rs tests/v05.rs tests/v06.rs; do
+            tests/variable_latency.rs tests/v04.rs tests/v05.rs tests/v06.rs tests/masking.rs; do
             if [ ! -f "$target" ]; then
               echo "::error::expected test target $target is missing"
               exit 1
@@ -365,7 +376,7 @@ jobs:
               "ctgrind", "decision", "decision_scope", "differential_reference",
               "encrypt_fault", "locked", "mac_commitment", "plaintext_drop",
               "plaintext_wipe", "security", "threads", "timing", "ultra",
-              "variable_latency", "v04", "v05", "v06",
+              "variable_latency", "v04", "v05", "v06", "masking",
           }
           meta = json.loads(
               subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -872,7 +883,8 @@ jobs:
       # `target/`), and running those executes stale code. Measured locally: three such
       # binaries failed with counts from an older revision of their own tests, which reads
       # as "the cross target is broken" and is not.
-      # `--features ultra,pure,v04,v05,v06`: `pure` because BLAKE3's build script compiles C
+      # `--features ultra,pure,masking,v04,v05,v06`: `pure` because BLAKE3's build
+      # script compiles C
       # kernels for x86_64/aarch64 and needs a *target* C toolchain to do it, while this
       # job exists to run *this crate's* code; `ultra` because it is the configuration with
       # the most code in it and the parts of it that are architecture-sensitive -- the
@@ -880,12 +892,14 @@ jobs:
       # chunk counters and lengths on a 32-bit `usize` -- are only reachable there. Leaving
       # `ultra` out meant the only architecture-dependent code in the crate was the only
       # code never executed on another architecture.
-      # `v04,v05,v06` are required for a mechanical reason: `tests/v04.rs`,
-      # `tests/v05.rs` and `tests/v06.rs` open with `#![cfg(feature = "...")]`, so
-      # without the features cargo still builds and lists test binaries that contain
-      # no tests. The execute step's zero-test
-      # guard then fails every target -- which is exactly what it is for. Enabling the two
-      # features also executes the opt-in revisions' code on the foreign architectures.
+      # `v04,v05,v06` and `masking` are required for a mechanical reason:
+      # `tests/v04.rs`, `tests/v05.rs`, `tests/v06.rs` and `tests/masking.rs` open with
+      # `#![cfg(feature = "...")]`, so without the features cargo still builds and
+      # lists test binaries that contain no tests. The execute step's zero-test
+      # guard then fails every target -- which is exactly what it is for. Enabling
+      # them also executes the opt-in revisions and the masked engine's endian/word-size
+      # handling (32-bit `u32` shares, little-endian word packing) on the foreign
+      # architectures, including 32-bit i686 and big-endian powerpc64.
       - name: build ${{ matrix.target }} test binaries
         run: |
           set -euo pipefail
@@ -912,7 +926,7 @@ jobs:
           # nothing is not the same as a build that produced nothing, and "count > 0" accepts
           # any non-empty parse, including a wrong one.
           CARGO_TERM_COLOR=never cargo test --locked --target ${{ matrix.target }} --release \
-            --no-run --features ultra,pure,v04,v05,v06 2>&1 | tee "$work/build.log"
+            --no-run --features ultra,pure,masking,v04,v05,v06 2>&1 | tee "$work/build.log"
           sed -n 's/^ *Executable .*(\(.*\))$/\1/p' "$work/build.log" > "$work/executables.txt"
           count="$(grep -c . "$work/executables.txt" || true)"
           [ "$count" -gt 0 ] || { echo "cargo reported no executables" >&2; exit 1; }
@@ -1269,34 +1283,38 @@ jobs:
             sleep 30
           done
 
-      # Every release has three configurations, and this step is what makes that a
-      # claim rather than a hope. Features are compile-time, so "three versions" for a
-      # library means three *supported configurations*, each built here, each tested by
+      # Every release has four configurations, and this step is what makes that a
+      # claim rather than a hope. Features are compile-time, so "four versions" for a
+      # library means four *supported configurations*, each built here, each tested by
       # a named leg of the `test` matrix, and each described in the artifact attached
       # below:
       #
-      #   * `opt-out`   --release --no-default-features --features v06
-      #   * `hardened`  --release                          (the default)
-      #   * `ultra`     --release --features ultra
+      #   * `opt-out`       --release --no-default-features --features v06
+      #   * `hardened`      --release                          (the default)
+      #   * `ultra`         --release --features ultra
+      #   * `ultra-masking` --release --features ultra,masking  (v0.6 masked engine)
       #
-      # All three are the default **v0.6** construction and differ only in defence
-      # layers, which is what makes their KATs byte-identical below. A build without
-      # `v06` is the older v0.3 wire format: still compiled and tested by its own matrix
-      # legs, but a different format, and not one of this release's three configurations.
+      # All four are the default **v0.6** construction and differ only in defence
+      # layers and call path (`ultra-masking`'s CLI calls `crate::masking`, which is
+      # still the v0.6 wire format), which is what makes their KATs byte-identical
+      # below. A build without `v06` is the older v0.3 wire format: still compiled
+      # and tested by its own matrix legs, but a different format, and not one of
+      # this release's four configurations.
       #
-      # Two things are checked. First, the three build *in this job*, from the same
+      # Two things are checked. First, the four build *in this job*, from the same
       # commit the release is cut from: the matrix proved they pass their tests, this
       # proves they are buildable in the release environment too. Second, the `test`
-      # matrix still names all three -- `needs: [test]` only means something while those
+      # matrix still names all four -- `needs: [test]` only means something while those
       # legs exist, and a matrix entry dropped in a refactor would otherwise take a
       # configuration out of the gate silently. The same idea as the source-shape tests
       # in `tests/`, applied to the workflow itself.
-      - name: build the three configurations, and prove the matrix still names them
+      - name: build the four configurations, and prove the matrix still names them
         run: |
           set -euo pipefail
           cargo build --locked --release --no-default-features --features v06
           cargo build --locked --release
           cargo build --locked --release --features ultra
+          cargo build --locked --release --features ultra,masking
           # The `- ` prefix *and* the `$` anchor are both load-bearing, not cosmetic.
           # Without them the search string matches *this loop's own literals* on the
           # lines above (so the grep always succeeds and the guard can never fire --
@@ -1309,7 +1327,8 @@ jobs:
           # cannot fail reads as a pass.)
           for leg in 'profile: release, default features' \
                      'profile: release, no default features with v06' \
-                     'profile: release, ultra'; do
+                     'profile: release, ultra' \
+                     'profile: release, ultra and masking'; do
             # The line must start with list indentation then `- `; an unanchored
             # substring match accepts `          # - profile: ...`, which is exactly
             # how a commented-out matrix row would sail through this gate.
@@ -1322,7 +1341,7 @@ jobs:
 
       # One artifact per configuration, not one artifact for the default and prose about the
       # others. The library is feature-agnostic -- what a consumer gets depends on the
-      # features *they* enable -- so the three configurations are only "shipped" if each has
+      # features *they* enable -- so the four configurations are only "shipped" if each has
       # something a user can take away and use, and if the release itself demonstrates what
       # the three have in common.
       #
@@ -1350,11 +1369,12 @@ jobs:
           VEC
 
           first_kat=""
-          for cfg in opt-out hardened ultra; do
+          for cfg in opt-out hardened ultra ultra-masking; do
             case "$cfg" in
-              opt-out)  flags="--no-default-features --features v06" ;;
-              hardened) flags="" ;;
-              ultra)    flags="--features ultra" ;;
+              opt-out)       flags="--no-default-features --features v06" ;;
+              hardened)      flags="" ;;
+              ultra)         flags="--features ultra" ;;
+              ultra-masking) flags="--features ultra,masking" ;;
             esac
             echo "=== bundling $cfg ($flags) ==="
             # `--lib` is required, not incidental. Building *only* the example does not
@@ -1363,10 +1383,10 @@ jobs:
             # workflow before the fix: after `cargo build --release --no-default-features
             # --example xsiv_stdin` the root rlib still had the feature set of the last
             # plain `cargo build` (the `ultra` one, three steps earlier), so all three
-            # bundles shipped the same `ultra` library while their manifest claimed "the
-            # compiled library for this configuration" -- and the three `.rlib` digests in
+            # bundles would ship the same `ultra` library while their manifest claimed "the
+            # compiled library for this configuration" -- and the four `.rlib` digests in
             # the per-bundle tables would have been identical. With `--lib` each iteration
-            # rewrites the root rlib to the matching feature set: the three digests are
+            # rewrites the root rlib to the matching feature set: the four digests are
             # then distinct (verified by running this loop locally).
             # Remove any previous root rlib first: if cargo leaves a stale metadata-hashed
             # artifact in target/release, `ls | head -1` would digest the wrong build.
@@ -1374,7 +1394,7 @@ jobs:
             cargo build --locked --release $flags --lib --example xsiv_stdin
             bin="target/release/examples/xsiv_stdin"
             rlib="$(ls target/release/libxchacha20_blake3_siv*.rlib | head -1)"
-            # Capture the digest of the rlib produced by this iteration. The three
+            # Capture the digest of the rlib produced by this iteration. The four
             # configurations must not ship the same binary: the regression this guards
             # against is a missing `--lib` leaving the previous configuration's rlib in
             # place, which the KAT equality check cannot see.
@@ -1391,7 +1411,7 @@ jobs:
             # The known-answer output for this configuration, and the cross-configuration check.
             "$bin" < dist/vector.txt > "dist/$name/kat.txt"
             # A guard earned by a local dry run: with the vector in the wrong format the CLI
-            # panicked and wrote *nothing*, and all three configurations "matched" — on the hash
+            # panicked and wrote *nothing*, and all four configurations "matched" — on the hash
             # of an empty file. Same bytes for the worst possible reason. So an empty or
             # unterminated output is a failure here, before any hash is compared.
             if [ ! -s "dist/$name/kat.txt" ]; then
@@ -1406,10 +1426,10 @@ jobs:
             kat="$(sha256sum < "dist/$name/kat.txt" | cut -d' ' -f1)"
             if [ -z "$first_kat" ]; then
               first_kat="$kat"
-              echo "  kat sha256: $kat (reference for the other two)"
+              echo "  kat sha256: $kat (reference for the other three)"
             elif [ "$kat" != "$first_kat" ]; then
               echo "::error::$cfg produced different ciphertext/tag for the same vector ($kat vs $first_kat): the wire format is NOT identical across configurations, and the release notes must not say it is"
-              # Print all three outputs side by side. `diff <(cat dist/*/kat.txt)` looked
+              # Print all four outputs side by side. `diff <(cat dist/*/kat.txt)` looked
               # like a comparison but passed a single operand to `diff`, which printed
               # "missing operand" and exited 2 -- swallowed by `|| true`, so the one
               # failure path that matters showed nothing useful.
@@ -1444,7 +1464,7 @@ jobs:
               echo
               echo "## Known-answer output"
               echo
-              echo "Same vector, same bytes as the other two configurations: \`sha256(kat.txt) = $kat\`."
+              echo "Same vector, same bytes as the other three configurations: \`sha256(kat.txt) = $kat\`."
               echo
               echo '```'
               cat "dist/$name/kat.txt"
@@ -1468,24 +1488,24 @@ jobs:
             echo "  wrote dist/$name.tar.gz ($(stat -c%s "dist/$name.tar.gz") bytes)"
           done
           ls -l dist/*.tar.gz
-          # Three configurations, three distinct compiled libraries. If a future edit
-          # drops `--lib` (or reuses one build), the three bundles can still carry the
+          # Four configurations, four distinct compiled libraries. If a future edit
+          # drops `--lib` (or reuses one build), the four bundles can still carry the
           # same rlib; the KAT is config-independent and would not catch it.
-          if [ "$(sort -u "$digests" | wc -l)" -ne 3 ]; then
-            echo "::error::the three configuration builds produced fewer than three distinct rlib digests:"
+          if [ "$(sort -u "$digests" | wc -l)" -ne 4 ]; then
+            echo "::error::the four configuration builds produced fewer than four distinct rlib digests:"
             cat "$digests"
             exit 1
           fi
-          echo "three distinct rlib digests:" && cat "$digests"
+          echo "four distinct rlib digests:" && cat "$digests"
 
       - name: write the configuration manifest
         run: |
           set -euo pipefail
           short="$(git rev-parse --short=12 HEAD)"
           cat > target/CONFIGURATIONS.md <<EOF
-          # The three configurations of this release
+          # The four configurations of this release
 
-          Built and tested from commit \`${short}\`. Features are compile-time, so all three come
+          Built and tested from commit \`${short}\`. Features are compile-time, so all four come
           from the *same source tree*; what differs is what the compiler includes.
 
           | Configuration | Cargo | What it adds |
@@ -1493,20 +1513,22 @@ jobs:
           | \`opt-out\` | \`--no-default-features --features v06\` | Nothing: one accept/reject comparison. Still the default v0.6 construction; the fault-model boundary is the README's "What is not defended against" table. |
           | \`hardened\` (default) | \`--release\` | Two independently recomputed gates with separate branches, fail-closed, through \`subtle\`. |
           | \`ultra\` | \`--features ultra\` | Everything above plus the independent second implementation cross-checking the tag **and the ciphertext/plaintext** on every entry point (allocating and in-place, both directions — see README, "What the witness is"), two differently-written comparisons, and the \`locked\`/\`rng\`/\`dual-mac\` layers. |
+          | \`ultra-masking\` | \`--features ultra,masking\` | First-order Boolean masking of the v0.6 construction (\`crate::masking\`): derived keys, inner tag and encryption key/nonce are computed as two-share masks over masked BLAKE3 and masked ChaCha20, seeded fresh per call from OS entropy (fail-closed on RNG error). The bundled \`xsiv_stdin\` calls \`masking::{encrypt,decrypt,decrypt_in_place_detached}\`. Deliberately does not run the unmasked \`ultra\` witness on the masked path. First-order only, ~100-300x slower, **not validated by TVLA/ISO 17825 on hardware**; library callers opt in via \`masking::*\` (crate-root \`encrypt\`/\`decrypt\` stay unmasked). |
 
           Each row is gated on a named leg of the \`test\` matrix at this commit
-          (\`release, default features\`, \`release, no default features with v06\`, \`release, ultra\`), plus the
+          (\`release, default features\`, \`release, no default features with v06\`, \`release, ultra\`,
+          \`release, ultra and masking\`), plus the
           cross-target and qemu executions, the differential fixture against the independent
           reference, and the same-commit Formal verification and Deep checks are
           polled by the release job and must succeed before publication. The
           scheduled wide sweeps are a separate scheduled audit, not part of the
           push-time Deep run; they are not release gates.
 
-          The wire format is **identical across the three**: the KATs, the differential fixture and
+          The wire format is **identical across the four**: the KATs, the differential fixture and
           the accelerated-path corpus pin the same bytes in every configuration, and this release
           carries a per-configuration bundle (\`xsiv-<commit>-<configuration>.tar.gz\`) with the
           compiled library, a runnable binary and that configuration's known-answer output, whose
-          digest is the same in all three. What changes is
+          digest is the same in all four. What changes is
           the fault model and the cost; per-configuration performance against RustCrypto's
           \`chacha20poly1305\` is in \`performance.md\`.
           EOF
@@ -1531,7 +1553,7 @@ jobs:
           # is silent, and an unattached artifact is easy to miss at the time.
           shopt -s nullglob
           # The configuration manifest is a *required* artifact: it is the statement that
-          # this release is the three-configuration release, and a release that quietly
+          # this release is the four-configuration release, and a release that quietly
           # shipped without it would be the failure mode this whole step exists to stop.
           manifest=target/CONFIGURATIONS.md
           if [ ! -s "$manifest" ]; then
@@ -1551,8 +1573,8 @@ jobs:
             exit 1
           fi
           bundles=(dist/*.tar.gz)
-          if [ "${#bundles[@]}" -ne 3 ]; then
-            echo "::error::expected three configuration bundles in dist/, found ${#bundles[@]}: ${bundles[*]}"
+          if [ "${#bundles[@]}" -ne 4 ]; then
+            echo "::error::expected four configuration bundles in dist/, found ${#bundles[@]}: ${bundles[*]}"
             exit 1
           fi
           echo "artifacts to attach: ${manifest} ${bundles[*]}"
@@ -1570,16 +1592,17 @@ jobs:
           cat > notes.md <<EOF
           Snapshot of \`main\` at commit [\`${short}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}).
 
-          **Three configurations, three artifacts.** Features are compile-time, so
-          all three come from the same source tree; what differs is what the compiler
+          **Four configurations, four artifacts.** Features are compile-time, so
+          all four come from the same source tree; what differs is what the compiler
           includes. Each configuration ships as its own bundle —
-          \`xsiv-${short}-opt-out.tar.gz\`, \`-hardened.tar.gz\`, \`-ultra.tar.gz\` — containing the
+          \`xsiv-${short}-opt-out.tar.gz\`, \`-hardened.tar.gz\`, \`-ultra.tar.gz\` and
+          \`-ultra-masking.tar.gz\` — containing the
           compiled library, a runnable binary, the known-answer output and the resolved
           feature set for that configuration, with digests in each bundle's \`README.md\`.
 
-          The three known-answer outputs are **byte-identical** (\`sha256\` of the tag and
-          ciphertext for the same vector is the same in all three), which this job verifies
-          before publishing rather than asserting here. All three bundles are the default
+          The four known-answer outputs are **byte-identical** (\`sha256\` of the tag and
+          ciphertext for the same vector is the same in all four), which this job verifies
+          before publishing rather than asserting here. All four bundles are the default
           **v0.6** construction and differ only in defence layers; a build without \`v06\`
           is the older v0.3 wire format, a different format that is not bundled here.
           Attached [\`CONFIGURATIONS.md\`](./CONFIGURATIONS.md)
@@ -1590,6 +1613,7 @@ jobs:
           | \`opt-out\` | \`--no-default-features --features v06\` | nothing (one comparison, v0.6) |
           | \`hardened\` (default) | \`--release\` | two gates, independent recomputation, fail-closed |
           | \`ultra\` | \`--features ultra\` | + witness cross-check of the tag and ciphertext on every entry point, and the \`locked\`/\`rng\`/\`dual-mac\` layers |
+          | \`ultra-masking\` | \`--features ultra,masking\` | first-order Boolean-masked v0.6 engine (\`crate::masking\`); bundled \`xsiv_stdin\` runs the masked path; ~100-300x cost, first-order only, not TVLA-validated |
 
           Each configuration is gated on its own leg of the CI test matrix at this commit.
 
@@ -1608,7 +1632,7 @@ jobs:
           > **Wire format.** This construction is bespoke and not byte-compatible
           > with anything else: a two-level keyed-BLAKE3 65-byte tag over the
           > 24-byte nonce extension (v0.6, the default and the only format in the
-          > three bundles, binds \`enc_seed[0..24]\` into a one-block outer input).
+          > four bundles, binds \`enc_seed[0..24]\` into a one-block outer input).
           > The format changed on the way here
           > (v0.1 used Poly1305 with a 32-byte tag; v0.3 made the tag two-level),
           > and each revision's bytes are frozen: they do not change without an explicit

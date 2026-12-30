@@ -762,10 +762,20 @@ software AEAD is the wrong component: use a secure element or an HSM, whose
 protection is a hardware property, and whose per-operation latency is orders of
 magnitude worse than what the table above describes.
 
-### `ultra`: every defence at once
+### `ultra`: every defence layer at once (except `masking`)
 
-`ultra` enables every opt-in layer there is. It exists because "turn on all the security
-features" should be one word rather than a checklist someone gets half-right.
+`ultra` enables every opt-in layer that wraps the existing entry points
+(`hardened`, `dual-mac`, `locked`, `rng` and the independent `ultra` witness).
+`masking` is also a Cargo feature **under `ultra`** (`masking` implies `ultra`),
+but `ultra` deliberately does **not** imply `masking`: masking replaces the engine
+call path (`masking::*` in place of the root's six functions), is ~100–300x slower,
+changes the randomness and entropy requirements of a call (OS entropy becomes
+mandatory and fails closed), and omits the unmasked witness. If `ultra` implied
+`masking`, every existing `ultra` caller's `encrypt`/`decrypt` would either stay
+unmasked (contradicting the feature) or silently become 100–300x slower and start
+calling `getrandom` mid-operation. `ultra` exists because "turn on all the
+security layers that wrap the entry points" should be one word rather than a
+checklist someone gets half-right.
 
 ```toml
 xchacha20-blake3-siv = { git = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV", rev = "sha-<short>", features = ["ultra"] }
@@ -923,6 +933,87 @@ both models — the campaign's three configurations are opt-out, `hardened` and 
 `tests/decision.rs` (forgeries), `tests/decision_scope.rs` (the shape of the decision and
 where the witness is folded into it), `tests/security.rs` (lengths, allocation, nonce
 reuse).
+
+### `masking` (under `ultra`): first-order Boolean masking of the v0.6 engine
+
+`masking` (`features = ["masking"]` — it implies **`ultra`** and **`v06`**) is the
+optional code-level realisation of audit item **2.3a** (power/EM/DPA masking).
+It enables a separate engine at **`crate::masking`** (`masking::encrypt`,
+`masking::decrypt`, `masking::encrypt_in_place_detached`,
+`masking::decrypt_in_place_detached`, `masking::decrypt_bounded`,
+`masking::decrypt_bounded_with_aad`) and, in the release bundle built with
+`ultra,masking`, makes the bundled `xsiv_stdin` binary call those functions.
+
+```toml
+[dependencies]
+xchacha20-blake3-siv = { git = "https://github.com/sourcetf/XChaCha20-BLAKE3-SIV", rev = "sha-<short>", features = ["masking"] }
+```
+
+```rust,ignore
+use xchacha20_blake3_siv::masking;
+let (ct, tag) = masking::encrypt(&key, &nonce, aad, plaintext)?;
+let pt = masking::decrypt(&key, &nonce, aad, &ct, &tag)?;
+```
+
+**What is masked.** The construction is **v0.6's exact wire format** (ciphertext
+and tag are byte-identical to `v06::encrypt`, pinned by `tests/masking.rs`), but
+every derived secret stays in two-share Boolean form `s = [a, b]` with
+`value = a ^ b` from the moment it is derived until it is compared or destroyed:
+
+* master-key words entering BLAKE3, `k_in`, `k_out`, `enc_seed`, every BLAKE3
+  chaining value, state word and block word (`inner` never becomes unmasked
+  bytes), `enc_key` and `enc_nonce` and the ChaCha20 round state / keystream are
+  all masked words;
+* non-linear AND is chained **ISW** (`mand`, one fresh random 32-bit mask per
+  word, `black_box` barriers on `r` and both output shares against LLVM
+  XOR-reassociation cancelling `r`), and 32-bit addition is a **Kogge–Stone
+  parallel prefix** over masked `p`/`g` (`madd`, eleven `mand` calls). Rotations,
+  XOR and shifts are share-wise. No branch or memory index depends on a share;
+* **randomness and fail-closed behaviour**: every operation seeds a `xoshiro128**`
+  pool generator from 32 bytes of OS CSPRNG output (`getrandom`). Per-mask syscalls
+  are impossible (~thousands of random words per block). If OS entropy fails, the
+  call returns the new `Error::RandomnessFailed` **before any key material is
+  derived** and never falls back to unmasked arithmetic. PRG state/pool and all
+  `[u32; 2]` share buffers are wiped with volatile stores plus `scrub_stack`;
+* **fault checks without an unmasked twin**: `ultra`'s independent witness is
+  *unmasked*, so running it on a masked call would leak the same key through the
+  unmasked evaluation and undo the masking. Instead, `masking::encrypt` and
+  `masking::decrypt` compute the tag **twice under independent masks** and feed
+  `hardened`'s two-gate `accept_or_reject` decision. This catches transient
+  data-path faults, not a persistent algorithmic bug (tests cover that).
+
+**Exact boundaries — read these before turning `masking` on:**
+
+1. **It is not automatic at the crate root.** `encrypt`/`decrypt` and `v06::*`
+   stay unmasked even when `masking` is compiled in. Callers opt in explicitly by
+   calling `masking::*`, or use the release bundle `xsiv-<sha>-ultra-masking.tar.gz`
+   whose `xsiv_stdin` runs the masked path (with `--roundtrip` it runs masked
+   decrypt and in-place masked decrypt too). Library callers cannot get masking
+   from the `ultra-masking` bundle's `xsiv_stdin` alone — they call `masking::*` in
+   their own build with `--features masking`. Keeping root entry points unmasked
+   is deliberate: it keeps `--all-features` users from silently paying ~100–300x.
+2. **API boundary.** Input `key` bytes arrive unmasked from the caller and are
+   shared once into masked words. Public outputs (`tag`, `ciphertext`) and the
+   accepted `Plaintext` are unmasked at the boundary; on decryption the candidate
+   plaintext exists unmasked in its buffer during keystream XOR (wiped on reject),
+   and tag comparison reduces two separate accumulators to one 1-bit outcome.
+3. **Unmasked mask PRG.** The `xoshiro128**` generator expanding the per-call OS
+   seed runs unmasked. A single leak of its internal state would expose that
+   operation's masks, so it must not be treated as a hardware-isolated TRNG.
+4. **First-order only — not TVLA-validated, not higher-order.** It addresses
+   *first-order* (single-probe) Boolean probing in the software model, plus
+   what compiler `black_box` barriers preserve. It does **not** address second- or
+   higher-order probing, horizontal averaging across repeated blocks, glitches
+   on real silicon, or Hertzbleed-style frequency/thermal channels. **No TVLA or
+   ISO/IEC 17825 evaluation has been run on hardware** for this engine; software
+   Boolean masking is not a certified circuit and a compiler may spill shares to
+   the stack. Treat real-device leakage as unproven until measured on your target
+   (the protocol and pass criteria are in `SECURITY-ANALYSIS.md` §9's masking row).
+5. **Cost.** Measured on this repository's x86_64 workstation, the masked engine's
+   end-to-end round-trip suite runs about **100–300x** the cost of ordinary `ultra`
+   on bulk data (exact ratio depends on message size, because per-call setup is
+   small compared with per-block masking). It is for low-rate, high-value keys in
+   side-channel-exposed environments — not for bulk throughput.
 
 ### What this crate cannot fix for you
 
@@ -1143,6 +1234,24 @@ entropy source pay nothing — not even the dependency. `random::fill` returns a
 `Result` rather than panicking, and there is deliberately **no userspace
 fallback PRNG**: a silent fallback would turn "the OS had no entropy" into
 "your messages are forgeable" without anyone noticing.
+
+## Release bundles (what each `sha-<short>` release attaches)
+
+Every green push to `main` publishes a `sha-<short12>` release with **four**
+tarball bundles and `CONFIGURATIONS.md`. All four carry the **v0.6 wire format**
+and produce byte-identical `kat.txt` (checked in CI before publishing):
+
+| Bundle | Cargo features | What runs |
+| --- | --- | --- |
+| `xsiv-<short>-opt-out.tar.gz` | `--no-default-features --features v06` | v0.6, single gate |
+| `xsiv-<short>-hardened.tar.gz` | default (`--release`) | v0.6, two gates |
+| `xsiv-<short>-ultra.tar.gz` | `--features ultra` | v0.6, two gates + unmasked witness cross-check |
+| `xsiv-<short>-ultra-masking.tar.gz` | `--features ultra,masking` | `crate::masking` first-order Boolean-masked v0.6 engine — the bundled `xsiv_stdin` calls `masking::{encrypt,decrypt,decrypt_in_place_detached}` |
+
+For `ultra-masking`, the `.rlib` inside the tarball is compiled with
+`ultra,masking`; library consumers still call `masking::*` explicitly in their own
+crate (`features = ["masking"]`) because crate-root `encrypt`/`decrypt` never
+silently switch to masked arithmetic.
 
 ## Verification
 
@@ -1460,6 +1569,8 @@ src/witness.rs              the `ultra` build's independent second implementatio
 src/v04.rs                  the opt-in `v04` direct-material revision (§4.11)
 src/v05.rs                  the opt-in `v05` seed-bound revision, full API (§4.13)
 src/v06.rs                  the opt-in `v06` one-block seed-bound RFC candidate (§4.15)
+src/masking.rs              opt-in `masking` engine: first-order two-share Boolean-masked
+                            v0.6 (implies `ultra` and `v06`; `masking::*` entry points)
 blake3/                     vendored BLAKE3 1.8.7 with the D-01/D-02/D-04/D-05/D-06/V-03
                             fixes, an opaque (feature-checked) Platform API, and the
                             vendored reference implementation/vectors for its own suite

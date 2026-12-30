@@ -448,6 +448,7 @@ if [ "$KANI_ONLY" -eq 0 ]; then
   # its C kernels and changes what the build.rs cfgs see -- the union below is the
   # Rust-feature set CI lints, minus that interaction.
   cargo clippy --locked --all-targets --features ultra,locked -- -D warnings
+  cargo clippy --locked --all-targets --features masking -- -D warnings
   # The opt-in `v04` revision is a third feature-gated public module, and CI's
   # `--all-features` leg lints it; lint it here too so a `-D warnings` violation cannot
   # pass `--deep` and fail only in CI.
@@ -631,6 +632,10 @@ plaintext_drop plaintext_wipe security threads variable_latency"
   # which is also why an emptied `tests/ultra.rs` could not be noticed here. Measured:
   # 3 s on top of a tree the fuzz stage has already built for the same feature set.
   cargo_test "the ultra suite" "$suite_targets ultra" test --release --features ultra -- --skip timing_
+
+  # `masking` implies `ultra` and compiles `tests/masking.rs`, which is
+  # `#![cfg(feature = "masking")]` and therefore absent from every leg above.
+  cargo_test "the masking suite" "$suite_targets ultra masking" test --release --features ultra,masking -- --skip timing_
 
   # `v04` is the opt-in direct-material revision. Its whole-file gate is
   # `#![cfg(feature = "v04")]`, so this invocation is the only one that promises it;
@@ -837,7 +842,7 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # broken cross target. Two are excluded because the emulator cannot provide what they
     # need: `timing*` a real clock (and `security`'s timing screen with it), `ctgrind*`
     # valgrind on x86_64.
-    # `--features ultra,pure,v04,v05,v06`: `pure` because BLAKE3 needs a *target* C toolchain
+    # `--features ultra,pure,masking,v04,v05,v06`: `pure` because BLAKE3 needs a *target* C toolchain
     # for its C kernels on x86_64/aarch64, and this stage exists to execute *this crate's*
     # SIMD code, not BLAKE3's; the wire format is identical either way. `ultra` because it
     # is the configuration with the most code in it, and its second implementation is
@@ -845,12 +850,12 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # word of a ChaCha20 block and a BLAKE3 state -- which is exactly what a big-endian
     # target is here to exercise, and whose 64-bit length and chunk-counter arithmetic is
     # what the 32-bit target exercises.
-    # `v04,v05,v06` are required mechanically: `tests/v04.rs`, `tests/v05.rs` and
-    # `tests/v06.rs` are gated with
-    # `#![cfg(feature = "...")]`, so without the features cargo still builds and lists two
-    # binaries that contain no tests, and the zero-test check below fails every target --
-    # which is what it is for. With the features on, those binaries test the opt-in
-    # revisions on the foreign architectures too.
+    # `v04,v05,v06,masking` are required mechanically: `tests/v04.rs`, `tests/v05.rs`,
+    # `tests/v06.rs` and `tests/masking.rs` are gated with
+    # `#![cfg(feature = "...")]`, so without the features cargo still builds and lists
+    # binaries that contain no tests, and the zero-test check below fails the target.
+    # With the features on, those binaries test the opt-in revisions and the masked
+    # engine on the foreign architectures too.
     # `CARGO_TERM_COLOR=never` because this output is *parsed* and the workflows set
     # `CARGO_TERM_COLOR=always`, which colours cargo's `Executable` lines even through a
     # pipe; `2>&1` because those lines go to **stderr** -- `ci.yml`'s equivalent step had
@@ -862,7 +867,7 @@ if [ "$RUN_CROSS_EXEC" -eq 1 ]; then
     # and the caller saw cargo's 101 -- measured: `exes="$( (echo error >&2; exit 101) |
     # sed ... )"` exits 101 with no message. Same fix as the tool preflights.
     if ! exes="$(CARGO_TERM_COLOR=never cargo test --locked --target "$target" --release --no-run \
-            --features ultra,pure,v04,v05,v06 2>&1 \
+            --features ultra,pure,masking,v04,v05,v06 2>&1 \
             | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')"; then
       echo "FAILED: cargo could not build the $target test binaries (exit $?), so there is" >&2
       echo "        nothing to execute under qemu for that target." >&2

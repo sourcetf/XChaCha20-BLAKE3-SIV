@@ -8,6 +8,40 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Optional `masking` feature: first-order Boolean-masked v0.6 engine and fourth release bundle
+
+Added the opt-in Cargo feature `masking = ["ultra", "v06"]` (audit item 2.3a, power/EM
+side-channel masking). It exposes `xchacha20_blake3_siv::masking` (`encrypt`,
+`encrypt_in_place_detached`, `decrypt`, `decrypt_in_place_detached`, `decrypt_bounded`,
+`decrypt_bounded_with_aad`) in `src/masking.rs`:
+
+* computes the **unchanged v0.6 wire format** end-to-end on two-share Boolean masks
+  (`[u32; 2]`, value `a ^ b`) for `k_in`/`k_out`/`enc_seed`, all keyed-BLAKE3 chaining
+  values and inner/tag words, `enc_key`/`enc_nonce` and the ChaCha20 keystream; AND is
+  chained ISW with `black_box` barriers and addition is a masked Kogge–Stone prefix;
+* seeds a per-evaluation `xoshiro128**` mask pool from 32 bytes of OS CSPRNG entropy
+  via `random::fill`; on entropy failure it returns the new feature-gated
+  `Error::RandomnessFailed` before deriving any key material and never falls back to
+  unmasked arithmetic;
+* deliberately **does not** run `ultra`'s unmasked witness on the masked path (that
+  would leak through the unmasked evaluation); uses two independently masked tag
+  derivations plus `hardened`'s two-gate `accept_or_reject` instead;
+* is **not** wired into crate-root `encrypt`/`decrypt` (so `--all-features` builds
+  keep normal speed and callers opt in explicitly via `masking::*`). The exception is
+  `examples/xsiv_stdin.rs`: when built with `feature = "masking"`, it imports
+  `encrypt`/`decrypt`/`decrypt_in_place_detached` from `masking`, so the new release
+  bundle **`xsiv-<short>-ultra-masking.tar.gz`** (built with `--features ultra,masking`)
+  runs masked operations in its bundled CLI while producing byte-identical KATs. CI's
+  release job now builds, verifies and publishes **four** bundles (`opt-out`,
+  `hardened`, `ultra`, `ultra-masking`), gated on a new `test` matrix leg
+  (`release, ultra and masking`). `tests/masking.rs` and source-shape guards in
+  `tests/security.rs` and `tests/variable_latency.rs` cover the new engine.
+
+Documented limits (README "`masking` (under `ultra`)"): first-order probing model only;
+not higher-order, horizontal, glitch or Hertzbleed protection; input key/plaintext and
+returned tag/ciphertext/plaintext cross the unmasked API boundary; the mask PRG itself
+is unmasked; and **no TVLA / ISO 17825 leakage assessment has been run on hardware**.
+
 ### Dependency updates and EasyCrypt archive pin
 
 Merged the weekly Dependabot updates: `cc` 1.14.0 -> 1.15.0 in the root and

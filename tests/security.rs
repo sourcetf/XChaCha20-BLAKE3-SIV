@@ -3328,6 +3328,7 @@ fn no_constant_cfg_attribute_can_deaden_the_crypto_source() {
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
+        ("src/masking.rs", include_str!("../src/masking.rs")),
     ] {
         // The brace-matched cut, not `src.find("mod tests {")`: production code appended
         // after either file's test module is scanned here too (a constant `#[cfg(…)]`
@@ -4208,7 +4209,12 @@ fn every_documented_wipe_has_a_witness() {
         proofs_source,
         non_test_source_of(include_str!("../src/v04.rs")),
         non_test_source_of(include_str!("../src/v05.rs")),
-        non_test_source_of(include_str!("../src/v06.rs"))
+        non_test_source_of(include_str!("../src/v06.rs")),
+    );
+    let source = format!(
+        "{}\n{}",
+        source,
+        non_test_source_of(include_str!("../src/masking.rs"))
     );
     for n in [
         "zeroize_array",
@@ -4858,6 +4864,7 @@ fn no_counted_wipe_is_inside_a_closure() {
         ("src/lib.rs", LIB),
         ("src/v03.rs", include_str!("../src/v03.rs")),
         ("src/witness.rs", include_str!("../src/witness.rs")),
+        ("src/masking.rs", include_str!("../src/masking.rs")),
         ("src/v04.rs", include_str!("../src/v04.rs")),
         ("src/v05.rs", include_str!("../src/v05.rs")),
         ("src/v06.rs", include_str!("../src/v06.rs")),
@@ -5121,6 +5128,10 @@ fn no_wipe_is_hidden_in_an_unexpanded_macro() {
             "src/proofs.rs",
             strip_comments(include_str!("../src/proofs.rs")),
         ),
+        (
+            "src/masking.rs",
+            non_test_source_of(include_str!("../src/masking.rs")),
+        ),
     ] {
         let aliases = text_macro_aliases(&source);
         assert!(
@@ -5348,6 +5359,10 @@ fn no_local_method_can_shadow_the_constant_time_comparison() {
             "src/witness.rs",
             strip_comments(include_str!("../src/witness.rs")),
         ),
+        (
+            "src/masking.rs",
+            non_test_source_of(include_str!("../src/masking.rs")),
+        ),
     ] {
         for shape in [
             "fn ct_eq(",
@@ -5413,6 +5428,11 @@ fn the_constant_time_selection_api_is_absent_and_choice_constants_are_literal() 
         ("src/v05.rs", v05.as_str(), 2usize),
         ("src/v06.rs", v06.as_str(), 2usize),
         ("src/witness.rs", witness.as_str(), 0usize),
+        (
+            "src/masking.rs",
+            non_test_source_of(include_str!("../src/masking.rs")).as_str(),
+            0usize,
+        ),
     ] {
         let ChoiceFindings {
             banned,
@@ -5654,6 +5674,134 @@ fn the_constant_cfg_scan_fires_on_constant_predicates_and_only_those() {
     );
 }
 
+/// Source-shape pins for the masked engine (`src/masking.rs`, feature `masking`).
+///
+/// The generic guards above scan `src/masking.rs` alongside the other files; these
+/// pins hold the *specific* invariants that make Boolean masking meaningful in the
+/// first place: fresh randomness with `black_box` barriers inside `mand`, both
+/// output shares carrying a barrier, masked additions going through the masked
+/// prefix adder (never a plain `wrapping_add` on share words), secret locals wiped
+/// with `crate::zeroize_*` and every entry point scrubbing the stack, and the
+/// unmasked `ultra` witness / unmasked crate seams never called from the engine.
+#[test]
+fn masking_engine_pins_masked_primitives_and_scrub() {
+    fn slice_fn_body<'a>(src: &'a str, needle: &str) -> &'a str {
+        let start = src.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        assert_eq!(src.matches(needle).count(), 1, "{needle} must be unique");
+        let after = &src[start..];
+        let open = after.find('{').expect("body open");
+        let mut depth = 0usize;
+        for (n, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &after[..=open + n];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unbalanced braces for {needle}");
+    }
+
+    let code = non_test_source_of(include_str!("../src/masking.rs"));
+    assert!(
+        !code.contains("witness::"),
+        "the masked engine must never call the unmasked witness: an unmasked evaluation of the same key leaks through the unmasked run"
+    );
+    assert!(
+        !code.contains("blake3_keyed_multi(")
+            && !code.contains("chacha20_apply(")
+            && !code.contains("chacha20_keystream(")
+            && !code.contains("crate::derive_material(")
+            && !code.contains("crate::derive_tag("),
+        "the masked engine must not route secret material through unmasked BLAKE3/ChaCha20/KDF seams"
+    );
+
+    // `reveal` (share -> plain u32) may ONLY be called inside `tag_words_to_bytes`
+    // (the public tag). Never on derived keys, nonces, CVs or intermediate state.
+    assert_eq!(
+        code.matches("reveal(").count(),
+        3, // definition `fn reveal(` + two call sites in tag_words_to_bytes
+        "reveal() must only appear in its definition and in tag_words_to_bytes (public tag)"
+    );
+    assert_eq!(
+        slice_fn_body(&code, "fn tag_words_to_bytes(")
+            .matches("reveal(")
+            .count(),
+        2,
+        "tag_words_to_bytes must be the only function calling reveal()"
+    );
+
+    let mand_body = slice_fn_body(&code, "fn mand(");
+    assert_eq!(
+        mand_body.matches("black_box(").count(),
+        3,
+        "mand must wrap the fresh random word r and both output shares in black_box (3 sites) so LLVM cannot cancel r across XOR chains"
+    );
+
+    let madd_body = slice_fn_body(&code, "fn madd(");
+    assert!(
+        madd_body.contains("mand(")
+            && madd_body.contains("refresh(")
+            && !madd_body.contains("wrapping_add"),
+        "madd must compute carry propagate/generate via masked mand and share refreshes"
+    );
+
+    for helper in ["fn b3_g(", "fn chacha_qr("] {
+        let b = slice_fn_body(&code, helper);
+        assert!(
+            b.contains("madd(") && !b.contains("wrapping_add"),
+            "{helper} must do all additions through madd, never wrapping_add on share words"
+        );
+    }
+
+    for entry in [
+        "pub fn encrypt(",
+        "pub fn encrypt_in_place_detached(",
+        "pub fn decrypt(",
+        "pub fn decrypt_in_place_detached(",
+    ] {
+        let b = slice_fn_body(&code, entry);
+        assert!(
+            b.matches("crate::scrub_stack();").count() >= 1,
+            "{entry} must call crate::scrub_stack()"
+        );
+        assert!(
+            b.contains("derive_material_masked("),
+            "{entry} must derive material through the masked derivation"
+        );
+    }
+
+    for entry in ["pub fn encrypt(", "pub fn decrypt("] {
+        let b = slice_fn_body(&code, entry);
+        let alloc_at = b.find("alloc_zeroed(").expect("allocates output buffer");
+        let derive_at = b.find("derive_material_masked(").expect("derives");
+        assert!(
+            alloc_at < derive_at,
+            "{entry} must allocate before deriving"
+        );
+    }
+
+    for entry in ["pub fn decrypt(", "pub fn decrypt_in_place_detached("] {
+        let b = slice_fn_body(&code, entry);
+        assert!(
+            b.contains("crate::accept_or_reject(")
+                && b.contains("decision0.is_err()")
+                && b.contains("decision1.is_err()"),
+            "{entry} must route both gate slots through accept_or_reject"
+        );
+    }
+
+    let in_place_dec = slice_fn_body(&code, "pub fn decrypt_in_place_detached(");
+    assert!(
+        in_place_dec.matches("crate::zeroize_slice(buffer);").count() >= 4,
+        "decrypt_in_place_detached must wipe `buffer` on length error, entropy error and both rejection paths"
+    );
+}
+
 /// A source file under `src/` that this scanner does not know about can hold a
 /// wipe-bearing function with no witness at all. The list is literal; adding a file must
 /// be a deliberate change to the scanner, not a silent gap.
@@ -5675,6 +5823,7 @@ fn every_source_file_is_accounted_for() {
 
     const SOURCES: &[&str] = &[
         "lib.rs",
+        "masking.rs",
         "proofs.rs",
         "v03.rs",
         "v04.rs",
@@ -7045,6 +7194,10 @@ fn no_macro_in_this_crate_binds_an_identifier_fragment() {
         (
             "src/witness.rs",
             non_test_source_of(include_str!("../src/witness.rs")),
+        ),
+        (
+            "src/masking.rs",
+            non_test_source_of(include_str!("../src/masking.rs")),
         ),
     ] {
         for body in macro_bodies(&source) {

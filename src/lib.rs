@@ -568,6 +568,21 @@ compile_error!(
      Cargo.toml."
 );
 
+#[cfg(all(
+    feature = "masking",
+    any(
+        not(feature = "ultra"),
+        not(feature = "v06"),
+        not(feature = "hardened"),
+        not(feature = "rng")
+    )
+))]
+compile_error!(
+    "`masking` must imply `ultra` and `v06` (and through `ultra`, `hardened` and `rng`): \
+     it implements the v0.6 construction, uses the OS CSPRNG for fresh masks and the \
+     `hardened` accept/reject gates. Check the `[features]` edges in Cargo.toml."
+);
+
 /// ChaCha20 block size (64 bytes).
 const CHACHA20_BLOCK: usize = 64;
 
@@ -802,6 +817,11 @@ pub enum Error {
     /// it is about this process's memory, not about the key or the message: a
     /// caller may retry a smaller message, but must not retry this one forever.
     AllocationFailed,
+    /// The operating-system entropy source needed for fresh masking shares
+    /// failed (`masking` feature only). No operation ever falls back to
+    /// unmasked arithmetic when fresh shares cannot be obtained.
+    #[cfg(feature = "masking")]
+    RandomnessFailed,
     /// Tag verification failed.  The plaintext is never returned in this case.
     AuthenticationFailed,
 }
@@ -812,6 +832,8 @@ impl core::fmt::Display for Error {
             Error::MessageTooLong => "message exceeds the maximum supported length",
             Error::AadTooLong => "associated data exceeds the maximum supported length",
             Error::AllocationFailed => "a required buffer could not be allocated",
+            #[cfg(feature = "masking")]
+            Error::RandomnessFailed => "operating-system randomness for masking failed",
             Error::AuthenticationFailed => "authentication failed",
         };
         f.write_str(msg)
@@ -4762,6 +4784,15 @@ pub mod v06;
 /// module path and import spelling moved, and the guards now read this file too.
 pub mod v03;
 
+/// First-order Boolean-masked v0.6 engine (`masking` feature, implies `ultra`).
+///
+/// Opt-in sibling of [`v06`] with the identical wire format: derived keys and
+/// intermediate values are computed as two-share Boolean masks. It is never
+/// selected silently by the crate-root entry points; callers opt in by calling
+/// [`masking::encrypt`], [`masking::decrypt`] and the other `masking` functions.
+#[cfg(feature = "masking")]
+pub mod masking;
+
 /// The crate's entry points: the newest revision by default.
 ///
 /// `v0.6` is the default construction — its tag is output-bound (`2^-520` per second
@@ -7598,6 +7629,11 @@ mod tests {
         assert_eq!(
             Error::AllocationFailed.to_string(),
             "a required buffer could not be allocated"
+        );
+        #[cfg(feature = "masking")]
+        assert_eq!(
+            Error::RandomnessFailed.to_string(),
+            "operating-system randomness for masking failed"
         );
         assert_eq!(
             Error::AuthenticationFailed.to_string(),

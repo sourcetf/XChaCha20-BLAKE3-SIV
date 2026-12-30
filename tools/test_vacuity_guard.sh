@@ -93,6 +93,15 @@ if [ -s "$zero_targets" ]; then
             bad=1 ;;
           *) echo "note: tests/ultra.rs is empty because this leg does not enable ultra" ;;
         esac ;;
+      tests/masking.rs)
+        # `masking` implies `ultra`, NOT the reverse: a plain `--features ultra` leg
+        # does not compile `tests/masking.rs`, so ultra alone is NOT a match here.
+        case "$test_args" in
+          *masking*|*all-features*)
+            echo "::error::tests/masking.rs reported 0 passed (ignored $i, filtered $x) in a leg that enables masking ($test_args)"
+            bad=1 ;;
+          *) echo "note: tests/masking.rs is empty because this leg does not enable masking" ;;
+        esac ;;
       tests/v04.rs)
         case "$test_args" in
           *v04*|*all-features*)

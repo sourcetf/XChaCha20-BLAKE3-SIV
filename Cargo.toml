@@ -229,6 +229,33 @@ hardened = []
 # construction and covered by the same differential tests.
 # `ultra` is about defences, not about giving up speed for nothing.
 ultra = ["hardened", "rng", "dual-mac", "locked"]
+
+# Opt-in first-order Boolean masking of the v0.6 construction (audit item 2.3a).
+# Implies `ultra` and `v06` (it is the v0.6 construction, always available at
+# `v06` when `masking` is on): it is the `ultra` defence stack plus a separately invoked,
+# end-to-end masked engine in `crate::masking` (six entry points mirroring the
+# v0.6 set, wire-identical to `v06`). Derived secrets -- k_in, k_out, enc_seed,
+# inner, tag and enc_key/enc_nonce words -- are two-share Boolean-shared inside
+# the engine and are never unmasked between primitives. Per-operation mask
+# randomness comes from a per-call PRG re-keyed from `getrandom` (OS entropy);
+# failure of that source aborts with `Error::RandomnessFailed` and never falls
+# back to unmasked arithmetic.
+#
+# Deliberately NOT wired into the crate-root `encrypt`/`decrypt` or into the
+# unmasked `ultra` witness: turning it on for an existing call is explicit
+# (`masking::encrypt`), so `--all-features` builds do not silently run every
+# caller's messages at ~100-300x the cost, and a first-order masked evaluation
+# is not paired with a second unmasked evaluation of the same secret key in
+# the same process (which would leak through the unmasked evaluation).
+#
+# First-order protection only. It does not cover higher-order (multi-probe)
+# attacks, horizontal attacks on long repetitive loops, glitches on real
+# hardware, or leakage at the API boundary where input key/AAD/plaintext bytes
+# are read to be shared. It has NOT been validated by TVLA / ISO 17825 on
+# hardware, and software Boolean masking is not a certified hardware circuit:
+# a compiler is not forbidden from combining shares in registers. The mask PRG
+# itself runs unmasked on fresh per-operation seeds from the OS CSPRNG.
+masking = ["ultra", "v06"]
 # A second derivation through the shared `derive_tag` path on the verify path (it catches
 # a post-derivation rewrite of the stored value, not a fault inside the derivation). Defends
 # against a fault that pins the computed tag to a constant or to the received tag (both gates
