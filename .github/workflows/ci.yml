@@ -521,6 +521,156 @@ jobs:
           fi
           echo "CMake rejected explicit big-endian NEON as intended"
 
+  wasm64-simd:
+    name: BLAKE3 wasm64 SIMD (build + execute)
+    # Vendored BLAKE3's v128 backend is feature-gated on `wasm32_simd`. On `wasm64`
+    # targets it is compiled from `blake3/c/blake3_wasm64_simd.c` with `-msimd128`
+    # (rather than `src/wasm32_simd.rs`, because `core::arch::wasm64` is still an
+    # unstable nightly module). `wasm64-unknown-unknown` is a tier-3 target without
+    # prebuilt `core`/`std`, so tests use nightly `-Z build-std` here; the shipped
+    # library itself only requires stable Rust plus a `-msimd128` C compiler.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # nightly
+        with:
+          toolchain: nightly
+          components: rust-src
+      - name: install pinned Wasmtime with SHA-256 verification
+        run: |
+          set -euo pipefail
+          url="https://github.com/bytecodealliance/wasmtime/releases/download/v31.0.0/wasmtime-v31.0.0-x86_64-linux.tar.xz"
+          dest="$RUNNER_TEMP/wasmtime.tar.xz"
+          curl -fsSL --retry 3 -o "$dest" "$url"
+          echo "ba5f2aebd96d9d81bdb98e18ba6b98b9519c27256d37b1fce283dae00eef543e  $dest" | sha256sum -c -
+          tar -xJf "$dest" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasmtime-v31.0.0-x86_64-linux" >> "$GITHUB_PATH"
+      - name: verify wasm64 SIMD build and execution via minimal no_std cdylib
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/wasm64-probe"
+          mkdir -p "$work/src"
+          cat > "$work/Cargo.toml" <<EOF
+          [package]
+          name = "wci"
+          version = "0.1.0"
+          edition = "2021"
+
+          [lib]
+          crate-type = ["cdylib"]
+
+          [dependencies]
+          blake3 = { path = "$GITHUB_WORKSPACE/blake3", default-features = false, features = ["wasm32_simd"] }
+          EOF
+          cat > "$work/src/lib.rs" <<'EOF'
+          #![no_std]
+
+          #[panic_handler]
+          fn panic(_: &core::panic::PanicInfo) -> ! {
+              loop {}
+          }
+
+          fn hex32(s: &str) -> [u8; 32] {
+              let b = s.as_bytes();
+              let mut out = [0u8; 32];
+              let mut i = 0usize;
+              while i < 32 {
+                  let hi = (b[2 * i] as char).to_digit(16).unwrap() as u8;
+                  let lo = (b[2 * i + 1] as char).to_digit(16).unwrap() as u8;
+                  out[i] = (hi << 4) | lo;
+                  i += 1;
+              }
+              out
+          }
+
+          fn paint(len: usize) -> [u8; 16384] {
+              let mut buf = [0u8; 16384];
+              let mut i = 0usize;
+              while i < len {
+                  buf[i] = (i % 251) as u8;
+                  i += 1;
+              }
+              buf
+          }
+
+          const KEY: [u8; 32] = *b"whats the Elvish word for friend";
+
+          #[unsafe(no_mangle)]
+          pub extern "C" fn check_all() -> i32 {
+              if blake3::platform::Platform::detect().simd_degree() != 4 {
+                  return 1;
+              }
+              // Low-level SIMD compression vs portable chunk CV consistency, plus
+              // multi-chunk tree paths that exercise the 4-way hash_many kernel.
+              let key_words = blake3::platform::words_from_le_bytes_32(&KEY);
+              let block = [0xabu8; 64];
+              let plat = blake3::platform::Platform::detect();
+              let mut cv = key_words;
+              plat.compress_in_place(&mut cv, &block, 64, 0x1_0000_0005, 16);
+              let xof = plat.compress_xof(&key_words, &block, 64, 0x1_0000_0005, 16);
+              if xof[..32] != blake3::platform::le_bytes_from_words_32(&cv) {
+                  return 2;
+              }
+
+              // Official BLAKE3 test vectors (key = "whats the Elvish word for friend",
+              // input = repeating i % 251 bytes), unkeyed and keyed:
+              let cases: &[(usize, &str, &str)] = &[
+              (0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262", "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26"),
+              (1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213", "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b"),
+              (2, "7b7015bb92cf0b318037702a6cdd81dee41224f734684c2c122cd6359cb1ee63", "5392ddae0e0a69d5f40160462cbd9bd889375082ff224ac9c758802b7a6fd20a"),
+              (3, "e1be4d7a8ab5560aa4199eea339849ba8e293d55ca0a81006726d184519e647f", "39e67b76b5a007d4921969779fe666da67b5213b096084ab674742f0d5ec62b9"),
+              (63, "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b", "bb1eb5d4afa793c1ebdd9fb08def6c36d10096986ae0cfe148cd101170ce37ae"),
+              (64, "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98", "ba8ced36f327700d213f120b1a207a3b8c04330528586f414d09f2f7d9ccb7e6"),
+              (65, "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee", "c0a4edefa2d2accb9277c371ac12fcdbb52988a86edc54f0716e1591b4326e72"),
+              (127, "d81293fda863f008c09e92fc382a81f5a0b4a1251cba1634016a0f86a6bd640d", "c64200ae7dfaf35577ac5a9521c47863fb71514a3bcad18819218b818de85818"),
+              (128, "f17e570564b26578c33bb7f44643f539624b05df1a76c81f30acd548c44b45ef", "b04fe15577457267ff3b6f3c947d93be581e7e3a4b018679125eaf86f6a628ec"),
+              (129, "683aaae9f3c5ba37eaaf072aed0f9e30bac0865137bae68b1fde4ca2aebdcb12", "d4a64dae6cdccbac1e5287f54f17c5f985105457c1a2ec1878ebd4b57e20d38f"),
+              (1023, "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11", "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e"),
+              (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7", "75c46f6f3d9eb4f55ecaaee480db732e6c2105546f1e675003687c31719c7ba4"),
+              (1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444", "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"),
+              (2048, "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a", "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd1"),
+              (2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030", "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5"),
+              (3072, "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2", "044a0e7b172a312dc02a4c9a818c036ffa2776368d7f528268d2e6b5df191770"),
+              (4096, "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969", "befc660aea2f1718884cd8deb9902811d332f4fc4a38cf7c7300d597a081bfc0"),
+              (8192, "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63", "dc9637c8845a770b4cbf76b8daec0eebf7dc2eac11498517f08d44c8fc00d58a"),
+              (16384, "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4", "9e9fc4eb7cf081ea7c47d1807790ed211bfec56aa25bb7037784c13c4b707b0d"),
+              ];
+              let buf = paint(16384);
+              for &(len, h_hex, kh_hex) in cases {
+                  let input = &buf[..len];
+                  if blake3::hash(input).as_bytes() != &hex32(h_hex) {
+                      return 10;
+                  }
+                  if blake3::keyed_hash(&KEY, input).as_bytes() != &hex32(kh_hex) {
+                      return 11;
+                  }
+              }
+              0
+          }
+          EOF
+          # Tier-3 wasm64 needs build-std even for a no_std cdylib (core is not shipped prebuilt).
+          cargo +nightly build --manifest-path "$work/Cargo.toml" -Z build-std=core,compiler_builtins,alloc \
+            --target wasm64-unknown-unknown --release \
+            --config 'target.wasm64-unknown-unknown.rustflags=["-C", "linker=wasm-ld", "-C", "link-arg=--no-entry", "-C", "link-arg=--export=check_all"]'
+          wasm="$work/target/wasm64-unknown-unknown/release/wci.wasm"
+          test -s "$wasm" || { echo "::error::wasm64 probe module was not produced"; exit 1; }
+          # Require actual v128 opcodes in the compiled module: guard against a silent fallback.
+          python3 - "$wasm" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          # WebAssembly SIMD prefix opcode byte is 0xfd; require many SIMD instructions
+          # (a scalar portable build contains none).
+          count = data.count(bytes.fromhex("fd00")) + data.count(bytes.fromhex("fdae01"))
+          assert count >= 4, f"expected v128 instructions in compiled wasm64 module, found {count}"
+          print(f"wasm64 module contains v128 SIMD instructions (sample markers: {count})")
+          PY
+          out="$(wasmtime run --wasm memory64 --wasm simd --invoke check_all "$wasm" 2>/dev/null)"
+          if [ "$out" != "0" ]; then
+            echo "::error::wasm64 SIMD probe returned $out (expected 0)"
+            exit 1
+          fi
+          echo "wasm64 SIMD probe executed and returned 0"
   no-std:
     name: no_std target (thumbv7em)
     # `--no-default-features --all-targets` on a host with std only proves the source
@@ -1162,7 +1312,7 @@ jobs:
     # instrument had rotted could still cut a release -- contradicting this comment.
     # `stack-residue` is blocking and is a gate. The statistical `timing` job remains
     # advisory (host noise), while its instrument is a separate blocking job.
-    needs: [lint, test, windows, blake3-c, no-std, msrv, cross, cross-exec, differential, timing-instrument, stack-residue, supply-chain]
+    needs: [lint, test, windows, blake3-c, wasm64-simd, no-std, msrv, cross, cross-exec, differential, timing-instrument, stack-residue, supply-chain]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

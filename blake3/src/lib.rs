@@ -63,9 +63,14 @@
 //! enabling this feature will produce a binary that's not portable to CPUs
 //! without NEON support.
 //!
-//! The `wasm32_simd` feature enables the WASM SIMD implementation for all `wasm32-`
-//! targets. Similar to the `neon` feature, if `wasm32_simd` is enabled, WASM SIMD
-//! support is assumed. This may become the default in the future.
+//! The `wasm32_simd` feature enables the WASM SIMD128 implementation for all
+//! `wasm32-` and `wasm64-` targets (despite the historical name, `wasm64` uses it
+//! too). Similar to the `neon` feature, if `wasm32_simd` is enabled, WASM SIMD
+//! support is assumed. This may become the default in the future. On `wasm64`
+//! targets the kernels are compiled from `c/blake3_wasm64_simd.c` with `-msimd128`
+//! via a C compiler (set `CC` to `clang` when cross-compiling if needed), because
+//! Rust's `core::arch::wasm64` intrinsics module is still unstable
+//! (`simd_wasm64`).
 //!
 //! The `traits-preview` feature enables implementations of traits from the
 //! RustCrypto [`digest`] crate, and re-exports that crate as `traits::digest`.
@@ -131,6 +136,10 @@ mod sse41;
 #[cfg(blake3_wasm32_simd)]
 #[path = "wasm32_simd.rs"]
 mod wasm32_simd;
+
+#[cfg(blake3_wasm64_simd)]
+#[path = "wasm64_simd.rs"]
+mod wasm64_simd;
 
 #[cfg(feature = "traits-preview")]
 pub mod traits;

@@ -8,6 +8,30 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Vendored BLAKE3: `v128` SIMD support on `wasm64` targets
+
+Fixed the vendored BLAKE3 fork (`blake3/`) only enabling its `v128` SIMD backend on
+`wasm32-*` targets (`is_wasm32()` in `blake3/build.rs`). Enabling the `wasm32_simd`
+feature on a `wasm64-*` target now compiles and uses a v128 SIMD128 backend:
+
+- `blake3/build.rs` emits `blake3_wasm64_simd` and compiles the new
+  `blake3/c/blake3_wasm64_simd.c` with `-msimd128` when the `wasm32_simd` feature is
+  enabled on `wasm64` targets (`wasm32` targets are unchanged and continue to use
+  `src/wasm32_simd.rs`). C SIMD intrinsics are used because Rust's `core::arch::wasm64`
+  module is still behind the nightly `simd_wasm64` feature gate (`rust-lang/rust#90599`).
+- `blake3::platform::Platform` registers `WASM64_SIMD` with `simd_degree() == 4`,
+  `MAX_SIMD_DEGREE == 4`, `Platform::detect()`, the checked `Platform::wasm64_simd()`
+  constructor, `compress_in_place`/`compress_xof` and 4-way parallel `hash_many`
+  (with portable handling for the remaining 0–3 tail inputs and guard-page-safe
+  loads that never cross a block boundary).
+- Cross-compiling `blake3` for `wasm64` with `wasm32_simd` requires a C compiler with
+  `wasm64` SIMD support (set `CC` or `CC_wasm64_unknown_unknown` to `clang`); builds
+  without `wasm32_simd` are unchanged. Added a CI job (`wasm64-simd`, also a release
+  gate) that builds a `wasm64` module with `wasm32_simd`, checks that v128 opcodes
+  are present, and executes the official BLAKE3 KATs under Wasmtime with
+  `memory64` and SIMD enabled.
+
+
 ### Optional `masking` feature: first-order Boolean-masked v0.6 engine and fourth release bundle
 
 Added the opt-in Cargo feature `masking = ["ultra", "v06"]` (audit item 2.3a, power/EM

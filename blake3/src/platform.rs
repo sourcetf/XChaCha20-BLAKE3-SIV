@@ -11,7 +11,7 @@ cfg_if::cfg_if! {
         }
     } else if #[cfg(blake3_neon)] {
         pub const MAX_SIMD_DEGREE: usize = 4;
-    } else if #[cfg(blake3_wasm32_simd)] {
+    } else if #[cfg(any(blake3_wasm32_simd, blake3_wasm64_simd))] {
         pub const MAX_SIMD_DEGREE: usize = 4;
     } else {
         pub const MAX_SIMD_DEGREE: usize = 1;
@@ -33,7 +33,7 @@ cfg_if::cfg_if! {
         }
     } else if #[cfg(blake3_neon)] {
         pub const MAX_SIMD_DEGREE_OR_2: usize = 4;
-    } else if #[cfg(blake3_wasm32_simd)] {
+    } else if #[cfg(any(blake3_wasm32_simd, blake3_wasm64_simd))] {
         pub const MAX_SIMD_DEGREE_OR_2: usize = 4;
     } else {
         pub const MAX_SIMD_DEGREE_OR_2: usize = 2;
@@ -63,6 +63,9 @@ enum PlatformKind {
     #[cfg(blake3_wasm32_simd)]
     #[allow(non_camel_case_types)]
     WASM32_SIMD,
+    #[cfg(blake3_wasm64_simd)]
+    #[allow(non_camel_case_types)]
+    WASM64_SIMD,
 }
 
 impl Platform {
@@ -101,6 +104,12 @@ impl Platform {
         {
             return Platform(PlatformKind::WASM32_SIMD);
         }
+        #[cfg(blake3_wasm64_simd)]
+        {
+            // Like `wasm32_simd` above, SIMD128 support is assumed when the
+            // feature is enabled (Wasm has no runtime feature-query instruction).
+            return Platform(PlatformKind::WASM64_SIMD);
+        }
         Platform(PlatformKind::Portable)
     }
 
@@ -120,6 +129,8 @@ impl Platform {
             PlatformKind::NEON => 4,
             #[cfg(blake3_wasm32_simd)]
             PlatformKind::WASM32_SIMD => 4,
+            #[cfg(blake3_wasm64_simd)]
+            PlatformKind::WASM64_SIMD => 4,
         };
         debug_assert!(degree <= MAX_SIMD_DEGREE);
         degree
@@ -172,6 +183,10 @@ impl Platform {
             PlatformKind::WASM32_SIMD => {
                 crate::wasm32_simd::compress_in_place(cv, block, block_len, counter, flags)
             }
+            #[cfg(blake3_wasm64_simd)]
+            PlatformKind::WASM64_SIMD => {
+                crate::wasm64_simd::compress_in_place(cv, block, block_len, counter, flags)
+            }
         }
     }
 
@@ -216,6 +231,10 @@ impl Platform {
             #[cfg(blake3_wasm32_simd)]
             PlatformKind::WASM32_SIMD => {
                 crate::wasm32_simd::compress_xof(cv, block, block_len, counter, flags)
+            }
+            #[cfg(blake3_wasm64_simd)]
+            PlatformKind::WASM64_SIMD => {
+                crate::wasm64_simd::compress_xof(cv, block, block_len, counter, flags)
             }
         }
     }
@@ -589,6 +608,20 @@ impl Platform {
                     out,
                 )
             },
+            // Assumed to be safe if the "wasm32_simd" feature is on (wasm64 backend).
+            #[cfg(blake3_wasm64_simd)]
+            PlatformKind::WASM64_SIMD => unsafe {
+                crate::wasm64_simd::hash_many(
+                    inputs,
+                    key,
+                    counter,
+                    increment_counter,
+                    flags,
+                    flags_start,
+                    flags_end,
+                    out,
+                )
+            },
         }
     }
 
@@ -726,6 +759,12 @@ impl Platform {
         Some(Self(PlatformKind::WASM32_SIMD))
     }
 
+    #[cfg(blake3_wasm64_simd)]
+    pub fn wasm64_simd() -> Option<Self> {
+        // Assumed to be safe if the "wasm32_simd" feature is on for wasm64.
+        Some(Self(PlatformKind::WASM64_SIMD))
+    }
+
     /// Every backend this host can actually execute, for the guard-page tests.
     #[cfg(test)]
     #[allow(unreachable_code)]
@@ -761,6 +800,10 @@ impl Platform {
         #[cfg(blake3_wasm32_simd)]
         {
             all.push(Platform::wasm32_simd().unwrap());
+        }
+        #[cfg(blake3_wasm64_simd)]
+        {
+            all.push(Platform::wasm64_simd().unwrap());
         }
         all.into_iter()
     }

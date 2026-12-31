@@ -31,6 +31,9 @@ neon = []
 # The Wasm SIMD implementation does not participate in dynamic feature detection,
 # which is currently x86-only. If "wasm_simd" is on, Wasm SIMD support is assumed.
 # Note that not all Wasm implementations support the Wasm SIMD specification.
+# This feature applies to both wasm32 and wasm64 targets (on wasm64 the v128
+# kernels are compiled from C with -msimd128 because `core::arch::wasm64` is
+# still unstable in Rust; set `CC` to clang for cross builds if needed).
 # This may become the default in the future.
 wasm32_simd = []
 

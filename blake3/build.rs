@@ -105,6 +105,10 @@ fn is_wasm32() -> bool {
     target_components()[0] == "wasm32"
 }
 
+fn is_wasm64() -> bool {
+    target_components()[0] == "wasm64"
+}
+
 fn endianness() -> String {
     let endianness = env::var("CARGO_CFG_TARGET_ENDIAN").unwrap();
     assert!(endianness == "little" || endianness == "big");
@@ -303,6 +307,20 @@ fn build_wasm32_simd() {
     println!("cargo::rustc-cfg=blake3_wasm32_simd");
 }
 
+fn build_wasm64_simd() {
+    assert!(is_wasm64());
+    // `core::arch::wasm32` is not compiled on wasm64 targets and `core::arch::wasm64`
+    // is still unstable (`simd_wasm64`), so the v128 kernels for wasm64 live in C
+    // (`c/blake3_wasm64_simd.c`) compiled with `-msimd128` (requires a C compiler
+    // with wasm64 SIMD support such as clang; callers cross-compiling with a
+    // gcc-default `cc` setup set `CC` or `CC_wasm64_unknown_unknown` to clang).
+    println!("cargo::rustc-cfg=blake3_wasm64_simd");
+    let mut build = new_build();
+    build.file("c/blake3_wasm64_simd.c");
+    build.flag("-msimd128");
+    build.compile("blake3_wasm64_simd");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // If CFLAGS is set, make sure LTO is disabled by appending -fno-lto. (We can't do this with
     // .flag() later on, because CFLAGS takes precedence.) Any mismatch between the C compiler and
@@ -329,6 +347,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "blake3_avx512_ffi",
         "blake3_neon",
         "blake3_wasm32_simd",
+        "blake3_wasm64_simd",
     ];
     for cfg_name in all_cfgs {
         // https://doc.rust-lang.org/cargo/reference/build-scripts.html#outputs-of-the-build-script
@@ -375,6 +394,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if is_wasm32() && is_wasm32_simd() {
         build_wasm32_simd();
+    }
+
+    if is_wasm64() && is_wasm32_simd() {
+        build_wasm64_simd();
     }
 
     // The `cc` crate doesn't automatically emit rerun-if directives for the

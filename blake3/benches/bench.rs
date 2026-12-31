@@ -154,6 +154,12 @@ fn bench_many_chunks_wasm(b: &mut Bencher) {
     bench_many_chunks_fn(b, Platform::wasm32_simd().unwrap());
 }
 
+#[bench]
+#[cfg(blake3_wasm64_simd)]
+fn bench_many_chunks_wasm64(b: &mut Bencher) {
+    bench_many_chunks_fn(b, Platform::wasm64_simd().unwrap());
+}
+
 // TODO: When we get const generics we can unify this with the chunks code.
 fn bench_many_parents_fn(b: &mut Bencher, platform: Platform) {
     let degree = platform.simd_degree();
@@ -223,6 +229,12 @@ fn bench_many_parents_neon(b: &mut Bencher) {
 #[cfg(blake3_wasm32_simd)]
 fn bench_many_parents_wasm(b: &mut Bencher) {
     bench_many_parents_fn(b, Platform::wasm32_simd().unwrap());
+}
+
+#[bench]
+#[cfg(blake3_wasm64_simd)]
+fn bench_many_parents_wasm64(b: &mut Bencher) {
+    bench_many_parents_fn(b, Platform::wasm64_simd().unwrap());
 }
 
 fn bench_atonce(b: &mut Bencher, len: usize) {
