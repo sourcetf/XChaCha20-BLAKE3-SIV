@@ -123,6 +123,203 @@ fn main() {
     println!("cargo:rerun-if-changed=blake3/Cargo.toml");
     println!("cargo:rerun-if-changed=subtle/Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(xsiv_wasm64_chacha_simd)");
+    println!("cargo:rerun-if-changed=src/wasm64_chacha.c");
+    configure_wasm64_chacha_simd(&manifest_dir);
+}
+
+/// Build `src/wasm64_chacha.c` with `-msimd128` for `wasm64-*` targets when the
+/// `pure` feature is off and a supporting C compiler (clang) is available.
+///
+/// `wasm64` cannot use `core::arch::wasm64` on stable Rust (`simd_wasm64` is
+/// unstable), so its ChaCha20 SIMD128 kernels are compiled here without adding a
+/// `cc` build-dependency (which would alter `Cargo.lock`). The object file is
+/// wrapped into an `ar` static archive with a symbol index in `OUT_DIR` and
+/// linked with `cargo:rustc-link-lib=static`, which propagates from this crate's
+/// rlib to downstream `cdylib` and binary targets.
+///
+/// If no compiler accepts `-msimd128`, fall back to the scalar ChaCha20 core with
+/// a build warning instead of failing the build. Callers cross-compiling on a
+/// host whose default `cc` cannot target wasm64 SIMD can point `CC` (or
+/// `CC_<target>`) at `clang`.
+fn configure_wasm64_chacha_simd(manifest_dir: &std::path::Path) {
+    let target = env::var("TARGET").unwrap_or_default();
+    if !target.starts_with("wasm64") || env::var_os("CARGO_FEATURE_PURE").is_some() {
+        return;
+    }
+    let underscored = target.replace('-', "_");
+    for key in [
+        format!("CC_{target}"),
+        format!("CC_{underscored}"),
+        "TARGET_CC".to_string(),
+        "CC".to_string(),
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    let mut cc_candidates: Vec<String> = [
+        format!("CC_{target}"),
+        format!("CC_{underscored}"),
+        "TARGET_CC".to_string(),
+        "CC".to_string(),
+    ]
+    .into_iter()
+    .filter_map(|key| env::var(key).ok().filter(|v| !v.trim().is_empty()))
+    .collect();
+    cc_candidates.push("clang".to_string());
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    let obj = out_dir.join("xsiv_wasm64_chacha.o");
+    let src_file = manifest_dir.join("src/wasm64_chacha.c");
+    let triple_arg = format!("--target={target}");
+
+    let mut compiled = false;
+    for cc in &cc_candidates {
+        // A bare path that exists on disk (`C:\Program Files\LLVM\bin\clang.exe`
+        // without surrounding quotes) must not be split on its internal space;
+        // only wrapper/flag spellings (`ccache clang -foo`, `"/path a/clang" -x`)
+        // are tokenised by `split_cc_command`.
+        let trimmed = cc.trim();
+        let tokens = if std::path::Path::new(trimmed).is_file() {
+            vec![trimmed.to_string()]
+        } else {
+            split_cc_command(trimmed)
+        };
+        let Some((prog, args)) = tokens.split_first() else {
+            continue;
+        };
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args);
+        cmd.args([
+            triple_arg.as_str(),
+            "-msimd128",
+            "-std=c11",
+            "-O2",
+            "-fno-builtin",
+            "-c",
+            src_file.to_str().expect("utf-8 source path"),
+            "-o",
+            obj.to_str().expect("utf-8 object path"),
+        ]);
+        cmd.stderr(std::process::Stdio::null());
+        if let Ok(st) = cmd.status() {
+            if st.success() {
+                compiled = true;
+                break;
+            }
+        }
+    }
+
+    if !compiled {
+        println!(
+            "cargo:warning=no C compiler supporting `-msimd128` found for {target} \
+             (set CC=clang to enable wasm64 ChaCha20 SIMD128); using scalar ChaCha20"
+        );
+        return;
+    }
+
+    let bytes = match std::fs::read(&obj) {
+        Ok(b) => b,
+        Err(error) => {
+            println!(
+                "cargo:warning=could not read compiled wasm64 ChaCha object ({error}); using scalar ChaCha20"
+            );
+            return;
+        }
+    };
+    let archive = out_dir.join("libxsiv_wasm64_chacha.a");
+    if let Err(error) = write_chacha_archive(&archive, &bytes) {
+        println!(
+            "cargo:warning=could not write wasm64 ChaCha archive ({error}); using scalar ChaCha20"
+        );
+        return;
+    }
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=xsiv_wasm64_chacha");
+    println!("cargo:rustc-cfg=xsiv_wasm64_chacha_simd");
+}
+
+/// Split a `CC` environment value (`"clang"`, `"ccache clang -target …"`, or
+/// `"/path with spaces/clang"` with optional surrounding quotes) into program
+/// and argument tokens.
+fn split_cc_command(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote = None;
+    for ch in s.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"') | (None, '\'') => quote = Some(ch),
+            (None, c) if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            (_, c) => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Write a Unix `ar` archive holding the object and a standard symbol index
+/// (`/` member: big-endian u32 count, member offsets, NUL-terminated names) for
+/// the ChaCha C kernel's two exported symbols. `wasm-ld` resolves static
+/// archives through this index.
+fn write_chacha_archive(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let symbols = [
+        "xsiv_chacha20_xor_blocks2_wasm64",
+        "xsiv_chacha20_block1_wasm64",
+    ];
+    let names_bytes: usize = symbols.iter().map(|s| s.len() + 1).sum();
+    let index_body_len = 4 + symbols.len() * 4 + names_bytes;
+    let index_padded = index_body_len + (index_body_len % 2);
+    let obj_offset = 8 + 60 + index_padded;
+
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(b"!<arch>\n")?;
+    write_ar_header(&mut f, "/", index_body_len)?;
+
+    let mut idx = Vec::with_capacity(index_body_len);
+    idx.extend_from_slice(&(symbols.len() as u32).to_be_bytes());
+    for _ in &symbols {
+        idx.extend_from_slice(&(obj_offset as u32).to_be_bytes());
+    }
+    for sym in &symbols {
+        idx.extend_from_slice(sym.as_bytes());
+        idx.push(0);
+    }
+    f.write_all(&idx)?;
+    if index_body_len % 2 != 0 {
+        f.write_all(b"\n")?;
+    }
+
+    write_ar_header(&mut f, "chacha.o", data.len())?;
+    f.write_all(data)?;
+    if data.len() % 2 != 0 {
+        f.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+fn write_ar_header(f: &mut std::fs::File, name: &str, size: usize) -> std::io::Result<()> {
+    use std::io::Write;
+    // System V / GNU `ar` terminates regular member names with `/` inside the
+    // 16-byte name field (`/` alone names the symbol-index member).
+    let field_name = if name == "/" {
+        "/".to_string()
+    } else {
+        format!("{name}/")
+    };
+    assert!(field_name.len() <= 16, "ar member name too long: {name}");
+    let hdr = format!(
+        "{field_name:<16}{:<12}{:<6}{:<8}{:<6}{:<10}`\n",
+        0, 0, 0, 0o100644, size
+    );
+    assert_eq!(hdr.len(), 60);
+    f.write_all(hdr.as_bytes())
 }
 
 /// The `(name, version)` fields of the `[package]` table in a Cargo manifest.
@@ -1217,6 +1414,79 @@ package.name = \"not-the-fork\"
 package.version = \"0.0.0\"
 ";
         assert_eq!(package_name_and_version(manifest), (None, None));
+    }
+
+    #[test]
+    fn split_cc_command_handles_quotes_wrappers_and_space_paths() {
+        assert_eq!(split_cc_command("clang"), vec!["clang"]);
+        assert_eq!(
+            split_cc_command("ccache clang -O2"),
+            vec!["ccache", "clang", "-O2"]
+        );
+        let win = r"C:\Program Files\LLVM\bin\clang.exe";
+        let quoted = format!("\"{}\" --target=x", win);
+        assert_eq!(split_cc_command(&quoted), vec![win, "--target=x"]);
+        assert!(split_cc_command("   ").is_empty());
+    }
+
+    #[test]
+    fn write_chacha_archive_emits_valid_ar_with_symbol_index() {
+        let dir = std::env::temp_dir().join(format!(
+            "xsiv-ar-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("libxsiv_wasm64_chacha.a");
+        // Fake object bytes of odd length to exercise odd-byte newline padding.
+        let obj: Vec<u8> = (0u8..201).collect();
+        write_chacha_archive(&path, &obj).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(&bytes[..8], b"!<arch>\n");
+        // First member: symbol index ("/").
+        assert_eq!(&bytes[8..24], b"/               ");
+        assert_eq!(&bytes[66..68], b"`\n");
+        let idx_size: usize = std::str::from_utf8(&bytes[56..66])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let idx_end = 8 + 60 + idx_size + (idx_size % 2);
+        let idx = &bytes[68..68 + idx_size];
+        assert_eq!(u32::from_be_bytes(idx[..4].try_into().unwrap()), 2);
+        let obj_offset = idx_end;
+        assert_eq!(
+            u32::from_be_bytes(idx[4..8].try_into().unwrap()) as usize,
+            obj_offset
+        );
+        assert_eq!(
+            u32::from_be_bytes(idx[8..12].try_into().unwrap()) as usize,
+            obj_offset
+        );
+        let expected_names = b"xsiv_chacha20_xor_blocks2_wasm64\0xsiv_chacha20_block1_wasm64\0";
+        assert_eq!(&idx[12..], expected_names.as_slice());
+
+        // Second member: the object itself.
+        assert_eq!(&bytes[obj_offset..obj_offset + 60][58..60], b"`\n");
+        assert!(std::str::from_utf8(&bytes[obj_offset..obj_offset + 16])
+            .unwrap()
+            .starts_with("chacha.o/"));
+        let obj_size: usize = std::str::from_utf8(&bytes[obj_offset + 48..obj_offset + 58])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(obj_size, obj.len());
+        assert_eq!(
+            &bytes[obj_offset + 60..obj_offset + 60 + obj.len()],
+            &obj[..]
+        );
+        assert_eq!(bytes.len(), obj_offset + 60 + obj.len() + (obj.len() % 2));
     }
 
     #[test]

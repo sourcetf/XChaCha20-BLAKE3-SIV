@@ -8,6 +8,45 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### WebAssembly SIMD128 (`wasm32` and `wasm64`) and CI build-and-execute gates
+
+Wire format and public API are unchanged (KATs and `tests/vectors_v06.txt` verified
+identical on wasm32 and wasm64). Previously this crate had neither BLAKE3 SIMD nor
+ChaCha20 SIMD on WebAssembly and CI never compiled or executed the crate itself on
+a wasm target:
+
+- **BLAKE3 `wasm32_simd` is enabled by default** in the crate's `blake3` path
+  dependency (`Cargo.lock` and all vendored lockfiles unchanged). In the vendored
+  BLAKE3 fork (`blake3/`), `pure` now overrides `wasm32_simd` (builds cleanly and
+  emits no `v128` instead of compiling SIMD or panicking), and on `wasm64` its
+  `build.rs` probes `-msimd128` support before compiling `c/blake3_wasm64_simd.c`
+  and falls back to portable scalar with a warning when unsupported.
+- **ChaCha20 `v128` kernels on the main path**: pure-Rust `core::arch::wasm32`
+  two-block interleaved (`blocks2_xor`) and single-block (`block1`) kernels on
+  `wasm32`, and a clang-compiled `<wasm_simd128.h>` C kernel (`src/wasm64_chacha.c`,
+  linked via a symbol-indexed `ar` archive written by `build.rs` with no `cc`
+  build-dependency) on `wasm64`. Missing `-msimd128` compiler on `wasm64` falls
+  back to scalar with a warning. `pure` and Kani disable both ChaCha20 and BLAKE3
+  SIMD on wasm so `pure` modules run on engines with SIMD disabled. The `ultra`
+  witness stays pure scalar for fault diversity.
+- **Measured in Wasmtime 31 on this host** (interleaved A/B, medians): `hardened`
+  1 MiB encrypt/decrypt improved **4.74x / 4.94x** (63/60 -> 300/296 MiB/s) and
+  `ultra` improved **1.51x / 1.79x**; `wasm64` SIMD vs scalar fallback improved
+  **4.38x / 4.46x** at 1 MiB (`performance.md` 2026-12-31 WebAssembly section).
+- **Feature contract on bare wasm documented and tested**: `rng` (hence `ultra`
+  and `masking`) builds and runs out of the box on `wasm32-wasip1`, whereas on
+  `wasm32/64-unknown-unknown` it requires the application to enable a
+  `getrandom` 0.4 backend (`wasm_js` or custom `getrandom_backend`); this crate
+  never substitutes weak entropy (`README.md`, "WebAssembly").
+- **CI**: new `wasm32-simd` job and extended `wasm64-simd` job run
+  `tools/wasm_check.py` — real unit tests (including `ultra`, `masking`, revisions
+  and new wasm SIMD unit tests), KAT/differential/security suites under Wasmtime
+  on `wasm32-wasip1` (both SIMD-enabled and with SIMD disabled for `pure`), bare
+  `wasm32-unknown-unknown` feature checks, and `wasm64-unknown-unknown` `cdylib`
+  execution against published KATs for clang SIMD, missing-compiler fallback and
+  `pure`. `wasm32-simd` is added to `release`'s `needs` so no release is cut
+  without both passing.
+
 ### `ultra` witness scalar-kernel performance optimisation (no security-model change)
 
 Optimised the `ultra` second implementation (`src/witness.rs`) internally without
@@ -46,12 +85,14 @@ feature on a `wasm64-*` target now compiles and uses a v128 SIMD128 backend:
   constructor, `compress_in_place`/`compress_xof` and 4-way parallel `hash_many`
   (with portable handling for the remaining 0–3 tail inputs and guard-page-safe
   loads that never cross a block boundary).
-- Cross-compiling `blake3` for `wasm64` with `wasm32_simd` requires a C compiler with
-  `wasm64` SIMD support (set `CC` or `CC_wasm64_unknown_unknown` to `clang`); builds
-  without `wasm32_simd` are unchanged. Added a CI job (`wasm64-simd`, also a release
-  gate) that builds a `wasm64` module with `wasm32_simd`, checks that v128 opcodes
-  are present, and executes the official BLAKE3 KATs under Wasmtime with
-  `memory64` and SIMD enabled.
+- Cross-compiling `blake3` for `wasm64` with `wasm32_simd` for SIMD uses a C
+  compiler with `wasm64` SIMD support (set `CC` or `CC_wasm64_unknown_unknown` to
+  `clang`); when no `-msimd128` compiler is found, `build.rs` now warns and falls
+  back to portable scalar (see the WebAssembly entry above). The CI job
+  (`wasm64-simd`, also a release gate) builds a `wasm64` module with `wasm32_simd`,
+  checks that v128 opcodes are present, and executes the official BLAKE3 KATs
+  under Wasmtime with `memory64` and SIMD enabled — and now also executes this
+  crate's own `wasm64` SIMD, fallback and `pure` builds via `tools/wasm_check.py`.
 
 
 ### Optional `masking` feature: first-order Boolean-masked v0.6 engine and fourth release bundle

@@ -37,7 +37,8 @@
 //!
 //! Scope, because "whole call graph" is wider than the mechanism:
 //!
-//! * The scan reads `src/lib.rs` only. `src/witness.rs` has its own ChaCha20 counter
+//! * The census and arithmetic pins read the non-test text of `src/lib.rs` and
+//!   `src/v03.rs` (`non_test_source()` below). `src/witness.rs` has its own ChaCha20 counter
 //!   loop (`keystream_xor`) but makes no call to the names below, and `src/proofs.rs`
 //!   is `#[cfg(kani)]`; a call *moved* into either file would leave this census
 //!   unchanged. That split is named here rather than pretended away; the counters
@@ -98,14 +99,23 @@ const CALL_SITES: &[(&str, usize)] = &[
     // temporary; the test-only wrapper still carries the old name. It is now called
     // once, from the fallback arm of the tail dispatcher.
     ("chacha20_block_into(", 1),
-    // The tail dispatcher: one-block SIMD (`x86_simd::block1`) on x86_64, scalar
-    // elsewhere; both tails of `chacha20_apply` pass their own `ctr`.
+    // The tail dispatcher: one-block SIMD (`x86_simd::block1` on x86_64, v128 on
+    // SIMD-enabled wasm) and scalar elsewhere; both tails of `chacha20_apply`
+    // pass their own `ctr`.
     ("chacha20_block_tail(", 2),
+    // WebAssembly SIMD128 kernels (`cfg`-gated on `wasm32` / clang-enabled `wasm64`,
+    // disabled by `pure` and Kani): one single-block tail call each in
+    // `chacha20_block_tail` and one two-block loop call each in `chacha20_apply`.
+    // All four forward their enclosing function's own `ctr`.
+    ("wasm32_simd::block1(", 1),
+    ("wasm64_simd::block1(", 1),
+    ("wasm32_simd::blocks2_xor(", 1),
+    ("wasm64_simd::blocks2_xor(", 1),
 ];
 /// How many names [`CALL_SITES`] must enumerate. Deleting a row is otherwise invisible:
 /// the scan simply stops looking for that name, and every assertion about the rows that
 /// remain still holds (measured — see the table's doc).
-const ENUMERATED_NAMES: usize = 10;
+const ENUMERATED_NAMES: usize = 14;
 
 /// The counter *arithmetic* inside the keystream paths, which the call-site census
 /// above cannot see: how far each kernel's caller advances `ctr`, and which counter
@@ -122,6 +132,7 @@ const ENUMERATED_NAMES: usize = 10;
 const COUNTER_STEPS: &[(&str, usize)] = &[
     ("ctr = ctr.wrapping_add(8);", 1),
     ("ctr = ctr.wrapping_add(4);", 2),
+    ("ctr = ctr.wrapping_add(2);", 2),
     ("ctr = ctr.wrapping_add(1);", 1),
     ("counter.wrapping_add(7) as i32,", 1),
     ("counter.wrapping_add(6) as i32,", 1),
@@ -129,9 +140,12 @@ const COUNTER_STEPS: &[(&str, usize)] = &[
     ("counter.wrapping_add(4) as i32,", 1),
     ("counter.wrapping_add(3) as i32,", 2),
     ("counter.wrapping_add(2) as i32,", 2),
-    ("counter.wrapping_add(1) as i32,", 2),
+    ("counter.wrapping_add(1) as i32,", 3),
     ("counter.wrapping_add(3),", 1),
     ("counter.wrapping_add(2),", 1),
+    // 1: `aarch64_simd::blocks4` lane 1 (`x86_simd` spells its lanes `as i32`).
+    // `wasm32_simd::blocks2_xor` lane 1's `i32x4(counter.wrapping_add(1) as i32, ...)`
+    // is counted under the `as i32` row above (whose count is 3 for that reason).
     ("counter.wrapping_add(1),", 1),
 ];
 
@@ -390,9 +404,9 @@ fn every_keystream_call_site_starts_the_counter_at_zero() {
     // name: measured, a helper with `let counter = 5u32;` around a moved
     // `chacha20_keystream` call kept every count, every argument check and the
     // literal-1 count green while the message keystream started at block 5 (keystream
-    // reuse, and a wrap before the length limit is reached). These seven lines are the
-    // internal dispatch: the two wrappers forwarding their own `counter` parameter,
-    // the SIMD kernels and the two scalar tails receiving the `ctr` their caller owns.
+    // reuse, and a wrap before the length limit is reached). These thirteen lines are
+    // the internal dispatch: the two wrappers forwarding their own `counter`
+    // parameter and eleven SIMD/tail sites receiving the `ctr` their caller owns.
     forwarding.sort();
     let mut expected: Vec<String> = [
         "chacha20_apply(key, counter, nonce, &Input::Keystream, out);",
@@ -404,6 +418,10 @@ fn every_keystream_call_site_starts_the_counter_at_zero() {
         "unsafe { x86_simd::block1(key, ctr, nonce, out) };",
         "unsafe { x86_simd::blocks4(key, ctr, nonce, &mut ks) };",
         "unsafe { x86_simd::blocks8(key, ctr, nonce, &mut ks) };",
+        "unsafe { wasm32_simd::block1(key, ctr, nonce, out) };",
+        "unsafe { wasm64_simd::block1(key, ctr, nonce, out) };",
+        "unsafe { wasm32_simd::blocks2_xor(key, ctr, nonce, src, output.as_mut_ptr().add(off)) };",
+        "unsafe { wasm64_simd::blocks2_xor(key, ctr, nonce, src, output.as_mut_ptr().add(off)) };",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -486,11 +504,20 @@ fn the_counter_steps_are_the_block_arithmetic() {
         "counter.wrapping_add(1),",
         "counter.wrapping_add(2),",
         "counter.wrapping_add(3),",
+        // wasm32_simd::blocks2_xor lane 1 (`nb = i32x4(counter.wrapping_add(1) as i32, ...)`).
+        // Lane 0 (`na`) is bare `counter as i32`, like the wide kernels above, so the
+        // `counter.wrapping_add(` filter does not list it. wasm64's two-block pair is
+        // built in C (`src/wasm64_chacha.c` forms `ctr` and `ctr + 1u` and advances its
+        // own `ctr += 2u` per 128-byte step); its Rust wrapper forwards `counter`/`ctr`
+        // and is pinned in `CALL_SITES` and `forwarding` above.
+        "letnb=i32x4(counter.wrapping_add(1)asi32,n0,n1,n2);",
         // The callers' advances, in dispatch order: AVX2 (8 blocks), SSE2 (4), NEON (4),
-        // then the scalar tail (1).
+        // wasm32 two-block loop (2), wasm64 two-block loop (2), then the scalar tail (1).
         "ctr=ctr.wrapping_add(8);",
         "ctr=ctr.wrapping_add(4);",
         "ctr=ctr.wrapping_add(4);",
+        "ctr=ctr.wrapping_add(2);",
+        "ctr=ctr.wrapping_add(2);",
         "ctr=ctr.wrapping_add(1);",
     ];
     assert_eq!(
@@ -511,20 +538,23 @@ fn the_counter_steps_are_the_block_arithmetic() {
     // And every `.wrapping_add(` in the non-test source is accounted for, so a counter
     // step *renamed* away from `ctr`/`counter` (say a new `ctr2.wrapping_add(1)`) still
     // trips this test: the sequence above matches only those two names; this total counts
-    // any arithmetic spelled that way. The counter arithmetic contributes 17 (the
-    // sequence above), and the six non-counter occurrences are the four adds of the
-    // scalar quarter round `qr`, the feed-forward add in `chacha20_block`, and the
-    // pointer-alignment add in the unaligned-fill helper. Exact, not a floor, for the
-    // same reason as the table: a floor survives arithmetic being removed.
+    // any arithmetic spelled that way. The counter arithmetic contributes 20 (17
+    // before the wasm two-block loops, plus wasm32's lane-1 `counter.wrapping_add(1)`
+    // and the two `ctr.wrapping_add(2)` loop advances; wasm64's inner loop counter
+    // `ctr += 2u` lives in the C file `src/wasm64_chacha.c`), and the six non-counter
+    // occurrences are the four adds of the scalar quarter round `qr`, the
+    // feed-forward add in `chacha20_block`, and the pointer-alignment add in the
+    // unaligned-fill helper. Exact, not a floor, for the same reason as the table:
+    // a floor survives arithmetic being removed.
     let occurrences: usize = body
         .split_whitespace()
         .collect::<String>()
         .matches(".wrapping_add(")
         .count();
     assert_eq!(
-        occurrences, 23,
+        occurrences, 26,
         "the number of `.wrapping_add(` occurrences in the non-test source changed \
-         ({occurrences}, pinned at 23): the counter steps are pinned by name *and* order \
+         ({occurrences}, pinned at 26): the counter steps are pinned by name *and* order \
          above, so this count is what catches arithmetic under a renamed variable or at a \
          new site. Work out which occurrence appeared or disappeared before updating the \
          number."

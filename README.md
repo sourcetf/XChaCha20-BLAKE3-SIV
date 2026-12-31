@@ -241,12 +241,12 @@ green push to `main`, so there is always a stable revision to name.
   "What this crate cannot fix for you" below. Debug builds spill additional secret
   copies; do not run them with real keys.
 - **`no_std`** — with `alloc`. Every AEAD call uses the 16 KiB `scrub_stack` frame: reserve at least `stack_requirement_bytes()` (32 KiB) of thread stack, including on bare-metal targets.
-- **SIMD** — SSE2 / AVX2 on x86-64, NEON on aarch64, with a scalar reference
+- **SIMD** — SSE2 / AVX2 on x86-64, NEON on aarch64, and 128-bit `v128` on WebAssembly SIMD128 targets (`wasm32` via Rust `core::arch::wasm32` intrinsics; `wasm64` via a clang-compiled C kernel, falling back to scalar when no `-msimd128` compiler is available — see "WebAssembly (`wasm32` and `wasm64`)" below), with a scalar reference
   fallback on every other target. All backends are held byte-identical to the
   scalar path by differential tests, and to *each other* by
   `test_all_accelerated_paths_agree_on_a_boundary_corpus`, whose expected digest
-  was produced identically by AVX2, SSE2-only, NEON, scalar, and a big-endian
-  target. CI runs that test under qemu on aarch64, i686, powerpc64 and riscv64, so
+  was produced identically by AVX2, SSE2-only, NEON, scalar, WebAssembly `v128` and a big-endian
+  target. CI runs that test under qemu on aarch64, i686, powerpc64 and riscv64 and under Wasmtime on `wasm32-wasip1`, so
   one backend drifting from the others fails there.
 - **No hidden entropy** — `encrypt` is a deterministic function of
   `(key, nonce, aad, plaintext)`; nothing is drawn from a random source
@@ -786,7 +786,9 @@ the checkout carries the maintained `blake3/` and `subtle/` forks.)
 
 `ultra` includes `rng`, which pulls in `getrandom` and therefore needs an OS entropy
 source. It **does not build on bare-metal `no_std` targets** (e.g. `--features ultra
---target thumbv7em-none-eabihf` fails with `getrandom`'s "target is not supported");
+--target thumbv7em-none-eabihf` fails with `getrandom`'s "target is not supported"; bare
+`wasm32/64-unknown-unknown` also fails without a configured `getrandom` backend —
+see "WebAssembly (`wasm32` and `wasm64`)" — while `wasm32-wasip1` works out of the box);
 a `no_std` caller that wants those defences without OS randomness should spell them
 out as `features = ["hardened", "dual-mac"]` — `ultra` minus the witness, minus
 `rng` (which cannot build there), and minus `locked` (functional only on Linux
@@ -1423,6 +1425,81 @@ Kani proves properties of the *implementation*, not cryptographic hardness.
 which a SAT solver has no model of; that half rests on the underlying primitives
 and on using them as specified.
 
+## WebAssembly (`wasm32` and `wasm64`)
+
+`wasm32` and `wasm64` are supported `no_std` (with `alloc`) targets with SIMD128
+acceleration on **both** halves of the tag computation (BLAKE3 and ChaCha20). Wire
+bytes are identical to every native target — verified on `wasm32-wasip1` by
+`test_all_accelerated_paths_agree_on_a_boundary_corpus`, the differential fixtures
+and `tests/vectors_v06.txt`, and on `wasm64-unknown-unknown` by `tools/wasm_check.py`
+replaying `tests/vectors_v06.txt`.
+
+| Target | `no_std` (no OS entropy) | `rng` / `ultra` / `masking` | ChaCha20 backend (default features) | BLAKE3 backend (`simd_degree()`) |
+| --- | --- | --- | --- | --- |
+| `wasm32-wasip1` (WASI preview1) | Yes | **Yes** (WASI `random_get` via `getrandom`'s `wasi_p1` backend) | `wasm32_simd` (pure-Rust `core::arch::wasm32` `v128`, 2-block ILP kernel + `block1` tail; no C compiler needed) | `WASM32_SIMD` (`4`), pure-Rust `core::arch::wasm32` |
+| `wasm32-unknown-unknown` (browser / bare wasm) | Yes | Only if the host configures a `getrandom` backend (e.g. enabling `getrandom = { version = "0.4", features = ["wasm_js"] }` in the top-level crate, or `--cfg getrandom_backend="custom"` with `__getrandom_v03_custom` supplied by the host — see below) | Same as above (`wasm32_simd`, enabled by default) | `WASM32_SIMD` (`4`) |
+| `wasm64-unknown-unknown` | Yes | Same host-`getrandom` requirement as `wasm32-unknown-unknown` (no WASI N64 target is assumed) | `wasm64_simd` **when a C compiler accepting `-msimd128` (clang) is found** (`src/wasm64_chacha.c`, compiled by `build.rs`); otherwise automatic scalar fallback with a `cargo:warning` | `WASM64_SIMD` (`4`) with a `-msimd128` C compiler; otherwise `Portable` (`1`) with a build warning |
+
+**Why `rng` / `ultra` / `masking` do not build on bare `wasm32-unknown-unknown` or
+`wasm64-unknown-unknown` out of the box.** This crate's `getrandom` dependency is
+declared with `default-features = false` and never enables `wasm_js` on its own:
+enabling `wasm_js` would pull `wasm-bindgen`/`js-sys` into consumers' lockfiles and
+tie a bare Rust `no_std` build to a JavaScript host. Without a backend,
+`getrandom` 0.4 emits `compile_error!("The wasm32/64-unknown-unknown are not
+supported by default...")`. The crate never substitutes weak or deterministic
+"randomness" to make a feature compile. On `wasm32-wasip1` no extra configuration
+is needed (`ultra`, `masking` and `--all-features` build and pass their tests in
+Wasmtime). On `wasm32/64-unknown-unknown` in a browser/JS host you can enable
+`getrandom`'s `wasm_js` backend from your own crate — Cargo unifies features
+across the graph, so this crate's `getrandom` dependency then compiles with
+`Crypto.getRandomValues` (`getrandom = { version = "0.4", features = ["wasm_js"] }`;
+verified against `getrandom` 0.4.4's `src/backends.rs`). Alternatively, on any
+target including bare `no_std` WASM, pass `--cfg getrandom_backend="custom"` in
+`RUSTFLAGS` and implement `getrandom`'s `__getrandom_v03_custom` symbol
+(`extern "Rust" fn __getrandom_v03_custom(*mut u8, usize) -> Result<(), getrandom::Error>`)
+in your crate (or `getrandom_backend="extern_impl"`). Neither path is enabled by default
+here because both are host-specific choices that belong to the binary author.
+
+**`pure` disables all WebAssembly SIMD128, not just BLAKE3's.** The `pure` feature
+turns off both BLAKE3's `wasm32_simd`/`wasm64_simd` backends and this crate's own
+`wasm32_simd`/`wasm64_simd` ChaCha20 kernels (and `blake3/build.rs` in this fork lets
+`pure` override `wasm32_simd` rather than panicking on conflicting features). A
+`--features pure` module contains **no `v128` instructions**: it runs on runtimes
+built without SIMD128, whereas the default module requires Wasmtime/engines with
+the `simd` proposal enabled (`wasmtime run --wasm simd`, enabled by default in
+current Wasmtime). Use `pure` for JS engines or embedded wasm runtimes with SIMD
+disabled; `--all-features` includes `pure`, so `--all-features` on wasm is scalar
+by design (CI tests both non-`pure` SIMD and `pure` explicitly).
+
+**`wasm64` toolchain notes.**
+
+* Stable Rust can compile this crate for `wasm64-unknown-unknown` — Rust ships no
+  prebuilt `core`/`alloc` for tier-3 `wasm64-unknown-unknown`, so building from
+  source needs nightly `-Z build-std=core,alloc,compiler_builtins` (with
+  `rust-src`) and `rust-lld` (shipped with Rust as
+  `<sysroot>/lib/rustlib/<host>/bin/rust-lld`; pass `-C linker=... -C linker-flavor=wasm-ld`).
+  CI's `wasm64-simd` job uses that exact recipe.
+* `core::arch::wasm64` is still nightly-only (`simd_wasm64`), so both `wasm64` SIMD
+  kernels (`src/wasm64_chacha.c` for ChaCha20 and `blake3/c/blake3_wasm64_simd.c`
+  for BLAKE3) are written with clang's `<wasm_simd128.h>` intrinsics.
+* Point `CC_wasm64_unknown_unknown` (or `CC_wasm64-unknown-unknown`, `TARGET_CC`,
+  `CC`) at `clang` if `clang` is not on `PATH` or your default `cc` is GCC. Our
+  `build.rs` never adds a `cc` crate build-dependency (that would change
+  `Cargo.lock`); it invokes the compiler directly, writes an `ar` static archive
+  with a symbol index in `OUT_DIR`, and links it via `rustc-link-lib`. If no
+  compiler accepts `-msimd128`, both crates emit a warning and fall back to scalar
+  code rather than failing the build. `tools/wasm_check.py --target
+  wasm64-unknown-unknown` verifies SIMD (`simd_degree() == 4`), missing-compiler
+  fallback (`simd_degree() == 1`) and `pure` (`simd_degree() == 1`) against the
+  published v0.6 KATs.
+
+**Memory and `locked` caveats on wasm.** WASM linear memory is not page-swappable
+the way native `mmap` pages are (`locked`'s `mlock`/`MADV_DONTDUMP` implementation
+is Linux x86_64/aarch64 only; elsewhere its stubs fail closed, and `ultra` keeps
+the `locked` layer's checks rather than failing open). WASI hosts also impose
+stack/linear-memory limits: `ultra`/`masking` stack frames need the same
+`stack_requirement_bytes()` budget as native builds.
+
 ## Performance
 
 Benchmarks — throughput and latency against RustCrypto's `chacha20poly1305` for all three
@@ -1565,6 +1642,7 @@ defense in depth, not the sole barrier.
 
 ```
 src/lib.rs                  the construction, the SIMD backends, the test suite
+src/wasm64_chacha.c         wasm64 ChaCha20 SIMD128 C kernels (compiled by build.rs with clang)
 src/proofs.rs               Kani harnesses (`cfg(kani)` only)
 src/witness.rs              the `ultra` build's independent second implementation
 src/v04.rs                  the opt-in `v04` direct-material revision (§4.11)
@@ -1583,6 +1661,7 @@ tests/                      differential vectors and their replay
 tools/ref_impl.py           independent Python reference implementation
 tools/gen_test_vectors.py   fixture generator for the differential vectors
 tools/kani_shards.py        derives the CI proof shards from src/proofs.rs
+tools/wasm_check.py         CI and local wasm32/wasm64 build-and-execute gate
 AUDIT-RESPONSE.md           the disposition of the seven third-party audit reports:
                             what was fixed (with commits) and what was not, and why
 SECURITY-ANALYSIS.md        the security argument: assumptions, reductions, bounds,

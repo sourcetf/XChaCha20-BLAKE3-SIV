@@ -258,20 +258,32 @@ const DIVISION_METHODS: &[&str] = &[
 /// on public message length and the variant chosen by the entry point, never on key,
 /// nonce, AAD or message content.
 const CONTROL_FLOW: &[(&str, usize)] = &[
-    // 45 `if`: the entry points' own branches moved to `src/v03.rs` with the functions
-    // that hold them (the table above counted them when the six entry points lived in this
-    // file); what is left here is the shared code -- the derivations, the ChaCha20 and
-    // BLAKE3 seams, the decision and its two comparison shapes -- plus the one `if let`
-    // `LockedKey::new` gained when its `lock_range` failure path began releasing the page
-    // explicitly. That branch is on a syscall's return value, not on key, nonce, AAD or
-    // message content; none of the others branch on those either.
-    ("if", 48),
-    // 16 `while`: the two added since the 14 are the word and tail loops of
-    // `ct_eq_independent_slice`, whose bounds depend only on the public slice length.
-    ("while", 16),
-    ("for", 29),
+    // 48 -> 50 `if` on 2026-12-31 when the WebAssembly ChaCha20 SIMD128 backends
+    // (`wasm32_simd` on wasm32 and `wasm64_simd` on clang-enabled wasm64) were added:
+    // the two `if n - off >= 128` range gates in `chacha20_apply` (public message
+    // length, mirroring the x86/NEON `>= 256`/`>= 512` gates above). Inside
+    // `wasm32_simd::blocks2_xor` the `match input` arms lower to straight-line
+    // loads/stores or selects rather than keyword `if`. None touches key, nonce,
+    // AAD or plaintext bytes.
+    ("if", 50),
+    // 16 -> 18 `while`: the two `while off + 128 <= n` loops in `chacha20_apply`
+    // (one for wasm32's `blocks2_xor`, one for wasm64's), each bounded by the
+    // public output length `n` and advancing the counter by `wrapping_add(2)`.
+    ("while", 18),
+    // 29 -> 33 `for`: `wasm32_simd` adds four loops: two `for _ in 0..10` fixed
+    // double-round loops (one in `blocks2_xor`, one in `block1`), one
+    // `ks.iter().enumerate()` loop writing the eight vectors of a 128-byte pair,
+    // and `clear_vecs`'s `for item in v.iter_mut()` loop over a fixed-size stack
+    // array (8 elements in `blocks2_xor`, 4 in `block1`). All trip counts are
+    // compile-time constants, never secret data.
+    ("for", 33),
     ("loop", 3),
-    ("match", 8),
+    // 8 -> 11 `match`: two `match input` selectors on the public `Input` enum
+    // (`Separate` / `InPlace` / `Keystream`) in `chacha20_apply`'s wasm32 and
+    // wasm64 loops, plus one `match input` on `Option<*const u8>` in
+    // `wasm32_simd::blocks2_xor` choosing XOR-into-output versus raw keystream
+    // (`Input::Keystream`). All match on public variant/option tags, never bytes.
+    ("match", 11),
 ];
 
 /// The same table for `src/v03.rs`, which holds the six `v0.3` entry points since the

@@ -140,6 +140,160 @@ The witness is therefore still per-byte scalar work; closing the remaining gap t
 witness itself SIMD, which would give up its fault-independence from the main
 path's SIMD kernels.
 
+## WebAssembly (`wasm32` and `wasm64`) — SIMD128 vs scalar (2026-12-31)
+
+**Why this section exists.** Before 2026-12-31 this crate had **no ChaCha20 SIMD on
+any wasm target** (byte-wise XOR + scalar rounds everywhere) and did not enable
+BLAKE3's `wasm32_simd` feature, so BLAKE3 also ran portable scalar. Nobody built or
+executed the crate itself on wasm in CI either (only a BLAKE3-only `wasm64` probe
+existed). On `wasm32` this measured ~60–125 MiB/s scalar BLAKE3 and ~60 MiB/s
+end-to-end `hardened` throughput — 4–5x below what the same Wasmtime JIT can do on
+SIMD128 kernels.
+
+### What changed
+
+* **ChaCha20 SIMD128 kernels (main path only).**
+  * `wasm32` (non-`pure`, non-Kani): `wasm32_simd` in `src/lib.rs` uses pure-Rust
+    `core::arch::wasm32` intrinsics (`#[target_feature(enable = "simd128")]`), no C
+    compiler needed. The main loop processes **two 64-byte blocks at once** in
+    row-major form with **8 vector locals** (`a0..d1`), lane-rotating `b`/`c`/`d`
+    with `i32x4.shuffle` and rotating by shifting with `i32x4.shl` / `i32x4.shr_u`
+    (logical shift). Tail blocks (`< 128` bytes remaining) use `wasm32_simd::block1`
+    (row-major single block, 4 vector locals) and `chacha20_block_into` for a
+    final partial block.
+  * `wasm64` (non-`pure`, non-Kani, C compiler supporting `-msimd128`): `src/wasm64_chacha.c`
+    implements the same two-block row-major shape using `<wasm_simd128.h>`
+    (rotates as `shl` | `shr_u` via `wasm_i32x4_shl`/`wasm_u32x4_shr`, because WASM
+    SIMD128 has no rotate opcode). `build.rs`
+    compiles it with `clang --target=wasm64-... -msimd128` (honouring `CC_<target>`,
+    `CC_<underscored>`, `TARGET_CC`, `CC`, then `clang`), wraps the `.o` into an
+    `ar` static archive with a symbol index (no `cc` build-dependency, so
+    `Cargo.lock` is unchanged) and links it with `cargo:rustc-link-lib`. If the
+    probe fails, `build.rs` emits `cargo:warning` and the Rust code falls back to
+    the scalar core via cfg — the build never fails for lack of clang.
+  * **Why two blocks (128 B) and row-major, not 16-vector column-major.**
+    Column-major 16-vector state spills heavily to the stack when Wasmtime's
+    Cranelift JIT targets x86-64 (16 XMM registers on x86-64 without AVX-512;
+    measured ~84 `movdqu` stack accesses per loop and *slower than scalar*).
+    Eight live vector locals fit cleanly in registers: zero stack spills in the
+    round loop, measured ~659 MiB/s for raw 2-block ChaCha keystream alone in
+    Wasmtime 31 on this host (~1.55 ms/MiB), versus ~285 MiB/s for scalar.
+  * **`ultra`'s independent witness (`src/witness.rs`) is deliberately NOT
+    vectorised.** It stays pure scalar by design so a fault or compiler vector
+    miscompilation does not corrupt both implementations identically; that is why
+    `ultra`'s end-to-end speedup below is 1.2–2.1x rather than `hardened`'s 4.7–4.9x.
+* **BLAKE3 `wasm32_simd` enabled by default on wasm** (`Cargo.toml` dependency
+  `features = ["zeroize", "wasm32_simd"]`, lockfiles unchanged):
+  * `wasm32`: BLAKE3 compiles its Rust `core::arch::wasm32` SIMD128 kernels;
+    `Platform::detect().simd_degree()` is **4**.
+  * `wasm64`: `blake3/build.rs` now probes `-msimd128` support first (using `cc`'s
+    `is_flag_supported`). With `clang` it compiles `c/blake3_wasm64_simd.c` and
+    `simd_degree()` is **4**; without a supporting compiler it warns and leaves
+    `blake3_wasm64_simd` unset, falling back to portable scalar (`simd_degree()`
+    `1`) instead of erroring.
+* **`pure` disables both.** In this fork `blake3/build.rs` now lets `pure` override
+  `wasm32_simd` (previously `pure` + `wasm32_simd` would still enable BLAKE3 wasm
+  SIMD), and `src/lib.rs`/`build.rs` gate the crate's ChaCha20 SIMD on
+  `not(feature = "pure")`. So `--features pure` produces a module with **zero
+  `v128` instructions** (runs with Wasmtime's `simd` proposal disabled), and
+  `--all-features` (which includes `pure`) on wasm is scalar by design.
+* **No global `+simd128` needed or recommended.** Passing
+  `RUSTFLAGS="-C target-feature=+simd128"` globally makes scalar Rust code
+  auto-vectorise — on this crate we measured scalar BLAKE3 *slowing down* by
+  ~50% (8.1 ms -> 12.1 ms per MiB) from auto-vectorised loops. Enabling
+  `simd128` only on the specific intrinsics functions via `#[target_feature]`
+  (and in the C file via `-msimd128` on that translation unit) gets the benefit
+  without that penalty and keeps `pure` clean.
+
+### Measurements
+
+Host: this repository's maintenance VM (4 vCPUs, effective clock ~1.1–1.3 GHz
+during measurement; numbers are most useful *as ratios and as a same-host
+snapshot*, not as laptop or server absolute numbers), Wasmtime **31.0.0**
+(Cranelift JIT, default flags — no `RUSTFLAGS` overrides), Rust **1.101.0**
+(`2026-12-22`), shipping release profile (`opt-level = 3`, `lto = true`,
+`codegen-units = 1`). Key = `[0x42; 32]`, nonce = `[0x55; 24]`, AAD =
+`b"associated data"`, plaintext = `(i*13 % 251)`.
+
+**`wasm32-wasip1`, `hardened` (default features)** — before (`HEAD` = `05afc1d`,
+exported via `git archive`) vs after (working tree), interleaved A/B runs, 3 outer
+rounds × 3 inner repetitions each, best-of-inner then median-of-rounds:
+
+| Message size | `hardened` enc before | after | speedup | `hardened` dec before | after | speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 B | 6.88 MiB/s (8.87 µs) | 11.74 MiB/s (5.20 µs) | **1.71x** | 6.30 MiB/s (9.69 µs) | 10.61 MiB/s (5.75 µs) | **1.68x** |
+| 1 KiB | 43.77 MiB/s (22.31 µs) | 110.53 MiB/s (8.84 µs) | **2.53x** | 42.36 MiB/s (23.06 µs) | 100.94 MiB/s (9.67 µs) | **2.38x** |
+| 4 KiB | 60.89 MiB/s (64.16 µs) | 209.20 MiB/s (18.67 µs) | **3.44x** | 62.15 MiB/s (62.85 µs) | 199.52 MiB/s (19.58 µs) | **3.21x** |
+| 64 KiB | 72.01 MiB/s (867.9 µs) | 299.50 MiB/s (208.7 µs) | **4.16x** | 64.96 MiB/s (962.2 µs) | 287.68 MiB/s (217.3 µs) | **4.43x** |
+| 1 MiB | 63.35 MiB/s (15.78 ms) | 300.44 MiB/s (3.33 ms) | **4.74x** | 59.97 MiB/s (16.67 ms) | 296.49 MiB/s (3.37 ms) | **4.94x** |
+
+**`wasm32-wasip1`, `ultra`** (same interleaved protocol; the scalar independent
+witness dominates the per-byte cost):
+
+| Message size | `ultra` enc before | after | speedup | `ultra` dec before | after | speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 B | 3.68 MiB/s (16.57 µs) | 4.48 MiB/s (13.62 µs) | **1.22x** | 2.85 MiB/s (21.45 µs) | 3.75 MiB/s (16.29 µs) | **1.32x** |
+| 1 KiB | 18.76 MiB/s (52.05 µs) | 28.57 MiB/s (34.19 µs) | **1.52x** | 17.22 MiB/s (56.71 µs) | 26.73 MiB/s (36.54 µs) | **1.55x** |
+| 4 KiB | 27.37 MiB/s (142.7 µs) | 39.62 MiB/s (98.6 µs) | **1.45x** | 22.28 MiB/s (175.3 µs) | 39.75 MiB/s (98.27 µs) | **1.78x** |
+| 64 KiB | 29.35 MiB/s (2.13 ms) | 44.51 MiB/s (1.40 ms) | **1.52x** | 22.37 MiB/s (2.79 ms) | 47.18 MiB/s (1.32 ms) | **2.11x** |
+| 1 MiB | 27.08 MiB/s (36.92 ms) | 40.79 MiB/s (24.52 ms) | **1.51x** | 23.48 MiB/s (42.58 ms) | 41.94 MiB/s (23.84 ms) | **1.79x** |
+
+Component measurement on `wasm32` (`blake3::keyed_hash` on 1 MiB, standalone):
+scalar **8.20 ms (~125 MiB/s)** vs `wasm32_simd` **1.30 ms (~769 MiB/s)** — **6.3x**
+on BLAKE3 alone.
+
+**`wasm64-unknown-unknown`, `hardened`** — built with nightly `-Z build-std` (rustc
+1.101.0) and clang 23.1.2; `wasm64` has no stable `std` target and bare wasm64
+has no host clock under Wasmtime's CLI, so timing is measured on the host as
+median-of-9 `(wall_time(n) - wall_time(n0)) / (n - n0)` around `--invoke` batches
+whose length is auto-calibrated to ~0.3 s (subprocess/JIT overhead cancels in the
+subtraction). Comparison is SIMD build (`CC=clang`, `simd_degree() == 4`) vs
+same-source build with `CC` pointing to a nonexistent compiler (automatic scalar
+fallback, `simd_degree() == 1`):
+
+| Message size | `wasm64` scalar fallback enc | SIMD enc | speedup | scalar fallback dec | SIMD dec | speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 KiB | 30.75 MiB/s (31.76 µs) | 71.62 MiB/s (13.63 µs) | **2.33x** | 29.80 MiB/s (32.77 µs) | 63.73 MiB/s (15.32 µs) | **2.14x** |
+| 4 KiB | 44.43 MiB/s (87.92 µs) | 153.14 MiB/s (25.51 µs) | **3.45x** | 41.68 MiB/s (93.73 µs) | 140.28 MiB/s (27.85 µs) | **3.37x** |
+| 64 KiB | 49.91 MiB/s (1.25 ms) | 203.74 MiB/s (307 µs) | **4.08x** | 50.11 MiB/s (1.25 ms) | 200.97 MiB/s (311 µs) | **4.01x** |
+| 1 MiB | 50.25 MiB/s (19.90 ms) | 220.12 MiB/s (4.54 ms) | **4.38x** | 47.98 MiB/s (20.84 ms) | 214.01 MiB/s (4.67 ms) | **4.46x** |
+
+**What remains slower or unmeasured, stated plainly.** SIMD128 has four 32-bit
+lanes per `v128` (half the lane count of AVX2's 256-bit registers), so absolute
+throughput (~300 MiB/s `hardened` on this clock-limited VM) is well below native
+AVX2 on a desktop Ryzen — that is the wasm sandbox plus 128-bit vectors plus VM
+clock, not a missing kernel. V8/browser JITs differ from Cranelift in register
+allocation and `i8x16.shuffle` lowering; we chose 8 live vectors specifically to
+fit both x86-64's 16 XMM registers and V8's register allocator. Browser JS numbers
+were not measured here; Wasmtime 31 was.
+
+### Correctness and CI gates added
+
+* `tools/wasm_check.py --target wasm32-wasip1` (CI job `wasm32-simd`, in `release`'s
+  `needs`) runs:
+  * 92 unit tests with `--features ultra,v04,v05,v06` (including new
+    `wasm32_simd_kernels_match_scalar_blocks` covering raw/separate/in-place
+    XOR and counter wrap at `u32::MAX`), plus 122 tests across 11 integration
+    targets (including `security` with the cross-backend FNV digest and
+    `differential_reference` with the large Python-generated vectors), plus
+    `masking`/`locked` suites (24 tests);
+  * 59 `pure` unit tests with Wasmtime's `simd` and `relaxed-simd` disabled;
+  * `cargo check --locked` on bare `wasm32-unknown-unknown` for default,
+    `hardened,dual-mac`, `--no-default-features` and `pure`, plus `no_std` `cdylib`
+    KAT checks verifying the default module fails to load with SIMD disabled
+    (contains `v128`) and `pure` loads and passes KATs with SIMD disabled;
+  * the documented failure of `--features rng` on bare `wasm32-unknown-unknown`
+    (pins `getrandom` 0.4's unsupported-target message so the contract cannot
+    silently change under us).
+* `tools/wasm_check.py --target wasm64-unknown-unknown` (in job `wasm64-simd`,
+  keeping the BLAKE3 `hash_many`/`Platform` probe too) builds and executes a
+  `no_std` `cdylib` of **this crate** against published `tests/vectors_v06.txt`
+  KATs in three modes: clang SIMD (`simd_degree() == 4`, KATs pass, module fails
+  with SIMD disabled), nonexistent `CC` fallback (`simd_degree() == 1`, KATs pass
+  both with SIMD on and off, build warnings emitted for both ChaCha20 and BLAKE3),
+  and `pure` with clang present (`simd_degree() == 1`, KATs pass with SIMD off).
+
+
 ## Post-ciphertext-witness re-measurement (2026-12-11)
 
 **What changed.** Under `ultra` the witness now cross-checks the *ciphertext* as well as the

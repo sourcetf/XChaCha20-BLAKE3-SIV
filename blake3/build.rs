@@ -311,14 +311,34 @@ fn build_wasm64_simd() {
     assert!(is_wasm64());
     // `core::arch::wasm32` is not compiled on wasm64 targets and `core::arch::wasm64`
     // is still unstable (`simd_wasm64`), so the v128 kernels for wasm64 live in C
-    // (`c/blake3_wasm64_simd.c`) compiled with `-msimd128` (requires a C compiler
-    // with wasm64 SIMD support such as clang; callers cross-compiling with a
-    // gcc-default `cc` setup set `CC` or `CC_wasm64_unknown_unknown` to clang).
-    println!("cargo::rustc-cfg=blake3_wasm64_simd");
-    let mut build = new_build();
-    build.file("c/blake3_wasm64_simd.c");
-    build.flag("-msimd128");
-    build.compile("blake3_wasm64_simd");
+    // (`c/blake3_wasm64_simd.c`) compiled with `-msimd128`.
+    //
+    // Local fork change: because the parent crate enables `wasm32_simd` by default
+    // (so wasm32 gets SIMD with zero extra Cargo flags), a wasm64 cross-build on a
+    // host whose default C compiler does not target wasm64 SIMD would otherwise
+    // fail to build. Probe `-msimd128` support first and fall back to the portable
+    // Rust backend (with a warning) when unsupported or unavailable; `Platform::detect()`
+    // then reports `Portable` (`simd_degree() == 1`) because `blake3_wasm64_simd` is
+    // not emitted. Callers set `CC=clang` (or `CC_wasm64_unknown_unknown=clang`) to
+    // enable the SIMD128 backend on wasm64.
+    let mut probe = new_build();
+    probe.flag("-msimd128");
+    match probe.is_flag_supported("-msimd128") {
+        Ok(true) => {
+            println!("cargo::rustc-cfg=blake3_wasm64_simd");
+            let mut build = new_build();
+            build.file("c/blake3_wasm64_simd.c");
+            build.flag("-msimd128");
+            build.compile("blake3_wasm64_simd");
+        }
+        _ => {
+            warn(
+                "No C compiler supporting -msimd128 found for wasm64; BLAKE3 falling back to \
+                 portable scalar backend (set CC=clang or CC_wasm64_unknown_unknown=clang \
+                 to enable SIMD128)",
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -392,11 +412,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         build_neon_c_intrinsics();
     }
 
-    if is_wasm32() && is_wasm32_simd() {
+    // Local fork change: `pure` overrides wasm SIMD128, matching its documented
+    // contract ("force BLAKE3's portable Rust backends"). Without `!is_pure()` here,
+    // enabling `pure` on wasm32 would still compile SIMD because the parent crate
+    // enables `wasm32_simd` by default. `pure` wins rather than panicking (unlike
+    // `pure`+`neon` above) so `--all-features` builds cleanly on every wasm target.
+    if is_wasm32() && is_wasm32_simd() && !is_pure() {
         build_wasm32_simd();
     }
 
-    if is_wasm64() && is_wasm32_simd() {
+    if is_wasm64() && is_wasm32_simd() && !is_pure() {
         build_wasm64_simd();
     }
 

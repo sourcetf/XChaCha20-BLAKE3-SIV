@@ -96,7 +96,14 @@ getrandom = { version = "0.4", optional = true, default-features = false }
 # (`examples/blake3_guard_probe.rs` does call it, deliberately: that program exists to
 # drive `hash_many` against a guard page and check the fork's tail fix, which is exactly
 # the hazmat surface this note keeps out of the shipped paths.)
-blake3 = { version = "1.8.7", path = "blake3", default-features = false, features = ["zeroize"] }
+# `wasm32_simd` is listed alongside `zeroize`: the vendored fork's `build.rs`
+# gates it on `is_wasm32()`/`is_wasm64()` (it is a no-op on every native target)
+# and lets `pure` override it on wasm. That makes BLAKE3's v128 SIMD128 backend
+# the default on wasm32 (pure Rust `core::arch::wasm32`, no C compiler needed)
+# and on wasm64 when a `-msimd128` C compiler (clang) is available (otherwise
+# the fork warns and falls back to portable scalar BLAKE3). Previously wasm
+# builds ran BLAKE3 scalar-only at ~120 MiB/s on Wasmtime.
+blake3 = { version = "1.8.7", path = "blake3", default-features = false, features = ["zeroize", "wasm32_simd"] }
 
 # `zeroize` exists so BLAKE3's *internal* state can be wiped. The MAC key lives
 # inside `blake3::Hasher` (`key: CVWords`, plus the chunk state and CV stack), and
@@ -166,7 +173,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # the_vendored_fork_is_wired_in_by_path` requires *both* `blake3` entries to carry
 # `path = "blake3"` -- a second declaration of the same edge is where a rewritten one would
 # otherwise slip through. Cargo unifies the two specs, so the duplication costs nothing.
-blake3 = { version = "1.8.7", path = "blake3", default-features = false, features = ["zeroize"] }
+blake3 = { version = "1.8.7", path = "blake3", default-features = false, features = ["zeroize", "wasm32_simd"] }
 # The same edge as `[dependencies]`, for the reason stated there: `tests/ctgrind.rs`
 # compares operands through `subtle::ConstantTimeEq` directly, and the second declaration is
 # pinned with the first.
@@ -310,6 +317,11 @@ v06 = []
 #
 # `getrandom` needs a backend (`std` or an OS RNG), so this feature does not build
 # on bare-metal `no_std` targets -- and `ultra` implies it, see above.
+# On bare WebAssembly targets (`wasm32-unknown-unknown` / `wasm64-unknown-unknown`,
+# i.e. not WASI) `getrandom` 0.4 refuses to compile without a host entropy backend
+# (`wasm_js` or a configured custom `getrandom_backend`), so `rng` and features
+# that imply it (`ultra`, `masking`) require WASI (`wasm32-wasip1`) or a caller
+# configured `getrandom` backend there. The crate never substitutes weak entropy.
 rng = ["dep:getrandom"]
 
 # Force BLAKE3's portable Rust backends. Off by default: the native ones are
@@ -318,6 +330,10 @@ rng = ["dep:getrandom"]
 # attempted unconditionally (see the note on the `blake3` dependency above).
 # Turn this on when cross-compiling to such a target without a cross C toolchain,
 # or when running under Miri.
+# On wasm targets `pure` also disables the crate's own ChaCha20 SIMD128 kernels
+# (both the Rust `wasm32` intrinsics kernels and the `wasm64` C kernels), so a
+# `pure` wasm module contains no `v128` instructions and runs on runtimes that
+# do not implement WebAssembly SIMD128.
 pure = ["blake3/pure"]
 
 [[bench]]

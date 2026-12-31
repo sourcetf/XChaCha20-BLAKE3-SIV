@@ -65,12 +65,26 @@
 //!
 //! The `wasm32_simd` feature enables the WASM SIMD128 implementation for all
 //! `wasm32-` and `wasm64-` targets (despite the historical name, `wasm64` uses it
-//! too). Similar to the `neon` feature, if `wasm32_simd` is enabled, WASM SIMD
-//! support is assumed. This may become the default in the future. On `wasm64`
-//! targets the kernels are compiled from `c/blake3_wasm64_simd.c` with `-msimd128`
-//! via a C compiler (set `CC` to `clang` when cross-compiling if needed), because
-//! Rust's `core::arch::wasm64` intrinsics module is still unstable
-//! (`simd_wasm64`).
+//! too), *unless* `pure` is also enabled. In this fork, `pure` overrides
+//! `wasm32_simd` (`build.rs` skips the wasm SIMD cfg when `pure` is on, falling
+//! back to portable Rust instead of compiling SIMD or panicking) so that
+//! `--all-features` builds cleanly on WebAssembly and produces a module with no
+//! `v128` instructions.
+//!
+//! Like upstream's `neon` feature, enabling `wasm32_simd` means the generated
+//! code uses WASM `simd128` instructions unconditionally on `wasm32` (via Rust's
+//! `core::arch::wasm32` intrinsics with `#[target_feature(enable = "simd128")]`,
+//! needing no C compiler), so engines without SIMD128 cannot load that module —
+//! enable `pure` for those runtimes.
+//!
+//! On `wasm64` targets (`core::arch::wasm64` is still nightly-only, feature
+//! `simd_wasm64`) the kernels are compiled from `c/blake3_wasm64_simd.c` with
+//! `-msimd128` via a C compiler. `build.rs` here **probes `-msimd128` support
+//! first**: if `clang` (or `$CC` / `CC_wasm64_unknown_unknown`) accepts
+//! `-msimd128` it builds the `WASM64_SIMD` backend (`simd_degree() == 4`);
+//! otherwise it emits a `cargo:warning` and falls back to portable scalar BLAKE3
+//! (`simd_degree() == 1`) instead of failing the build. Set `CC=clang` (or
+//! `CC_wasm64_unknown_unknown=clang`) when cross-compiling if needed.
 //!
 //! The `traits-preview` feature enables implementations of traits from the
 //! RustCrypto [`digest`] crate, and re-exports that crate as `traits::digest`.

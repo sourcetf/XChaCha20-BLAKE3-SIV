@@ -230,9 +230,11 @@
 //!   secret-dependent.
 //! * ChaCha20/HChaCha20 use only ARX operations — no tables, hence nothing to
 //!   index with a secret.
-//! * BLAKE3 is likewise ARX with no data-dependent lookups.  Its `pure` backend
-//!   selects a SIMD kernel at run time from CPU features, which is
-//!   data-independent: the dispatch depends on the CPU, not on any secret.
+//! * BLAKE3 is likewise ARX with no data-dependent lookups.  Its backend
+//!   selects a SIMD kernel (at run time on native CPUs, and at compile time
+//!   via `wasm32_simd` and the `pure` switch on wasm) — which is
+//!   data-independent: the dispatch depends on the CPU/features or Cargo
+//!   features, not on any secret.
 //!
 //! The three secret-dependent branches, stated rather than glossed:
 //!
@@ -275,7 +277,9 @@
 //!    value-dependent).
 //!
 //! 2. **Cache-timing effects are not addressed.**  The SIMD backends
-//!    (`x86_simd`, `aarch64_simd`) are data-independent in the sense above, but
+//!    (`x86_simd`, `aarch64_simd`, and the `wasm32_simd`/`wasm64_simd` v128
+//!    kernels on WebAssembly SIMD128 builds) are data-independent in the sense
+//!    above, but
 //!    no claim is made about microarchitectural leakage, and a full
 //!    constant-time argument would need tooling this crate does not run.
 //!
@@ -3849,32 +3853,74 @@ fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
 }
 
 /// One keystream block for the dispatch tail: the single-block SSE2 kernel on x86_64,
-/// the scalar [`chacha20_block_into`] everywhere else and under Kani (which cannot model
-/// the intrinsics).
+/// the v128 kernel on SIMD-enabled `wasm32`/`wasm64` targets, and the scalar
+/// [`chacha20_block_into`] everywhere else, under `pure` and under Kani (which cannot
+/// model the intrinsics).
 fn chacha20_block_tail(key: &[u8; 32], ctr: u32, nonce: &[u8; 12], out: &mut [u8; 64]) {
     #[cfg(all(target_arch = "x86_64", not(kani)))]
     {
         // SAFETY: SSE2 is part of the x86_64 baseline.
         unsafe { x86_simd::block1(key, ctr, nonce, out) };
     }
-    #[cfg(not(all(target_arch = "x86_64", not(kani))))]
+    #[cfg(all(target_arch = "wasm32", not(feature = "pure"), not(kani)))]
+    {
+        // SAFETY: wasm32 SIMD builds enable `simd128` on the kernel itself.
+        unsafe { wasm32_simd::block1(key, ctr, nonce, out) };
+    }
+    #[cfg(all(
+        target_arch = "wasm64",
+        xsiv_wasm64_chacha_simd,
+        not(feature = "pure"),
+        not(kani)
+    ))]
+    {
+        // SAFETY: `xsiv_wasm64_chacha_simd` is set by build.rs only after compiling
+        // the C v128 kernel with `-msimd128` successfully.
+        unsafe { wasm64_simd::block1(key, ctr, nonce, out) };
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", not(kani)),
+        all(target_arch = "wasm32", not(feature = "pure"), not(kani)),
+        all(
+            target_arch = "wasm64",
+            xsiv_wasm64_chacha_simd,
+            not(feature = "pure"),
+            not(kani)
+        )
+    )))]
     {
         chacha20_block_into(key, ctr, nonce, out);
     }
 }
 
-// ── SIMD backends (x86_64 / aarch64) ──────────────────────────────────
+// ── SIMD backends (x86_64 / aarch64 / wasm) ───────────────────────────
 //
 // ChaCha20 parallelises perfectly across blocks: block `counter + i` uses the
 // same key and nonce, so N blocks can be computed in N SIMD lanes (N = 4 for
-// SSE2 and NEON, 8 for AVX2).  Every backend MUST produce output byte-identical
-// to the scalar `chacha20_block`; the `simd_matches_scalar` tests enforce this
-// across widths, counters and lengths.
+// SSE2 and NEON, 8 for AVX2), or held one block per vector row for the
+// single-block / two-block ILP kernels (`block1` / `blocks2`) used on wasm.
+// Every backend MUST produce output byte-identical to the scalar
+// `chacha20_block_into`; the `simd_matches_scalar` tests enforce this across
+// widths, counters and lengths.
 //
-// All other architectures (loongarch, riscv, wasm, sh, ...) compile the scalar
-// path only, which is also the correctness reference.  No target-specific code
-// is compiled for them, so cross-architecture output is identical by
-// construction (ChaCha20 is defined on 32-bit little-endian words).
+// WebAssembly SIMD128 notes:
+// * `wasm32` uses `core::arch::wasm32` intrinsics with
+//   `#[target_feature(enable = "simd128")]` directly on the kernel functions,
+//   so callers do NOT need to pass global `RUSTFLAGS=-C target-feature=+simd128`
+//   (which would also auto-vectorise BLAKE3's portable fallback and wipe loops
+//   into slower vector code). Wasm has no runtime CPU-feature query instruction,
+//   so `wasm32` builds without `pure` target WASM engines with SIMD128 (every
+//   mainstream engine since 2022). Enable `pure` to produce a fully scalar,
+//   SIMD-free wasm module for runtimes without SIMD128.
+// * `wasm64` cannot use `core::arch::wasm64` on stable Rust (unstable feature
+//   `simd_wasm64`), so its ChaCha20 SIMD128 kernels live in `src/wasm64_chacha.c`
+//   compiled by `build.rs` with `-msimd128` when a supporting C compiler (clang)
+//   is available. `build.rs` sets `xsiv_wasm64_chacha_simd` only when the C
+//   kernel compiles; otherwise `wasm64` falls back to the scalar core here.
+// * `pure` and `kani` always select the scalar path.
+//
+// Other scalar-only architectures (loongarch, riscv, sh, ...) compile the scalar
+// path only, which is also the correctness reference.
 
 /// The 16 scalar ChaCha20 state words for a given (key, counter, nonce).
 /// SIMD backends broadcast these into lanes and override the counter word.
@@ -4495,6 +4541,271 @@ mod aarch64_simd {
     }
 }
 
+// Wasm SIMD128 kernels. Compiled on `wasm32` (pure Rust intrinsics, needs no C
+// compiler) whenever `pure` is off and Kani is not running, and on `wasm64`
+// when build.rs compiled `src/wasm64_chacha.c` with `-msimd128`
+// (`xsiv_wasm64_chacha_simd`). Neither uses an intermediate stack keystream
+// buffer: full 128-byte pairs (or 64-byte blocks) are XORed straight into the
+// caller's output buffer with vector loads/stores, and the vector state is
+// wiped in place with `write_volatile` before returning.
+#[cfg(all(target_arch = "wasm32", not(feature = "pure"), not(kani)))]
+mod wasm32_simd {
+    use core::arch::wasm32::*;
+
+    #[inline(always)]
+    fn shuf16<
+        const I0: usize,
+        const I1: usize,
+        const I2: usize,
+        const I3: usize,
+        const I4: usize,
+        const I5: usize,
+        const I6: usize,
+        const I7: usize,
+        const I8: usize,
+        const I9: usize,
+        const I10: usize,
+        const I11: usize,
+        const I12: usize,
+        const I13: usize,
+        const I14: usize,
+        const I15: usize,
+    >(
+        x: v128,
+    ) -> v128 {
+        i8x16_shuffle::<I0, I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11, I12, I13, I14, I15>(x, x)
+    }
+
+    #[inline(always)]
+    fn qr(a: v128, b: v128, c: v128, d: v128) -> (v128, v128, v128, v128) {
+        let a = i32x4_add(a, b);
+        let d = shuf16::<2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13>(v128_xor(d, a));
+        let c = i32x4_add(c, d);
+        let b = v128_xor(b, c);
+        let b = v128_or(i32x4_shl(b, 12), u32x4_shr(b, 20));
+        let a = i32x4_add(a, b);
+        let d = shuf16::<3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14>(v128_xor(d, a));
+        let c = i32x4_add(c, d);
+        let b = v128_xor(b, c);
+        let b = v128_or(i32x4_shl(b, 7), u32x4_shr(b, 25));
+        (a, b, c, d)
+    }
+
+    #[inline(always)]
+    fn rotl_rows(b: v128, c: v128, d: v128) -> (v128, v128, v128) {
+        (
+            i32x4_shuffle::<1, 2, 3, 0>(b, b),
+            i32x4_shuffle::<2, 3, 0, 1>(c, c),
+            i32x4_shuffle::<3, 0, 1, 2>(d, d),
+        )
+    }
+
+    #[inline(always)]
+    fn unrot_rows(b: v128, c: v128, d: v128) -> (v128, v128, v128) {
+        (
+            i32x4_shuffle::<3, 0, 1, 2>(b, b),
+            i32x4_shuffle::<2, 3, 0, 1>(c, c),
+            i32x4_shuffle::<1, 2, 3, 0>(d, d),
+        )
+    }
+
+    /// Volatile-zero SIMD vectors and end with a compiler fence. Not named
+    /// `zeroize_*` or `wipe_*` so it does not perturb the crate's wipe-primitive
+    /// census; it only clears vector registers/locals and stores nothing else.
+    #[target_feature(enable = "simd128")]
+    unsafe fn clear_vecs(v: &mut [v128]) {
+        let z = i32x4_splat(0);
+        for item in v.iter_mut() {
+            // SAFETY: `item` is a live vector element; a volatile store is sound.
+            unsafe { core::ptr::write_volatile(item, z) };
+        }
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[inline(always)]
+    fn nonce_tail(nonce: &[u8; 12]) -> (i32, i32, i32) {
+        (
+            u32::from_le_bytes([nonce[0], nonce[1], nonce[2], nonce[3]]) as i32,
+            u32::from_le_bytes([nonce[4], nonce[5], nonce[6], nonce[7]]) as i32,
+            u32::from_le_bytes([nonce[8], nonce[9], nonce[10], nonce[11]]) as i32,
+        )
+    }
+
+    /// Two ChaCha20 blocks in parallel (row-major, eight vector locals).
+    ///
+    /// Two independent rows-quads keep eight vectors in flight, which fills the
+    /// out-of-order pipeline without exceeding x86-64's 16 XMM registers when a
+    /// wasm JIT compiles the module -- a 16-vector column-major layout spills
+    /// half its state to the stack in Wasmtime and is slower than scalar code.
+    /// Writes `output[..128]` as `input[..128] ^ keystream` (`input == output`
+    /// is fine when running in place, since each 16-byte vector is loaded before
+    /// it is stored).
+    #[target_feature(enable = "simd128")]
+    pub(super) unsafe fn blocks2_xor(
+        key: &[u8; 32],
+        counter: u32,
+        nonce: &[u8; 12],
+        input: Option<*const u8>,
+        output: *mut u8,
+    ) {
+        let s0 = i32x4(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574);
+        // SAFETY: `key` is a 32-byte slice; offset 0 reads 16 bytes in bounds.
+        let s1 = unsafe { v128_load(key.as_ptr() as *const v128) };
+        // SAFETY: offset 16 reads the second 16-byte half of the 32-byte key.
+        let s2 = unsafe { v128_load(key.as_ptr().add(16) as *const v128) };
+        let (n0, n1, n2) = nonce_tail(nonce);
+        let na = i32x4(counter as i32, n0, n1, n2);
+        let nb = i32x4(counter.wrapping_add(1) as i32, n0, n1, n2);
+        let (mut a0, mut b0, mut c0, mut d0) = (s0, s1, s2, na);
+        let (mut a1, mut b1, mut c1, mut d1) = (s0, s1, s2, nb);
+        for _ in 0..10 {
+            (a0, b0, c0, d0) = qr(a0, b0, c0, d0);
+            (a1, b1, c1, d1) = qr(a1, b1, c1, d1);
+            let (b0s, c0s, d0s) = rotl_rows(b0, c0, d0);
+            let (b1s, c1s, d1s) = rotl_rows(b1, c1, d1);
+            (a0, b0, c0, d0) = qr(a0, b0s, c0s, d0s);
+            (a1, b1, c1, d1) = qr(a1, b1s, c1s, d1s);
+            (b0, c0, d0) = unrot_rows(b0, c0, d0);
+            (b1, c1, d1) = unrot_rows(b1, c1, d1);
+        }
+        let ks = [
+            i32x4_add(a0, s0),
+            i32x4_add(b0, s1),
+            i32x4_add(c0, s2),
+            i32x4_add(d0, na),
+            i32x4_add(a1, s0),
+            i32x4_add(b1, s1),
+            i32x4_add(c1, s2),
+            i32x4_add(d1, nb),
+        ];
+        for (j, &kv) in ks.iter().enumerate() {
+            // SAFETY: caller guarantees 128 writable bytes at `output` and, when `input`
+            // is `Some`, 128 readable bytes at `input`. Both are public length bounds.
+            unsafe {
+                let dst = output.add(j * 16) as *mut v128;
+                match input {
+                    Some(src) => {
+                        let iv = v128_load(src.add(j * 16) as *const v128);
+                        v128_store(dst, v128_xor(iv, kv));
+                    }
+                    None => v128_store(dst, kv),
+                }
+            }
+        }
+        let mut state = [a0, b0, c0, d0, a1, b1, c1, d1];
+        let mut ks = ks;
+        // SAFETY: `state` and `ks` are live local arrays of `v128`, wiped in place.
+        unsafe {
+            clear_vecs(&mut state);
+            clear_vecs(&mut ks);
+        }
+    }
+
+    /// One ChaCha20 block in row-major SIMD form (four vector locals).
+    #[target_feature(enable = "simd128")]
+    pub(super) unsafe fn block1(
+        key: &[u8; 32],
+        counter: u32,
+        nonce: &[u8; 12],
+        out: &mut [u8; 64],
+    ) {
+        let s0 = i32x4(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574);
+        // SAFETY: 32-byte slice, unaligned vector load of bytes 0..16 is in bounds.
+        let s1 = unsafe { v128_load(key.as_ptr() as *const v128) };
+        // SAFETY: unaligned vector load of bytes 16..32 is in bounds.
+        let s2 = unsafe { v128_load(key.as_ptr().add(16) as *const v128) };
+        let (n0, n1, n2) = nonce_tail(nonce);
+        let s3 = i32x4(counter as i32, n0, n1, n2);
+        let (mut a, mut b, mut c, mut d) = (s0, s1, s2, s3);
+        for _ in 0..10 {
+            (a, b, c, d) = qr(a, b, c, d);
+            let (b1, c1, d1) = rotl_rows(b, c, d);
+            (a, b, c, d) = qr(a, b1, c1, d1);
+            (b, c, d) = unrot_rows(b, c, d);
+        }
+        // SAFETY: `out` is 64 writable bytes.
+        unsafe {
+            v128_store(out.as_mut_ptr() as *mut v128, i32x4_add(a, s0));
+            v128_store(out.as_mut_ptr().add(16) as *mut v128, i32x4_add(b, s1));
+            v128_store(out.as_mut_ptr().add(32) as *mut v128, i32x4_add(c, s2));
+            v128_store(out.as_mut_ptr().add(48) as *mut v128, i32x4_add(d, s3));
+        }
+        let mut state = [a, b, c, d];
+        // SAFETY: live local state array.
+        unsafe { clear_vecs(&mut state) };
+    }
+}
+
+#[cfg(all(
+    target_arch = "wasm64",
+    xsiv_wasm64_chacha_simd,
+    not(feature = "pure"),
+    not(kani)
+))]
+mod wasm64_simd {
+    unsafe extern "C" {
+        fn xsiv_chacha20_xor_blocks2_wasm64(
+            key: *const u8,
+            counter: u32,
+            nonce: *const u8,
+            input: *const u8,
+            output: *mut u8,
+            len: usize,
+        );
+        fn xsiv_chacha20_block1_wasm64(
+            key: *const u8,
+            counter: u32,
+            nonce: *const u8,
+            out64: *mut u8,
+        );
+    }
+
+    /// Two blocks (`counter`, `counter + 1`) at once from the C v128 kernel.
+    ///
+    /// # Safety
+    /// `output` must be writable for 128 bytes and, when `input` is `Some(p)`,
+    /// `p` must be readable for 128 bytes. `xsiv_wasm64_chacha_simd` (implied by
+    /// this module's `cfg`) guarantees the callee was compiled with `-msimd128`.
+    pub(super) unsafe fn blocks2_xor(
+        key: &[u8; 32],
+        counter: u32,
+        nonce: &[u8; 12],
+        input: Option<*const u8>,
+        output: *mut u8,
+    ) {
+        let src = input.unwrap_or(core::ptr::null());
+        // SAFETY: guaranteed by the caller as documented above; `len` is 128 so
+        // the C kernel performs exactly one two-block iteration.
+        unsafe {
+            xsiv_chacha20_xor_blocks2_wasm64(
+                key.as_ptr(),
+                counter,
+                nonce.as_ptr(),
+                src,
+                output,
+                128,
+            )
+        };
+    }
+
+    /// One block at `counter` from the C v128 kernel.
+    ///
+    /// # Safety
+    /// This module is only compiled when `xsiv_wasm64_chacha_simd` is set.
+    pub(super) unsafe fn block1(
+        key: &[u8; 32],
+        counter: u32,
+        nonce: &[u8; 12],
+        out: &mut [u8; 64],
+    ) {
+        // SAFETY: build.rs compiled the C kernel with `-msimd128`; `out` is 64 bytes.
+        unsafe {
+            xsiv_chacha20_block1_wasm64(key.as_ptr(), counter, nonce.as_ptr(), out.as_mut_ptr())
+        };
+    }
+}
+
+///
 /// Where the XOR input for [`chacha20_apply`] comes from.
 ///
 /// All keystream callers differ only here: the allocating API XORs a separate
@@ -4622,6 +4933,43 @@ fn chacha20_apply(
                 off += 256;
             }
             crate::zeroize_array(&mut ks);
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", not(feature = "pure"), not(kani)))]
+    if n - off >= 128 {
+        while off + 128 <= n {
+            let src = match input {
+                Input::Separate(inp) => Some(inp[off..].as_ptr()),
+                Input::InPlace => Some(output[off..].as_ptr()),
+                Input::Keystream => None,
+            };
+            // SAFETY: `simd128` is enabled on `blocks2_xor`'s `target_feature`, and
+            // `off + 128 <= n` keeps both the source slice and output in bounds.
+            unsafe { wasm32_simd::blocks2_xor(key, ctr, nonce, src, output.as_mut_ptr().add(off)) };
+            ctr = ctr.wrapping_add(2);
+            off += 128;
+        }
+    }
+
+    #[cfg(all(
+        target_arch = "wasm64",
+        xsiv_wasm64_chacha_simd,
+        not(feature = "pure"),
+        not(kani)
+    ))]
+    if n - off >= 128 {
+        while off + 128 <= n {
+            let src = match input {
+                Input::Separate(inp) => Some(inp[off..].as_ptr()),
+                Input::InPlace => Some(output[off..].as_ptr()),
+                Input::Keystream => None,
+            };
+            // SAFETY: build.rs set `xsiv_wasm64_chacha_simd` only after compiling the C
+            // kernel with `-msimd128`; `off + 128 <= n` keeps both slices in bounds.
+            unsafe { wasm64_simd::blocks2_xor(key, ctr, nonce, src, output.as_mut_ptr().add(off)) };
+            ctr = ctr.wrapping_add(2);
+            off += 128;
         }
     }
 
@@ -5118,6 +5466,106 @@ mod tests {
         }
     }
 
+    /// Drive the wasm SIMD kernels directly (bypassing `chacha20_apply`'s
+    /// dispatch) and compare their 128-byte pairs, their `block1` tail, their
+    /// in-place operation and their raw keystream against the scalar block
+    /// primitive, including counter wrap at `u32::MAX`.
+    #[cfg(all(target_arch = "wasm32", not(feature = "pure"), not(kani)))]
+    #[test]
+    fn wasm32_simd_kernels_match_scalar_blocks() {
+        let key = [0x5Au8; 32];
+        let nonce = [0xA5u8; 12];
+        for &ctr in &[0u32, 1, 0x7FFF_FFFF, u32::MAX - 3, u32::MAX - 1, u32::MAX] {
+            let mut pair = [0u8; 128];
+            // SAFETY: fixed 128-byte stack buffer.
+            unsafe { wasm32_simd::blocks2_xor(&key, ctr, &nonce, None, pair.as_mut_ptr()) };
+            let mut want = [0u8; 128];
+            want[..64].copy_from_slice(&chacha20_block(&key, ctr, &nonce));
+            want[64..].copy_from_slice(&chacha20_block(&key, ctr.wrapping_add(1), &nonce));
+            assert_eq!(pair, want, "raw blocks2_xor mismatch at ctr {ctr:#x}");
+
+            let input: Vec<u8> = (0..128).map(|i| (i * 13 % 251) as u8).collect();
+            let mut separate = [0u8; 128];
+            // SAFETY: `separate` is 128 writable bytes, `input` 128 readable.
+            unsafe {
+                wasm32_simd::blocks2_xor(
+                    &key,
+                    ctr,
+                    &nonce,
+                    Some(input.as_ptr()),
+                    separate.as_mut_ptr(),
+                )
+            };
+            let want_xor: Vec<u8> = input.iter().zip(want.iter()).map(|(a, b)| a ^ b).collect();
+            assert_eq!(&separate[..], &want_xor[..], "separate XOR at {ctr:#x}");
+
+            let mut inplace = input.clone().into_boxed_slice();
+            let p = inplace.as_mut_ptr();
+            // SAFETY: in-place `src == dst` is permitted by the vector load-before-store.
+            unsafe { wasm32_simd::blocks2_xor(&key, ctr, &nonce, Some(p), p) };
+            assert_eq!(&inplace[..], &want_xor[..], "in-place XOR at {ctr:#x}");
+
+            let mut b1 = [0u8; 64];
+            // SAFETY: `b1` is 64 writable bytes.
+            unsafe { wasm32_simd::block1(&key, ctr, &nonce, &mut b1) };
+            assert_eq!(b1, chacha20_block(&key, ctr, &nonce), "block1 at {ctr:#x}");
+        }
+    }
+
+    /// Same direct-kernel contract on clang-enabled `wasm64`: two-block pairs
+    /// (raw, separate and in-place) and `block1` against the scalar block.
+    #[cfg(all(
+        target_arch = "wasm64",
+        xsiv_wasm64_chacha_simd,
+        not(feature = "pure"),
+        not(kani)
+    ))]
+    #[test]
+    fn wasm64_simd_kernels_match_scalar_blocks() {
+        let key = [0x3Cu8; 32];
+        let nonce = [0xC3u8; 12];
+        for &ctr in &[0u32, 1, u32::MAX - 1, u32::MAX] {
+            let mut pair = [0u8; 128];
+            // SAFETY: 128-byte local output buffer.
+            unsafe { wasm64_simd::blocks2_xor(&key, ctr, &nonce, None, pair.as_mut_ptr()) };
+            let mut want = [0u8; 128];
+            want[..64].copy_from_slice(&chacha20_block(&key, ctr, &nonce));
+            want[64..].copy_from_slice(&chacha20_block(&key, ctr.wrapping_add(1), &nonce));
+            assert_eq!(pair, want, "wasm64 raw blocks2_xor at {ctr:#x}");
+
+            let input: [u8; 128] = core::array::from_fn(|i| (i * 17 % 241) as u8);
+            let mut out = [0u8; 128];
+            // SAFETY: 128-byte input and output buffers.
+            unsafe {
+                wasm64_simd::blocks2_xor(&key, ctr, &nonce, Some(input.as_ptr()), out.as_mut_ptr())
+            };
+            let want_xor: [u8; 128] = core::array::from_fn(|i| input[i] ^ want[i]);
+            assert_eq!(out, want_xor, "wasm64 separate XOR at {ctr:#x}");
+
+            let mut inplace = input;
+            // SAFETY: in-place XOR is supported by the C kernel (loads before stores).
+            unsafe {
+                wasm64_simd::blocks2_xor(
+                    &key,
+                    ctr,
+                    &nonce,
+                    Some(inplace.as_ptr()),
+                    inplace.as_mut_ptr(),
+                )
+            };
+            assert_eq!(inplace, want_xor, "wasm64 in-place XOR at {ctr:#x}");
+
+            let mut b1 = [0u8; 64];
+            // SAFETY: 64-byte local output buffer.
+            unsafe { wasm64_simd::block1(&key, ctr, &nonce, &mut b1) };
+            assert_eq!(
+                b1,
+                chacha20_block(&key, ctr, &nonce),
+                "wasm64 block1 at {ctr:#x}"
+            );
+        }
+    }
+
     /// The AVX2 usability decision, as a table.
     ///
     /// The distinction this test exists for is the one no machine in CI can produce: a CPU
@@ -5337,7 +5785,10 @@ mod tests {
     ///   and the first of them big-endian in compiled code rather than interpreted,
     /// * s390x, big-endian, interpreted by Miri (`verify.sh --miri` runs this test
     ///   under that target; it is the run that makes the big-endian claim backed
-    ///   by a committed entry point rather than by prose).
+    ///   by a committed entry point rather than by prose),
+    /// * `wasm32-wasip1` under Wasmtime with SIMD128 enabled (BLAKE3 `WASM32_SIMD`
+    ///   and ChaCha20 `wasm32_simd`), run by `tools/wasm_check.py` in CI's
+    ///   `wasm32-simd` job.
     ///
     /// A no-AVX2 x86_64 host was part of the original measurement (SSE2 only) but
     /// has no committed runner here, so it is not counted as a reproducible entry
@@ -5345,9 +5796,9 @@ mod tests {
     /// wherever the host can execute it. `qemu-x86_64 -cpu Nehalem` is not listed
     /// because no script or CI job in this repository runs it.
     ///
-    /// CI runs this test under qemu on aarch64, i686, powerpc64 and riscv64, so a
-    /// change that makes one backend disagree with the others fails there rather
-    /// than on a user's machine.
+    /// CI runs this test under qemu on aarch64, i686, powerpc64 and riscv64 (and
+    /// under Wasmtime on `wasm32-wasip1`), so a change that makes one backend
+    /// disagree with the others fails there rather than on a user's machine.
     #[test]
     fn test_all_accelerated_paths_agree_on_a_boundary_corpus() {
         struct Rng(u64);

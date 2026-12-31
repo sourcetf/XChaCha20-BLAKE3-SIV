@@ -522,7 +522,7 @@ jobs:
           echo "CMake rejected explicit big-endian NEON as intended"
 
   wasm64-simd:
-    name: BLAKE3 wasm64 SIMD (build + execute)
+    name: wasm64 SIMD128 (BLAKE3 + crate build and execute)
     # Vendored BLAKE3's v128 backend is feature-gated on `wasm32_simd`. On `wasm64`
     # targets it is compiled from `blake3/c/blake3_wasm64_simd.c` with `-msimd128`
     # (rather than `src/wasm32_simd.rs`, because `core::arch::wasm64` is still an
@@ -677,6 +677,54 @@ jobs:
             exit 1
           fi
           echo "wasm64 SIMD probe executed and returned 0"
+      - name: build and execute xchacha20-blake3-siv itself on wasm64 (SIMD, fallback, pure)
+        run: |
+          set -euo pipefail
+          # Explicit clang: `ubuntu-latest` ships clang on PATH; this crate's own
+          # build.rs and BLAKE3's build.rs both probe it for `-msimd128`.
+          clang_bin="$(command -v clang)"
+          test -n "$clang_bin" || { echo "::error::clang not found on runner"; exit 1; }
+          nightly_rustc="$(rustup which --toolchain nightly rustc)"
+          test -x "$nightly_rustc" || { echo "::error::nightly rustc not found at $nightly_rustc"; exit 1; }
+          python3 tools/wasm_check.py \
+            --target wasm64-unknown-unknown \
+            --cargo "cargo +nightly" \
+            --rustc "$nightly_rustc" \
+            --clang "$clang_bin"
+      - name: lockfiles unchanged (wasm64)
+        run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock subtle/Cargo.lock
+  wasm32-simd:
+    name: wasm32 SIMD128 (build + execute under Wasmtime)
+    # Until now CI never built or ran xchacha20-blake3-siv itself on any wasm
+    # target (only the vendored BLAKE3 wasm64 probe existed). This job builds and
+    # executes the crate under Wasmtime on wasm32-wasip1 (SIMD and pure-with-SIMD-
+    # disabled), compiles bare wasm32-unknown-unknown in four feature sets, proves
+    # from runtime loading that the default build emits v128 and `pure` does not,
+    # and pins the documented `getrandom` refusal on bare wasm32 with `rng`.
+    # All runtime/build logic lives in `tools/wasm_check.py` so it can be
+    # reproduced locally with the exact same commands.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-wasip1,wasm32-unknown-unknown
+      - name: install pinned Wasmtime with SHA-256 verification
+        run: |
+          set -euo pipefail
+          url="https://github.com/bytecodealliance/wasmtime/releases/download/v31.0.0/wasmtime-v31.0.0-x86_64-linux.tar.xz"
+          dest="$RUNNER_TEMP/wasmtime.tar.xz"
+          curl -fsSL --retry 3 -o "$dest" "$url"
+          echo "ba5f2aebd96d9d81bdb98e18ba6b98b9519c27256d37b1fce283dae00eef543e  $dest" | sha256sum -c -
+          tar -xJf "$dest" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasmtime-v31.0.0-x86_64-linux" >> "$GITHUB_PATH"
+      - name: build and execute wasm32 suites and bare-wasm32 probes
+        run: python3 tools/wasm_check.py --target wasm32-wasip1
+      - name: lockfiles unchanged
+        run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock blake3/Cargo.lock subtle/Cargo.lock
+
   no-std:
     name: no_std target (thumbv7em)
     # `--no-default-features --all-targets` on a host with std only proves the source
@@ -1318,7 +1366,7 @@ jobs:
     # instrument had rotted could still cut a release -- contradicting this comment.
     # `stack-residue` is blocking and is a gate. The statistical `timing` job remains
     # advisory (host noise), while its instrument is a separate blocking job.
-    needs: [lint, test, windows, blake3-c, wasm64-simd, no-std, msrv, cross, cross-exec, differential, timing-instrument, stack-residue, supply-chain]
+    needs: [lint, test, windows, blake3-c, wasm64-simd, wasm32-simd, no-std, msrv, cross, cross-exec, differential, timing-instrument, stack-residue, supply-chain]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
