@@ -685,10 +685,12 @@ jobs:
           clang_bin="$(command -v clang)"
           test -n "$clang_bin" || { echo "::error::clang not found on runner"; exit 1; }
           nightly_rustc="$(rustup which --toolchain nightly rustc)"
+          nightly_cargo="$(rustup which --toolchain nightly cargo)"
           test -x "$nightly_rustc" || { echo "::error::nightly rustc not found at $nightly_rustc"; exit 1; }
+          test -x "$nightly_cargo" || { echo "::error::nightly cargo not found at $nightly_cargo"; exit 1; }
           python3 tools/wasm_check.py \
             --target wasm64-unknown-unknown \
-            --cargo "cargo +nightly" \
+            --cargo "$nightly_cargo" \
             --rustc "$nightly_rustc" \
             --clang "$clang_bin"
       - name: lockfiles unchanged (wasm64)

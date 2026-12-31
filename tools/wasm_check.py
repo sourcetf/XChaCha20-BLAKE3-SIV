@@ -599,6 +599,14 @@ def main() -> int:
         return 1
 
     cargo_cmd = args.cargo.split() if args.cargo else [shutil.which("cargo") or "cargo"]
+    # `+toolchain` overrides are a rustup-proxy feature. In GitHub Actions,
+    # `dtolnay/rust-toolchain` prepends a direct symlink to the toolchain's cargo
+    # binary on PATH, which rejects `cargo +nightly` ("no such command: +nightly").
+    # Rewrite `<cargo> +toolchain` to `rustup run <toolchain> <cargo>` so it works
+    # through both rustup proxies and direct toolchain cargo binaries.
+    if len(cargo_cmd) == 2 and cargo_cmd[1].startswith("+"):
+        toolchain = cargo_cmd[1][1:]
+        cargo_cmd = ["rustup", "run", toolchain, cargo_cmd[0]]
 
     # Keep scratch build directories off the repository so `git status` stays clean.
     if args.keep_work:
