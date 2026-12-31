@@ -53,6 +53,93 @@ Added 2026-12-30 behind `masking` (`["ultra", "v06"]`), not part of the
   `--all-features` legs stay fast).
 
 
+## `ultra` scalar witness optimisation — A/B re-measurement (2026-12-31)
+
+**What changed.** Only `src/witness.rs`'s scalar internals changed. The witness is
+still a from-scratch, pure-scalar ChaCha20/HChaCha20/keyed-BLAKE3 with no SIMD
+kernels, no `target_feature`, no CPU detection, no `blake3` dependency and no
+shared code with the main path (beyond the field-width types `NONCE_LEN`/`TAG_LEN`),
+and no entry point, gate, `dual-mac` derivation, `ct_eq` comparison, wipe or
+`scrub_stack` call in `src/lib.rs` or the revision modules was removed or weakened.
+Specifically:
+
+* ChaCha20 (`chacha_block_words`, `block`, `keystream_xor`, `hchacha20`) advances
+  sixteen named `u32` locals through value-level quarter rounds (`qval`) and wipes
+  its `u32` state arrays with `wipe_words` (16 volatile `u32` stores each) instead
+  of byte-at-a-time `wipe` (64 volatile byte stores each). `keystream_xor` XORs
+  full 4-byte words via `chunks_exact(4)` and handles at most three tail bytes
+  instead of byte-by-byte XOR.
+* BLAKE3's seven rounds are expanded with constant message indices from `SCHEDULE`
+  (derived at compile time by `const fn build_schedule()` from the literal
+  `MSG_PERMUTATION`), removing the per-round stack-array `permute` and the dead
+  seventh permutation. The working state lives in 16 scalar locals mixed by value
+  (`gval`).
+* Full interior blocks of a chunk stream straight from the caller's slice into
+  `cv_from_block` (inlined, reading message words directly by constant offset from
+  the 64-byte block slice), eliminating the per-block `memcpy` into `self.block`,
+  the intermediate `[u32; 16]` word buffer, the `block` re-zeroing and the extra
+  temporary wipes per block. Only the chunk's final block (and partial blocks
+  awaiting more input) is buffered so `CHUNK_END` still lands on the exact last
+  block. Parent CVs use `cv_from_parent` directly on the two CVs. v0.3 `material`
+  calls `block` directly instead of XORing against `[0u8; 64]`.
+* Disassembly check on x86_64 (`-C opt-level=3 -C codegen-units=1`, `lto = true`):
+  the permutation arithmetic in `chacha_block_words` and the BLAKE3 compression
+  round bodies compiles to scalar integer instructions with **0 SIMD arithmetic
+  instructions** (`paddd`/`pxor`/`pshufd`/shift-by-vector), preserving the witness's
+  fault-independence from the main path's AVX2/SSE2/NEON kernels (LLVM's SLP
+  auto-vectoriser was checked and does not vectorise the interleaved 4-lane variant
+  we rejected on exactly that ground — 4-lane interleaving *was* turned into SSE2
+  `paddd`/`pshufd` by SLP, which is why it was not used).
+
+**Measurement protocol and host caveat.** Same host, same compiler (rustc 1.100.0,
+`x86_64-pc-windows-gnu`), shipping release profile (`lto = true`,
+`codegen-units = 1`, `opt-level = 3`), standalone driver crates linking the library
+built from the pre-change commit (`da0eeb4`, labelled `base`) or this change
+(labelled `new`), and `hardened` (`features = ["v06", "hardened"]`, no witness) vs
+`ultra` (`features = ["v06", "ultra"]`). Each run loops `encrypt`/`decrypt`
+(allocating and in-place detached) and takes the best of 9 timed batches (1,000
+iterations at 64 B down to 4 at 1 MiB); the table reports the **median of 7
+interleaved rounds** whose order rotated every round. **Host caveat:** this
+re-measurement ran on a 4-vCPU Intel Xeon Platinum 8173M Windows 10 VM, not the Ryzen
+9 7945HX WSL2 benchmark host of the older tables below; serial `imul` latency on
+this VM implies an effective clock of **~1.1 GHz** (below its 2.0 GHz nominal), so
+**compare within this table's `base` → `new` columns, not against the older tables'
+absolute numbers or ratios**.
+
+**Allocating API, crate root (`v06`) — microseconds (median of 7 interleaved rounds):**
+
+| Message | enc hardened | enc `ultra` base → new | dec hardened | dec `ultra` base → new | `ultra`/hardened dec base → new | `ultra` speedup (enc / dec) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 64 B | 2.58 | 7.01 → 6.45 | 3.14 | 8.67 → 7.87 | 2.76x → 2.52x | 1.09x / 1.10x |
+| 1 KiB | 4.59 | 19.89 → 17.00 | 5.14 | 21.05 → 18.34 | 4.10x → 3.68x | 1.17x / 1.15x |
+| 4 KiB | 8.76 | 58.34 → 47.40 | 9.49 | 59.30 → 47.52 | 6.25x → 5.03x | 1.23x / 1.25x |
+| 16 KiB | 20.02 | 240.30 → 190.13 | 20.42 | 215.62 → 169.13 | 10.56x → 8.14x | 1.26x / 1.27x |
+| 64 KiB | 71.84 | 981.89 → 813.45 | 73.20 | 921.93 → 737.64 | 12.59x → 10.24x | 1.21x / 1.25x |
+| 1 MiB | 1,465.4 | 15,147.7 → 12,398.6 | 1,442.8 | 14,066.3 → 11,126.7 | 9.75x → 7.08x | 1.22x / 1.26x |
+
+In-place detached on the same host and profile (`v06`, `ultra` speedup over
+`base` and `new` ratio against `hardened`): encryption improves **1.10x–1.25x**
+across 64 B to 1 MiB and decryption **1.05x–1.26x**; the `ultra`/`hardened` ratio
+drops from 12.96x to 10.27x at 64 KiB and from 14.79x to 11.85x at 1 MiB
+(`14.23 ms → 11.48 ms` against `0.97 ms` for `hardened`). The v0.3 root (tested via
+`v03::encrypt`/`v03::decrypt` in the same binary) shows the same shape: allocating
+decryption improves **1.06x–1.25x** (`ultra`/`hardened` at 1 MiB drops from
+`9.25x` to `7.70x`).
+
+**What dominates the remaining `ultra` cost on this host** (measured by toggling
+individual stages inside a test-only instrumented build at 1 MiB): the witness's
+own scalar `decrypt_v06` dropped from **8.32 ms to ~5.4 ms** per MiB (its inner
+keyed BLAKE3 pass ~2.5 ms and its ChaCha20 pass ~3.1 ms — near the pure-scalar
+register/port floor at this VM's ~1.1 GHz clock), while the other layers `ultra`
+adds around it — `witness_plaintext` allocation + volatile wipe (~0.7 ms), the
+deliberately byte-serial `subtle` `ct_eq` over the full recovered plaintext
+(~2.4 ms; kept unchanged per `subtle/PATCHES.md` A2 so a single fault cannot
+shorten both comparisons), and `dual-mac` (~0.3 ms) — are unchanged by design.
+The witness is therefore still per-byte scalar work; closing the remaining gap to
+`hardened` would require narrowing what the witness recomputes or making the
+witness itself SIMD, which would give up its fault-independence from the main
+path's SIMD kernels.
+
 ## Post-ciphertext-witness re-measurement (2026-12-11)
 
 **What changed.** Under `ultra` the witness now cross-checks the *ciphertext* as well as the
@@ -169,9 +256,13 @@ above.
 This is not a missed optimization in the main path: the witness is a complete
 from-scratch **scalar** second implementation (its own ChaCha20 and BLAKE3), and its
 cost is per byte. A bound of "no more than 50% slower than hardened" is not reachable
-by tuning the existing code; it would require a SIMD second implementation or
-narrowing what the witness recomputes — both are design changes to the `ultra`
-layer, not fixes to the construction. Every entry point pays the scalar witness: the
+by tuning the existing code *to within 1.5x of `hardened`*; the 2026-12-31 scalar
+re-implementation below did improve the witness itself by ~1.5x (and `ultra`
+end-to-end by 1.05–1.27x) by removing redundant copies and byte-wise wipes while
+keeping the scalar second implementation intact, but reaching the main path's
+SIMD throughput would still require a SIMD witness or narrowing what the witness
+recomputes — both are design changes to the `ultra` layer, not fixes to the
+construction. Every entry point pays the scalar witness: the
 in-place encryptor takes a plaintext copy before the buffer is overwritten and recomputes
 the whole encryption, so its `ultra` cost is the same per-byte second computation the
 allocating path pays, plus one copy.

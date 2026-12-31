@@ -41,9 +41,12 @@
 //!   be worse than one that says why (the `CvStack::push` comment makes the same argument
 //!   locally).
 //!
-//! Cost is the point of `ultra`: this doubles the cipher and the MAC and allocates a second
-//! plaintext. It is not on unless the feature is, and the crate's default build does not
-//! compile this file.
+//! Cost is the point of `ultra`: this computes the cipher and the MAC a second time with an
+//! independent implementation and allocates a second plaintext buffer. It is not on unless
+//! the feature is, and the crate's default build does not compile this file. The scalar
+//! kernels keep the permutation state in scalar locals rather than shuffling stack arrays
+//! every round; they remain pure scalar Rust with no SIMD kernels, no target features, no
+//! CPU detection and no shared implementation.
 //!
 //! # Why it is written the way it is
 //!
@@ -55,7 +58,11 @@
 //!   an explicit CV stack (the reference structure), while the crate's path hands the whole
 //!   input to the `blake3` crate's `Hasher` in one or three `update` calls;
 //! * `u32`/`u64` arithmetic written out rather than reusing the crate's helpers, so a fault
-//!   in one of those helpers (say the rotate amount in `qr`) cannot affect both sides.
+//!   in one of those helpers (say the rotate amount in `qr`) cannot affect both sides. The
+//!   ChaCha20 rounds advance 16 named scalar locals through value-level quarter rounds and
+//!   BLAKE3 expands its seven rounds with literal message indices from a const-derived
+//!   schedule, so the permutation stays scalar arithmetic on registers instead of
+//!   permuting a stack array seven times or wiping state byte by byte.
 //!
 //! The two implementations share the *specification* and nothing else, and sharing it means
 //! writing it down twice rather than importing it: the ChaCha20 constant, the BLAKE3
@@ -88,12 +95,15 @@ const SUBKEY_DOMAIN_W: [u8; 4] = *b"XSIV";
 /// Volatile-zero a slice.
 ///
 /// The witness wipes the key-derived buffers it names, and `ultra` does not count cost, so
-/// this is applied liberally. What that covers: `block`'s and `hchacha20`'s `s`/`v` (the key
-/// words and the permutation state), `compress`'s `state`/`m`, the compression outputs in
+/// this is applied liberally. What that covers: `chacha_block_words`'s `s`/`v_state` and `block`'s
+/// `words`, `hchacha20`'s `s`/`v` (the key words and the permutation state),
+/// `compress`'s `state`/`m` and `cv_from_block`/`cv_from_parent`'s `state`,
+/// `keystream_xor`'s `ks`, the compression outputs in
 /// `Output::chaining_value`/`root_output_bytes`, and the streaming locals in
 /// `ChunkState::update`/`Hasher::update`/`add_chunk_cv`/`finalize_xof`. `Output` has a
-/// `Drop` that wipes its key CV and its message block, so the node built by
-/// `parent_output(..).chaining_value()` — which no caller names — is zeroed on the way out.
+/// `Drop` that wipes its key CV and its message block, so every node returned by
+/// `parent_output` (and held in `finalize_xof`'s local `output` or replaced on a tree
+/// merge) is zeroed on drop without a separate wipe call at each call site.
 ///
 /// Two groups are *named* and still not wiped, enumerated with what is done about each in
 /// the two bullets below. (The list is what matters: it names the buffers that are not
@@ -106,18 +116,15 @@ const SUBKEY_DOMAIN_W: [u8; 4] = *b"XSIV";
 ///     44-byte aggregate. The construction buffers are written through caller slices for that
 ///     reason; the caller (`src/lib.rs`) wipes its own copies of the tags, and `scrub_stack`
 ///     remains the cover for the return slots themselves.
-///   * **Short-lived 4-byte copies inside the primitives**: the `[u8; 4]` built from the key
-///     in `Hasher::new_keyed`, the ones `block`/`hchacha20` build from the key and nonce as
-///     they unpack them into state words, the one built from a message word in
-///     `words_from_le_bytes`, the per-word output copies in `hchacha20`, and `block`'s named
-///     `x` — the added keystream word, written into `out` byte-wise. The sentence that
-///     used to stand here said these were wiped; they are not — the inline array expressions
-///     have no local to name, and the named locals
-///     (`Hasher::new_keyed`'s and `words_from_le_bytes`'s `b`, `block`'s `x`) go unwiped for
-///     the same cost reason as the inline ones. They are left rather than paid for with a
-///     volatile store per word — four bytes of a 32-byte key is not a key, and
-///     `tools/stack_residue.sh` searches for the whole value — and `scrub_stack` covers the
-///     region afterwards under `ultra`.
+///   * **Short-lived 4-byte copies inside the primitives**: the `[u8; 4]` named `b` in
+///     `Hasher::new_keyed` (unpacked from `key`), the inline `[u8; 4]` arrays
+///     `u32::from_le_bytes` builds while unpacking key/nonce words and in
+///     `words_from_le_bytes`/`keystream_xor`, and the per-word `[u8; 4]` returned by
+///     `to_le_bytes` when packing `block`'s, `hchacha20`'s and `keystream_xor`'s output.
+///     They are left unwiped rather than paid for with a volatile store per word — four
+///     bytes is a fragment, not a full key, and the full `u32` state/keystream arrays
+///     (`s`, `v_state`, `ks`, `state`) that carry every one of them are wiped with
+///     `wipe_words` — and `scrub_stack` covers the stack region afterwards under `ultra`.
 ///
 /// This is also what keeps `tools/ctgrind.sh` quiet: the first version of this module left its
 /// BLAKE3 chaining values in a `Vec<[u32; 8]>`, and memcheck reported a conditional jump in
@@ -173,109 +180,152 @@ fn wipe_words(_words: &mut [u32]) {}
 
 const CHACHA_CONST: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
 
-/// One ChaCha20 block, written out as the RFC states it.
-fn block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
-    let mut s = [0u32; 16];
-    s[0..4].copy_from_slice(&CHACHA_CONST);
-    // The key and nonce words are assembled field by field rather than into a *named*
-    // `[u8; 4]` temporary: a named 4-byte copy of key bytes is a thing a wipe can reach, so
-    // leaving one here would need a wipe in a loop over the whole message (one block per
-    // 64 bytes). No cost figure is quoted for that wipe: it is not reproducible from this
-    // repository — the named temporary this replaced was never wiped in any revision, so
-    // the saving is unmeasured here. The unnamed `[u8; 4]` that `from_le_bytes` still
-    // builds is one of the short-lived copies the module header lists as left; `s`/`v`,
-    // which do hold the key words, are wiped below.
-    for i in 0..8 {
-        s[4 + i] = u32::from_le_bytes([key[i * 4], key[i * 4 + 1], key[i * 4 + 2], key[i * 4 + 3]]);
-    }
-    s[12] = counter;
-    for i in 0..3 {
-        s[13 + i] = u32::from_le_bytes([
-            nonce[i * 4],
-            nonce[i * 4 + 1],
-            nonce[i * 4 + 2],
-            nonce[i * 4 + 3],
-        ]);
-    }
+/// Initial state words for RFC 8439 ChaCha20 with a 32-byte key and 12-byte nonce.
+#[inline(always)]
+fn chacha_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
+    [
+        CHACHA_CONST[0],
+        CHACHA_CONST[1],
+        CHACHA_CONST[2],
+        CHACHA_CONST[3],
+        u32::from_le_bytes([key[0], key[1], key[2], key[3]]),
+        u32::from_le_bytes([key[4], key[5], key[6], key[7]]),
+        u32::from_le_bytes([key[8], key[9], key[10], key[11]]),
+        u32::from_le_bytes([key[12], key[13], key[14], key[15]]),
+        u32::from_le_bytes([key[16], key[17], key[18], key[19]]),
+        u32::from_le_bytes([key[20], key[21], key[22], key[23]]),
+        u32::from_le_bytes([key[24], key[25], key[26], key[27]]),
+        u32::from_le_bytes([key[28], key[29], key[30], key[31]]),
+        counter,
+        u32::from_le_bytes([nonce[0], nonce[1], nonce[2], nonce[3]]),
+        u32::from_le_bytes([nonce[4], nonce[5], nonce[6], nonce[7]]),
+        u32::from_le_bytes([nonce[8], nonce[9], nonce[10], nonce[11]]),
+    ]
+}
 
-    let mut v = s;
+/// One RFC 8439 quarter round as a pure scalar value transform. Keeping it on values
+/// instead of indexing a `&mut [u32; 16]` lets the compiler keep all sixteen state words
+/// in scalar registers throughout the ten double rounds.
+#[inline(always)]
+fn qval(a: u32, b: u32, c: u32, d: u32) -> (u32, u32, u32, u32) {
+    let (mut x, mut y, mut z, mut w) = (a, b, c, d);
+    x = x.wrapping_add(y);
+    w ^= x;
+    w = w.rotate_left(16);
+    z = z.wrapping_add(w);
+    y ^= z;
+    y = y.rotate_left(12);
+    x = x.wrapping_add(y);
+    w ^= x;
+    w = w.rotate_left(8);
+    z = z.wrapping_add(w);
+    y ^= z;
+    y = y.rotate_left(7);
+    (x, y, z, w)
+}
+
+/// One ChaCha20 block as sixteen little-endian output words, after feed-forward.
+///
+/// Both the initial state `s` and the working state `v_state` are wiped with
+/// `wipe_words` (16 volatile `u32` stores each, not 64 volatile byte stores). The
+/// rounds run on sixteen named `u32` locals through `qval` so they stay scalar
+/// register arithmetic rather than stack-array indexing.
+#[inline(never)]
+fn chacha_block_words(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u32; 16] {
+    let mut s = chacha_state(key, counter, nonce);
+    let (mut v0, mut v1, mut v2, mut v3) = (s[0], s[1], s[2], s[3]);
+    let (mut v4, mut v5, mut v6, mut v7) = (s[4], s[5], s[6], s[7]);
+    let (mut v8, mut v9, mut v10, mut v11) = (s[8], s[9], s[10], s[11]);
+    let (mut v12, mut v13, mut v14, mut v15) = (s[12], s[13], s[14], s[15]);
     for _ in 0..10 {
-        // Column rounds.
-        quarter(&mut v, 0, 4, 8, 12);
-        quarter(&mut v, 1, 5, 9, 13);
-        quarter(&mut v, 2, 6, 10, 14);
-        quarter(&mut v, 3, 7, 11, 15);
-        // Diagonal rounds.
-        quarter(&mut v, 0, 5, 10, 15);
-        quarter(&mut v, 1, 6, 11, 12);
-        quarter(&mut v, 2, 7, 8, 13);
-        quarter(&mut v, 3, 4, 9, 14);
+        (v0, v4, v8, v12) = qval(v0, v4, v8, v12);
+        (v1, v5, v9, v13) = qval(v1, v5, v9, v13);
+        (v2, v6, v10, v14) = qval(v2, v6, v10, v14);
+        (v3, v7, v11, v15) = qval(v3, v7, v11, v15);
+        (v0, v5, v10, v15) = qval(v0, v5, v10, v15);
+        (v1, v6, v11, v12) = qval(v1, v6, v11, v12);
+        (v2, v7, v8, v13) = qval(v2, v7, v8, v13);
+        (v3, v4, v9, v14) = qval(v3, v4, v9, v14);
     }
-
-    let mut out = [0u8; 64];
-    // Byte-wise, so no `[u8; 4]` temporary is built for each output word. The word itself
-    // is still a named 4-byte local (`x`, below) and is left unwiped, like the other
-    // short-lived 4-byte copies the module header lists and for the same reason (a
-    // volatile store per word, 16 per block, on this per-block path); the key-bearing
-    // `s`/`v` above are what this function is responsible for. (An earlier version of
-    // this comment claimed the keystream word "never exists as a named 4-byte
-    // temporary", which the `let x` line below contradicts.)
-    for i in 0..16 {
-        let x = v[i].wrapping_add(s[i]);
-        out[i * 4] = x as u8;
-        out[i * 4 + 1] = (x >> 8) as u8;
-        out[i * 4 + 2] = (x >> 16) as u8;
-        out[i * 4 + 3] = (x >> 24) as u8;
-    }
-    // `s` and `v` hold the key words and the key-dependent permutation state; the crate's
-    // own `chacha20_block` wipes its equivalents, so this does too (an earlier version of
-    // this module disclosed the omission as a gap).
-    wipe(&mut v);
-    wipe(&mut s);
+    let out = [
+        v0.wrapping_add(s[0]),
+        v1.wrapping_add(s[1]),
+        v2.wrapping_add(s[2]),
+        v3.wrapping_add(s[3]),
+        v4.wrapping_add(s[4]),
+        v5.wrapping_add(s[5]),
+        v6.wrapping_add(s[6]),
+        v7.wrapping_add(s[7]),
+        v8.wrapping_add(s[8]),
+        v9.wrapping_add(s[9]),
+        v10.wrapping_add(s[10]),
+        v11.wrapping_add(s[11]),
+        v12.wrapping_add(s[12]),
+        v13.wrapping_add(s[13]),
+        v14.wrapping_add(s[14]),
+        v15.wrapping_add(s[15]),
+    ];
+    let mut v_state = [
+        v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15,
+    ];
+    wipe_words(&mut v_state);
+    wipe_words(&mut s);
     out
 }
 
-/// One quarter round, in place — the same arithmetic as the crate's `qr`, written
-/// differently (indexing a mutable state rather than returning a tuple).
-fn quarter(v: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
-    v[a] = v[a].wrapping_add(v[b]);
-    v[d] ^= v[a];
-    v[d] = v[d].rotate_left(16);
-    v[c] = v[c].wrapping_add(v[d]);
-    v[b] ^= v[c];
-    v[b] = v[b].rotate_left(12);
-    v[a] = v[a].wrapping_add(v[b]);
-    v[d] ^= v[a];
-    v[d] = v[d].rotate_left(8);
-    v[c] = v[c].wrapping_add(v[d]);
-    v[b] ^= v[c];
-    v[b] = v[b].rotate_left(7);
+/// One ChaCha20 block packed into 64 bytes.
+fn block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
+    let mut words = chacha_block_words(key, counter, nonce);
+    let mut out = [0u8; 64];
+    for i in 0..16 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&words[i].to_le_bytes());
+    }
+    wipe_words(&mut words);
+    out
 }
 
 /// `out = input ^ keystream`, starting at `counter`.
+#[inline(never)]
 fn keystream_xor(key: &[u8; 32], counter: u32, nonce: &[u8; 12], input: &[u8], out: &mut [u8]) {
     assert_eq!(input.len(), out.len(), "witness: length mismatch");
     let mut ctr = counter;
     let mut off = 0usize;
     while off < input.len() {
-        let mut ks = block(key, ctr, nonce);
+        let mut ks = chacha_block_words(key, ctr, nonce);
         let take = core::cmp::min(64, input.len() - off);
-        for i in 0..take {
-            out[off + i] = input[off + i] ^ ks[i];
+        let ic = &input[off..off + take];
+        let oc = &mut out[off..off + take];
+        // XOR complete 4-byte words via fixed-size chunks (no bounds checks in the
+        // loop, no secret-dependent indices), then at most three tail bytes.
+        for (kw, (four, dst)) in ks
+            .iter()
+            .zip(ic.chunks_exact(4).zip(oc.chunks_exact_mut(4)))
+        {
+            let iw = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
+            let x = (iw ^ *kw).to_le_bytes();
+            dst[0] = x[0];
+            dst[1] = x[1];
+            dst[2] = x[2];
+            dst[3] = x[3];
         }
-        // The keystream block is secret (it is the key stream), so it is wiped every
-        // iteration rather than left for the next one to overwrite.
-        wipe(&mut ks);
+        let used = (take >> 2) << 2;
+        let tail_word = ks.get(take >> 2).copied().unwrap_or(0).to_le_bytes();
+        for (i, (dst, src)) in oc[used..].iter_mut().zip(ic[used..].iter()).enumerate() {
+            *dst = *src ^ tail_word[i];
+        }
+        // The keystream words are secret; wipe this frame's copy every iteration.
+        wipe_words(&mut ks);
         ctr = ctr.wrapping_add(1);
         off += take;
     }
 }
 
 /// HChaCha20 (draft-irtf-cfrg-xchacha §2.2).
+#[inline(never)]
 fn hchacha20(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
     let mut s = [0u32; 16];
     s[0..4].copy_from_slice(&CHACHA_CONST);
-    // As in `block`: field by field, so no *named* 4-byte key copy exists to wipe.
+    // As in `chacha_state`: field by field, so no *named* `[u8; 4]` key copy exists.
     for i in 0..8 {
         s[4 + i] = u32::from_le_bytes([key[i * 4], key[i * 4 + 1], key[i * 4 + 2], key[i * 4 + 3]]);
     }
@@ -288,26 +338,33 @@ fn hchacha20(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
         ]);
     }
 
-    let mut v = s;
+    let (mut v0, mut v1, mut v2, mut v3) = (s[0], s[1], s[2], s[3]);
+    let (mut v4, mut v5, mut v6, mut v7) = (s[4], s[5], s[6], s[7]);
+    let (mut v8, mut v9, mut v10, mut v11) = (s[8], s[9], s[10], s[11]);
+    let (mut v12, mut v13, mut v14, mut v15) = (s[12], s[13], s[14], s[15]);
     for _ in 0..10 {
-        quarter(&mut v, 0, 4, 8, 12);
-        quarter(&mut v, 1, 5, 9, 13);
-        quarter(&mut v, 2, 6, 10, 14);
-        quarter(&mut v, 3, 7, 11, 15);
-        quarter(&mut v, 0, 5, 10, 15);
-        quarter(&mut v, 1, 6, 11, 12);
-        quarter(&mut v, 2, 7, 8, 13);
-        quarter(&mut v, 3, 4, 9, 14);
+        (v0, v4, v8, v12) = qval(v0, v4, v8, v12);
+        (v1, v5, v9, v13) = qval(v1, v5, v9, v13);
+        (v2, v6, v10, v14) = qval(v2, v6, v10, v14);
+        (v3, v7, v11, v15) = qval(v3, v7, v11, v15);
+        (v0, v5, v10, v15) = qval(v0, v5, v10, v15);
+        (v1, v6, v11, v12) = qval(v1, v6, v11, v12);
+        (v2, v7, v8, v13) = qval(v2, v7, v8, v13);
+        (v3, v4, v9, v14) = qval(v3, v4, v9, v14);
     }
 
     // No feed-forward: words 0..4 and 12..16.
+    let picked = [v0, v1, v2, v3, v12, v13, v14, v15];
     let mut out = [0u8; 32];
-    for (i, idx) in [0usize, 1, 2, 3, 12, 13, 14, 15].iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&v[*idx].to_le_bytes());
+    for i in 0..8 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&picked[i].to_le_bytes());
     }
-    // As in `block`: `s`/`v` carry the key words and the permutation state.
-    wipe(&mut v);
-    wipe(&mut s);
+    let mut v = [
+        v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15,
+    ];
+    // `s`/`v` carry the key words and the permutation state.
+    wipe_words(&mut v);
+    wipe_words(&mut s);
     out
 }
 
@@ -334,46 +391,637 @@ const MSG_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9,
 
 fn words_from_le_bytes(bytes: &[u8; 64]) -> [u32; 16] {
     let mut w = [0u32; 16];
-    for i in 0..16 {
-        let mut b = [0u8; 4];
-        b.copy_from_slice(&bytes[i * 4..i * 4 + 4]);
-        w[i] = u32::from_le_bytes(b);
+    for (dst, four) in w.iter_mut().zip(bytes.chunks_exact(4)) {
+        *dst = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
     }
     w
 }
 
-fn mix(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32) {
-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(mx);
-    state[d] = (state[d] ^ state[a]).rotate_right(16);
-    state[c] = state[c].wrapping_add(state[d]);
-    state[b] = (state[b] ^ state[c]).rotate_right(12);
-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(my);
-    state[d] = (state[d] ^ state[a]).rotate_right(8);
-    state[c] = state[c].wrapping_add(state[d]);
-    state[b] = (state[b] ^ state[c]).rotate_right(7);
-}
-
-fn round(state: &mut [u32; 16], m: &[u32; 16]) {
-    mix(state, 0, 4, 8, 12, m[0], m[1]);
-    mix(state, 1, 5, 9, 13, m[2], m[3]);
-    mix(state, 2, 6, 10, 14, m[4], m[5]);
-    mix(state, 3, 7, 11, 15, m[6], m[7]);
-    mix(state, 0, 5, 10, 15, m[8], m[9]);
-    mix(state, 1, 6, 11, 12, m[10], m[11]);
-    mix(state, 2, 7, 8, 13, m[12], m[13]);
-    mix(state, 3, 4, 9, 14, m[14], m[15]);
-}
-
-fn permute(m: &[u32; 16]) -> [u32; 16] {
-    let mut p = [0u32; 16];
-    for i in 0..16 {
-        p[i] = m[MSG_PERMUTATION[i]];
+/// The seven BLAKE3 message schedules, derived from `MSG_PERMUTATION` at compile time
+/// (so `MSG_PERMUTATION` stays the single literal source of the permutation while
+/// `compress` and `cv_from_block` index the schedules with constants).
+const fn build_schedule() -> [[usize; 16]; 7] {
+    let mut out = [[0usize; 16]; 7];
+    let mut r = 0usize;
+    while r < 7 {
+        let mut i = 0usize;
+        while i < 16 {
+            out[r][i] = if r == 0 {
+                i
+            } else {
+                MSG_PERMUTATION[out[r - 1][i]]
+            };
+            i += 1;
+        }
+        r += 1;
     }
-    p
+    out
+}
+
+const SCHEDULE: [[usize; 16]; 7] = build_schedule();
+
+/// BLAKE3's G mixing function as a pure scalar value transform.
+#[inline(always)]
+fn gval(a: u32, b: u32, c: u32, d: u32, mx: u32, my: u32) -> (u32, u32, u32, u32) {
+    let (mut va, mut vb, mut vc, mut vd) = (a, b, c, d);
+    va = va.wrapping_add(vb).wrapping_add(mx);
+    vd = (vd ^ va).rotate_right(16);
+    vc = vc.wrapping_add(vd);
+    vb = (vb ^ vc).rotate_right(12);
+    va = va.wrapping_add(vb).wrapping_add(my);
+    vd = (vd ^ va).rotate_right(8);
+    vc = vc.wrapping_add(vd);
+    vb = (vb ^ vc).rotate_right(7);
+    (va, vb, vc, vd)
+}
+
+/// Chaining value of a full 64-byte leaf block, read directly from the byte slice
+/// so the caller needs no intermediate `[u32; 16]` message array or second copy to
+/// wipe. Inlined so the streaming loop in `ChunkState::update` compresses straight
+/// from `input` in one tight loop.
+#[inline(always)]
+fn cv_from_block(
+    cv: &[u32; 8],
+    block: &[u8; 64],
+    counter: u64,
+    block_len: u32,
+    flags: u32,
+) -> [u32; 8] {
+    let (mut s0, mut s1, mut s2, mut s3) = (cv[0], cv[1], cv[2], cv[3]);
+    let (mut s4, mut s5, mut s6, mut s7) = (cv[4], cv[5], cv[6], cv[7]);
+    let (mut s8, mut s9, mut s10, mut s11) =
+        (BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3]);
+    let (mut s12, mut s13, mut s14, mut s15) =
+        (counter as u32, (counter >> 32) as u32, block_len, flags);
+    // Round 0.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+    );
+    // Round 1.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+    );
+    // Round 2.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+    );
+    // Round 3.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+    );
+    // Round 4.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+    );
+    // Round 5.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+    );
+    // Round 6.
+    (s0, s4, s8, s12) = gval(
+        s0,
+        s4,
+        s8,
+        s12,
+        u32::from_le_bytes([block[44], block[45], block[46], block[47]]),
+        u32::from_le_bytes([block[60], block[61], block[62], block[63]]),
+    );
+    (s1, s5, s9, s13) = gval(
+        s1,
+        s5,
+        s9,
+        s13,
+        u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
+        u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
+    );
+    (s2, s6, s10, s14) = gval(
+        s2,
+        s6,
+        s10,
+        s14,
+        u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
+        u32::from_le_bytes([block[36], block[37], block[38], block[39]]),
+    );
+    (s3, s7, s11, s15) = gval(
+        s3,
+        s7,
+        s11,
+        s15,
+        u32::from_le_bytes([block[32], block[33], block[34], block[35]]),
+        u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
+    );
+    (s0, s5, s10, s15) = gval(
+        s0,
+        s5,
+        s10,
+        s15,
+        u32::from_le_bytes([block[56], block[57], block[58], block[59]]),
+        u32::from_le_bytes([block[40], block[41], block[42], block[43]]),
+    );
+    (s1, s6, s11, s12) = gval(
+        s1,
+        s6,
+        s11,
+        s12,
+        u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
+        u32::from_le_bytes([block[48], block[49], block[50], block[51]]),
+    );
+    (s2, s7, s8, s13) = gval(
+        s2,
+        s7,
+        s8,
+        s13,
+        u32::from_le_bytes([block[12], block[13], block[14], block[15]]),
+        u32::from_le_bytes([block[16], block[17], block[18], block[19]]),
+    );
+    (s3, s4, s9, s14) = gval(
+        s3,
+        s4,
+        s9,
+        s14,
+        u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
+        u32::from_le_bytes([block[52], block[53], block[54], block[55]]),
+    );
+    let out = [
+        s0 ^ s8,
+        s1 ^ s9,
+        s2 ^ s10,
+        s3 ^ s11,
+        s4 ^ s12,
+        s5 ^ s13,
+        s6 ^ s14,
+        s7 ^ s15,
+    ];
+    let mut state = [
+        s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15,
+    ];
+    wipe_words(&mut state);
+    out
+}
+
+/// Parent chaining value from two child CVs, read directly as words.
+#[inline(never)]
+fn cv_from_parent(cv: &[u32; 8], left: &[u32; 8], right: &[u32; 8], flags: u32) -> [u32; 8] {
+    let (mut s0, mut s1, mut s2, mut s3) = (cv[0], cv[1], cv[2], cv[3]);
+    let (mut s4, mut s5, mut s6, mut s7) = (cv[4], cv[5], cv[6], cv[7]);
+    let (mut s8, mut s9, mut s10, mut s11) =
+        (BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3]);
+    let (mut s12, mut s13, mut s14, mut s15) = (0u32, 0u32, BLAKE3_BLOCK as u32, flags | PARENT);
+    // Round 0.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, left[0], left[1]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, left[2], left[3]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, left[4], left[5]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, left[6], left[7]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, right[0], right[1]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, right[2], right[3]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, right[4], right[5]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, right[6], right[7]);
+    // Round 1.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, left[2], left[6]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, left[3], right[2]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, left[7], left[0]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, left[4], right[5]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, left[1], right[3]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, right[4], left[5]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, right[1], right[6]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, right[7], right[0]);
+    // Round 2.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, left[3], left[4]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, right[2], right[4]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, right[5], left[2]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, left[7], right[6]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, left[6], left[5]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, right[1], left[0]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, right[3], right[7]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, right[0], left[1]);
+    // Round 3.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, right[2], left[7]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, right[4], right[1]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, right[6], left[3]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, right[5], right[7]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, left[4], left[0]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, right[3], left[2]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, left[5], right[0]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, left[1], left[6]);
+    // Round 4.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, right[4], right[5]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, right[1], right[3]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, right[7], right[2]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, right[6], right[0]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, left[7], left[2]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, left[5], left[3]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, left[0], left[1]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, left[6], left[4]);
+    // Round 5.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, right[1], right[6]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, right[3], left[5]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, right[0], right[4]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, right[7], left[1]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, right[5], left[3]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, left[0], right[2]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, left[2], left[6]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, left[4], left[7]);
+    // Round 6.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, right[3], right[7]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, left[5], left[0]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, left[1], right[1]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, right[0], left[6]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, right[6], right[2]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, left[2], right[4]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, left[3], left[4]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, left[7], right[5]);
+    let out = [
+        s0 ^ s8,
+        s1 ^ s9,
+        s2 ^ s10,
+        s3 ^ s11,
+        s4 ^ s12,
+        s5 ^ s13,
+        s6 ^ s14,
+        s7 ^ s15,
+    ];
+    let mut state = [
+        s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15,
+    ];
+    wipe_words(&mut state);
+    out
 }
 
 /// Seven rounds, then the feed-forward that makes the first eight words the chaining value
 /// and all sixteen the output block.
+///
+/// The seven message schedules come from `SCHEDULE` (derived at compile time from
+/// `MSG_PERMUTATION`), so every mix reads a constant message slot without building
+/// permuted stack arrays or running a seventh, unused permutation. The working state
+/// lives in 16 scalar locals mixed by value through `gval`. Both `state` and `m` are
+/// wiped with `wipe_words` before returning.
+#[inline(never)]
 fn compress(
     cv: &[u32; 8],
     block_words: &[u32; 16],
@@ -381,40 +1029,97 @@ fn compress(
     block_len: u32,
     flags: u32,
 ) -> [u32; 16] {
-    let mut state = [
-        cv[0],
-        cv[1],
-        cv[2],
-        cv[3],
-        cv[4],
-        cv[5],
-        cv[6],
-        cv[7],
-        BLAKE3_IV[0],
-        BLAKE3_IV[1],
-        BLAKE3_IV[2],
-        BLAKE3_IV[3],
-        counter as u32,
-        (counter >> 32) as u32,
-        block_len,
-        flags,
-    ];
     let mut m = *block_words;
-    for _ in 0..7 {
-        round(&mut state, &m);
-        m = permute(&m);
-    }
-    let mut out = [0u32; 16];
-    for i in 0..8 {
-        out[i] = state[i] ^ state[i + 8];
-        out[i + 8] = state[i + 8] ^ cv[i];
-    }
-    // `state` is the CV followed by the IV, counter, block length and flags, with the
-    // message words mixed in by `round`; `m` is the (permuted) message block. Neither is
-    // "key-derived" in general -- `m` is AAD or plaintext in the tag's passes and a derived
-    // key or the tag in the KDF's -- but message blocks are treated as sensitive here too,
-    // so both are wiped (the `blake3` crate's own compression path is a black box with no
-    // equivalent hook).
+    let (mut s0, mut s1, mut s2, mut s3) = (cv[0], cv[1], cv[2], cv[3]);
+    let (mut s4, mut s5, mut s6, mut s7) = (cv[4], cv[5], cv[6], cv[7]);
+    let (mut s8, mut s9, mut s10, mut s11) =
+        (BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3]);
+    let (mut s12, mut s13, mut s14, mut s15) =
+        (counter as u32, (counter >> 32) as u32, block_len, flags);
+    // Round 0.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[0][0]], m[SCHEDULE[0][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[0][2]], m[SCHEDULE[0][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[0][4]], m[SCHEDULE[0][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[0][6]], m[SCHEDULE[0][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[0][8]], m[SCHEDULE[0][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[0][10]], m[SCHEDULE[0][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[0][12]], m[SCHEDULE[0][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[0][14]], m[SCHEDULE[0][15]]);
+    // Round 1.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[1][0]], m[SCHEDULE[1][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[1][2]], m[SCHEDULE[1][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[1][4]], m[SCHEDULE[1][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[1][6]], m[SCHEDULE[1][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[1][8]], m[SCHEDULE[1][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[1][10]], m[SCHEDULE[1][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[1][12]], m[SCHEDULE[1][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[1][14]], m[SCHEDULE[1][15]]);
+    // Round 2.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[2][0]], m[SCHEDULE[2][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[2][2]], m[SCHEDULE[2][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[2][4]], m[SCHEDULE[2][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[2][6]], m[SCHEDULE[2][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[2][8]], m[SCHEDULE[2][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[2][10]], m[SCHEDULE[2][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[2][12]], m[SCHEDULE[2][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[2][14]], m[SCHEDULE[2][15]]);
+    // Round 3.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[3][0]], m[SCHEDULE[3][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[3][2]], m[SCHEDULE[3][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[3][4]], m[SCHEDULE[3][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[3][6]], m[SCHEDULE[3][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[3][8]], m[SCHEDULE[3][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[3][10]], m[SCHEDULE[3][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[3][12]], m[SCHEDULE[3][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[3][14]], m[SCHEDULE[3][15]]);
+    // Round 4.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[4][0]], m[SCHEDULE[4][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[4][2]], m[SCHEDULE[4][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[4][4]], m[SCHEDULE[4][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[4][6]], m[SCHEDULE[4][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[4][8]], m[SCHEDULE[4][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[4][10]], m[SCHEDULE[4][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[4][12]], m[SCHEDULE[4][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[4][14]], m[SCHEDULE[4][15]]);
+    // Round 5.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[5][0]], m[SCHEDULE[5][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[5][2]], m[SCHEDULE[5][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[5][4]], m[SCHEDULE[5][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[5][6]], m[SCHEDULE[5][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[5][8]], m[SCHEDULE[5][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[5][10]], m[SCHEDULE[5][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[5][12]], m[SCHEDULE[5][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[5][14]], m[SCHEDULE[5][15]]);
+    // Round 6.
+    (s0, s4, s8, s12) = gval(s0, s4, s8, s12, m[SCHEDULE[6][0]], m[SCHEDULE[6][1]]);
+    (s1, s5, s9, s13) = gval(s1, s5, s9, s13, m[SCHEDULE[6][2]], m[SCHEDULE[6][3]]);
+    (s2, s6, s10, s14) = gval(s2, s6, s10, s14, m[SCHEDULE[6][4]], m[SCHEDULE[6][5]]);
+    (s3, s7, s11, s15) = gval(s3, s7, s11, s15, m[SCHEDULE[6][6]], m[SCHEDULE[6][7]]);
+    (s0, s5, s10, s15) = gval(s0, s5, s10, s15, m[SCHEDULE[6][8]], m[SCHEDULE[6][9]]);
+    (s1, s6, s11, s12) = gval(s1, s6, s11, s12, m[SCHEDULE[6][10]], m[SCHEDULE[6][11]]);
+    (s2, s7, s8, s13) = gval(s2, s7, s8, s13, m[SCHEDULE[6][12]], m[SCHEDULE[6][13]]);
+    (s3, s4, s9, s14) = gval(s3, s4, s9, s14, m[SCHEDULE[6][14]], m[SCHEDULE[6][15]]);
+    let out = [
+        s0 ^ s8,
+        s1 ^ s9,
+        s2 ^ s10,
+        s3 ^ s11,
+        s4 ^ s12,
+        s5 ^ s13,
+        s6 ^ s14,
+        s7 ^ s15,
+        s8 ^ cv[0],
+        s9 ^ cv[1],
+        s10 ^ cv[2],
+        s11 ^ cv[3],
+        s12 ^ cv[4],
+        s13 ^ cv[5],
+        s14 ^ cv[6],
+        s15 ^ cv[7],
+    ];
+    let mut state = [
+        s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15,
+    ];
     wipe_words(&mut state);
     wipe_words(&mut m);
     out
@@ -439,9 +1144,9 @@ struct Output {
 impl Drop for Output {
     /// The node holds the key CV (`input_cv`, which is the key words for the bottom chunk)
     /// and a message block (`block_words`, the two child CVs at a parent) for its whole
-    /// life. Wiping on drop covers every node that no call site could wipe itself, including
-    /// the unnamed temporary in `parent_output(..).chaining_value()` and the node
-    /// `Hasher::finalize_xof` replaces on each merge.
+    /// life. Wiping on drop covers every node `parent_output` builds — including the
+    /// node `Hasher::finalize_xof` replaces on each merge — without relying on a caller
+    /// to name a temporary.
     fn drop(&mut self) {
         wipe_words(&mut self.input_cv);
         wipe_words(&mut self.block_words);
@@ -465,8 +1170,6 @@ impl Output {
     }
 
     fn root_output_bytes(&self, out: &mut [u8]) {
-        // `enumerate` rather than a hand-kept counter: clippy flagged the loop-variable shape,
-        // and the output block index *is* the counter, so saying so is clearer anyway.
         for (counter, chunk) in out.chunks_mut(2 * 32).enumerate() {
             let counter = counter as u64;
             let mut words = compress(
@@ -477,10 +1180,6 @@ impl Output {
                 self.flags | ROOT,
             );
             for (word, four) in words.iter().zip(chunk.chunks_mut(4)) {
-                // Byte-wise, as in `block`: the word is key-derived, and a named
-                // `[u8; 4]` of it would be a copy to wipe (at a per-word cost). The
-                // `enumerate` keeps the final chunk's short tail working, which a fixed
-                // 0..4 index would not.
                 for (k, dst) in four.iter_mut().enumerate() {
                     *dst = (*word >> (8 * k)) as u8;
                 }
@@ -502,17 +1201,17 @@ fn parent_output(left: &[u32; 8], right: &[u32; 8], key: &[u32; 8], flags: u32) 
         block_len: BLAKE3_BLOCK as u32,
         flags: flags | PARENT,
     };
-    // `Output` owns a copy of these child CVs and wipes it on drop; this named local is
-    // the second copy, and an audit found it left unwiped.
     wipe_words(&mut block_words);
     output
 }
 
 fn parent_cv(left: &[u32; 8], right: &[u32; 8], key: &[u32; 8], flags: u32) -> [u32; 8] {
-    parent_output(left, right, key, flags).chaining_value()
+    cv_from_parent(key, left, right, flags)
 }
 
-/// One 1024-byte chunk, filled block by block.
+/// One 1024-byte chunk. Full interior blocks are compressed straight from the input
+/// slice; only the chunk's last block (or a partial block awaiting more input) is held
+/// in `block` so `output` can apply `CHUNK_END` to the exact final block.
 struct ChunkState {
     cv: [u32; 8],
     chunk_counter: u64,
@@ -549,23 +1248,34 @@ impl ChunkState {
     fn update(&mut self, mut input: &[u8]) {
         while !input.is_empty() {
             if self.block_len == BLAKE3_BLOCK {
-                let mut words = words_from_le_bytes(&self.block);
-                // Name the compression output rather than writing
-                // `first8(&compress(..))`: the unnamed `[u32; 16]` temporary would keep the
-                // other eight key-derived words past the statement, where no wipe reaches it.
-                let mut full = compress(
+                self.cv = cv_from_block(
                     &self.cv,
-                    &words,
+                    &self.block,
                     self.chunk_counter,
                     BLAKE3_BLOCK as u32,
                     self.flags | self.start_flag(),
                 );
-                self.cv = first8(&full);
-                wipe_words(&mut full);
-                wipe_words(&mut words);
                 self.blocks_compressed += 1;
                 self.block = [0u8; BLAKE3_BLOCK];
                 self.block_len = 0;
+            }
+            // Stream complete interior blocks directly from `input`. Stop while at
+            // most 15 blocks of the 16-block chunk are compressed and while more
+            // than one block remains, so the chunk's final block is always the one
+            // left in `self.block` and carries `CHUNK_END` when `output` is taken.
+            while self.block_len == 0 && self.blocks_compressed < 15 && input.len() > BLAKE3_BLOCK {
+                let block_ref: &[u8; 64] = input[..BLAKE3_BLOCK]
+                    .try_into()
+                    .expect("64-byte block slice");
+                self.cv = cv_from_block(
+                    &self.cv,
+                    block_ref,
+                    self.chunk_counter,
+                    BLAKE3_BLOCK as u32,
+                    self.flags | self.start_flag(),
+                );
+                self.blocks_compressed += 1;
+                input = &input[BLAKE3_BLOCK..];
             }
             let want = BLAKE3_BLOCK - self.block_len;
             let take = core::cmp::min(want, input.len());
@@ -804,10 +1514,8 @@ fn material(
     sub_nonce[0..4].copy_from_slice(&SUBKEY_DOMAIN_W);
     sub_nonce[4..12].copy_from_slice(&nonce[16..24]);
 
-    let mut block0 = [0u8; 64];
-    keystream_xor(&subkey, 0, &sub_nonce, &[0u8; 64], &mut block0);
-    let mut block1 = [0u8; 64];
-    keystream_xor(&subkey, 1, &sub_nonce, &[0u8; 64], &mut block1);
+    let mut block0 = block(&subkey, 0, &sub_nonce);
+    let mut block1 = block(&subkey, 1, &sub_nonce);
 
     k_in.copy_from_slice(&block0[0..32]);
     k_out.copy_from_slice(&block0[32..64]);
@@ -1423,6 +2131,69 @@ mod tests {
         let key = [0x42u8; 32];
         let n16 = [0x5Au8; 16];
         assert_eq!(hchacha20(&key, &n16), crate::hchacha20(&key, &n16));
+    }
+
+    /// `keystream_xor` packs full 4-byte words and handles the remaining 0..=3 bytes from
+    /// the next `u32` word. Exercise every tail length 0..=3 across 64-byte block boundaries.
+    #[test]
+    fn keystream_xor_tail_lengths_match_the_crate_keystream() {
+        let key: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(1));
+        let nonce: [u8; 12] = core::array::from_fn(|i| (i as u8).wrapping_mul(29).wrapping_add(7));
+        for len in 0usize..260 {
+            let input: Vec<u8> = (0..len)
+                .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
+                .collect();
+            for ctr in [0u32, 1, 0xFFFF_FFFE, 0xFFFF_FFFF] {
+                let mut expected = [0u8; 320];
+                for (b, chunk) in expected[..len].chunks_mut(64).enumerate() {
+                    let blk = crate::chacha20_block(&key, ctr.wrapping_add(b as u32), &nonce);
+                    let n = chunk.len();
+                    for i in 0..n {
+                        chunk[i] = input[b * 64 + i] ^ blk[i];
+                    }
+                }
+                let mut out = alloc::vec![0u8; len];
+                keystream_xor(&key, ctr, &nonce, &input, &mut out);
+                assert_eq!(
+                    &out[..],
+                    &expected[..len],
+                    "keystream mismatch at ctr={ctr} len={len}"
+                );
+            }
+        }
+    }
+
+    /// Streaming `Hasher::update` called with irregular piece sizes (down to 1 byte)
+    /// must agree with a single contiguous keyed hash.
+    #[test]
+    fn streaming_updates_in_irregular_pieces_match_single_update() {
+        let key: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(3).wrapping_add(5));
+        for total in [0usize, 1, 63, 64, 65, 1023, 1024, 1025, 4097, 70000] {
+            let data: Vec<u8> = (0..total).map(|i| (i % 249) as u8).collect();
+            let mut one = Hasher::new_keyed(&key);
+            one.update(&data);
+            let mut expected = [0u8; 97];
+            one.finalize_xof(&mut expected);
+            one.wipe_state();
+
+            for step in [1usize, 3, 7, 64, 65, 511, 1024] {
+                let mut split = Hasher::new_keyed(&key);
+                for piece in data.chunks(step) {
+                    split.update(piece);
+                }
+                let mut got = [0u8; 97];
+                split.finalize_xof(&mut got);
+                split.wipe_state();
+                assert_eq!(
+                    got, expected,
+                    "split XOF differs at total={total} step={step}"
+                );
+            }
+
+            let mut direct = [0u8; 97];
+            keyed_xof(&key, &[&data], &mut direct);
+            assert_eq!(direct, expected);
+        }
     }
 
     #[test]

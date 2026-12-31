@@ -300,25 +300,35 @@ const V03_CONTROL_FLOW: &[(&str, usize)] = &[
 /// message *content*. Its loops run over block indices and chunk boundaries (lengths,
 /// hence public) and its branches are length and boundary tests:
 ///
-/// * `if` 3: `ChunkState::start_flag` (is this the chunk's first block -- a counter),
-///   `ChunkState::update` (is the block buffer full) and `Hasher::update` (is the chunk
-///   buffer full). Counters and lengths;
-/// * `while` 5 / `for` 21: `keystream_xor`'s block loop, `ChunkState::update`,
-///   `Hasher::add_chunk_cv`'s carry loop, `Hasher::update` and `finalize_xof`'s squeeze
-///   loop; and the `for` loops of the ChaCha20 permutation (10 double-rounds), the
-///   key/nonce word unpacking, the BLAKE3 round function (7 rounds), the message
-///   permutation, the chaining-value extraction and the byte loops of the tag
-///   comparison. Trip counts come from `CHACHA20_BLOCK`, `BLAKE3_BLOCK`, `CHUNK_LEN`,
-///   `TAG_LEN` and the 8 words of a chaining value, all compile-time constants or
-///   public lengths; `add_chunk_cv`'s carry loop runs once per finalised chunk, which
-///   is `len / 1024`.
+/// * `if` 4: `build_schedule` (`r == 0` while deriving the compile-time permutation
+///   table -- evaluated by rustc, never at runtime), `ChunkState::start_flag` (is this
+///   the chunk's first block -- a counter), `ChunkState::update` (is the block buffer
+///   full) and `Hasher::update` (is the chunk buffer full);
+/// * `while` 8: `build_schedule`'s two compile-time `7`/`16` loops (const-evaluated),
+///   `keystream_xor`'s block loop, `ChunkState::update`'s outer loop and its
+///   direct full-block streaming loop (guarded by `block_len == 0`,
+///   `blocks_compressed < 15` and `input.len() > BLAKE3_BLOCK` -- all public
+///   counters and lengths), `Hasher::add_chunk_cv`'s carry loop, `Hasher::update`
+///   and `finalize_xof`'s CV-stack merge loop;
+/// * `for` 17 (plus one `impl Drop for Output` header that the scanner skips): the `for`
+///   loops of `wipe`/`wipe_words` (constant buffer lengths), `chacha_block_words` and
+///   `hchacha20` (10 double rounds each), `block` and `hchacha20` output packing,
+///   `keystream_xor`'s word and tail-byte XOR over the public `take` (at most 64), the
+///   HChaCha20 key/nonce word unpacking, `words_from_le_bytes` (16 words),
+///   `root_output_bytes`'s three packing loops (output slice length is public),
+///   `Hasher::new_keyed` (8 key words), `wipe_state` (CV stack length) and `keyed_xof`
+///   (number of caller-supplied slices). Trip counts are compile-time constants or
+///   public lengths; `add_chunk_cv`'s carry loop runs once per trailing zero of the
+///   public chunk count.
 ///
-/// The one thing to check when this changes: an early return or a `match` on a *byte of
-/// state* rather than on a boundary. There is none today.
+/// The one thing to check when this changes: an early return or a branch on a *byte of
+/// state* rather than on a boundary or counter. There is none today (`keystream_xor`
+/// uses a tail slice `[used..]` rather than an `if` on `take`, so the `if` count did not
+/// grow for the tail-byte handling).
 const WITNESS_CONTROL_FLOW: &[(&str, usize)] = &[
-    ("if", 3),
-    ("while", 5),
-    ("for", 21),
+    ("if", 4),
+    ("while", 8),
+    ("for", 17),
     ("loop", 0),
     ("match", 0),
 ];

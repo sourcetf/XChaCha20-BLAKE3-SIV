@@ -8,6 +8,28 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### `ultra` witness scalar-kernel performance optimisation (no security-model change)
+
+Optimised the `ultra` second implementation (`src/witness.rs`) internally without
+changing the wire format, any public API, or any defence layer:
+
+- ChaCha20 and HChaCha20 rounds now advance 16 named scalar `u32` locals through
+  value-level quarter rounds, and `keystream_xor` XORs full 4-byte words with
+  `wipe_words` state wipes instead of byte-by-byte XOR and 64-byte byte-wise volatile
+  wipes per block.
+- Keyed BLAKE3 uses a compile-time-derived 7-round message schedule (no per-round
+  stack-array permutation or dead seventh permutation), 16 scalar working locals,
+  and streams full interior 64-byte blocks directly from the input slice without
+  an intermediate word buffer or per-block re-zeroing.
+- The witness remains pure scalar (no SIMD kernels, no `target_feature`, no shared
+  code with the main path or `blake3`/`subtle`), keeping fault diversity from the
+  main path's SIMD backends. Gates, `dual-mac`, constant-time comparisons, wipes
+  and `scrub_stack` at the entry points are unchanged.
+- Measured on a 4-vCPU Xeon Platinum 8173M VM (shipping `lto`/`codegen-units=1`
+  profile, interleaved A/B medians): `ultra` end-to-end encrypt/decrypt improved
+  1.05–1.27x across 64 B to 1 MiB and the standalone witness decryption pass
+  improved from ~8.32 ms to ~5.4 ms per MiB (`performance.md` 2026-12-31 section).
+
 ### Vendored BLAKE3: `v128` SIMD support on `wasm64` targets
 
 Fixed the vendored BLAKE3 fork (`blake3/`) only enabling its `v128` SIMD backend on

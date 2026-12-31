@@ -4167,7 +4167,7 @@ fn every_documented_wipe_has_a_witness() {
     // anywhere in non-test source fails here regardless of which function it is in.
     //
     // It scans all three source files, not just `lib.rs`: `src/witness.rs` calls its own
-    // `wipe`/`wipe_words` helpers (42 sites, pinned by `witness_wipe_sites_are_pinned`
+    // `wipe`/`wipe_words` helpers (pinned by `witness_wipe_sites_are_pinned`
     // below) and `src/proofs.rs` calls seven `crate::zeroize_*` functions inside Kani
     // harnesses, but a comment claiming "the whole crate" while reading one file is
     // exactly the kind of scope mismatch this file exists to catch.
@@ -4805,13 +4805,17 @@ fn witness_wipe_sites_are_pinned() {
     let lines = wipe_call_lines(include_str!("../src/witness.rs"));
     assert_eq!(
         lines.len(),
-        // 64 until the v0.4 witness (`material_v04`, `decrypt_v04`, `encrypt_tag_v04`)
-        // was added: one wipe in the material call, five in `decrypt_v04` and three in
-        // `encrypt_tag_v04`. Then the encryption side began writing a ciphertext as well
-        // as returning a tag, so `encrypt` and `encrypt_v04`/`v05`/`v06` each gained the
-        // wipes their new outputs owe.
-        81,
-        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 81 this count \
+        // 81 until the 2026-12-31 witness scalar-kernel optimisation: `block` now
+        // calls `chacha_block_words` (which wipes its `s` and `v_state` arrays, two
+        // sites) and also wipes the `words` buffer it packs into bytes (one site),
+        // three sites instead of `block`'s former two (+1). Direct block/CV
+        // compression helpers (`cv_from_block`, `cv_from_parent`) wipe their own
+        // 16-word `state` where the streaming loop's byte-to-word temporaries used
+        // to be wiped, keeping the per-iteration sensitive-buffer wipes intact.
+        // Byte-wise state wipes on `u32` arrays also moved from `wipe` to
+        // `wipe_words`; both names count equally here.
+        82,
+        "src/witness.rs has {} wipe call(s) at line(s) {lines:?}, not the 82 this count \
          pins: a deleted witness wipe would leave derived material in the frames it runs \
          in, and no other guard counts these (the table in \
          `every_documented_wipe_has_a_witness` names only `src/lib.rs`'s `crate::zeroize_*` \
@@ -6107,9 +6111,6 @@ fn no_wiped_binding_is_rebound_reassigned_or_laundered() {
         "enc_material",
         "keystream_xor",
         "keyed_xof",
-        "quarter",
-        "permute",
-        "round",
     ];
 
     /// Whether `expr` mentions `name` anywhere in its path segments.
