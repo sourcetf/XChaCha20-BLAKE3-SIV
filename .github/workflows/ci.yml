@@ -650,9 +650,15 @@ jobs:
           }
           EOF
           # Tier-3 wasm64 needs build-std even for a no_std cdylib (core is not shipped prebuilt).
+          # Use the toolchain's own rust-lld (always shipped with rustc) rather than
+          # assuming a system `wasm-ld` is on PATH.
+          sysroot="$(rustc +nightly --print sysroot)"
+          host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
+          linker="$sysroot/lib/rustlib/$host/bin/rust-lld"
+          test -x "$linker" || { echo "::error::rust-lld not found at $linker"; exit 1; }
           cargo +nightly build --manifest-path "$work/Cargo.toml" -Z build-std=core,compiler_builtins,alloc \
             --target wasm64-unknown-unknown --release \
-            --config 'target.wasm64-unknown-unknown.rustflags=["-C", "linker=wasm-ld", "-C", "link-arg=--no-entry", "-C", "link-arg=--export=check_all"]'
+            --config "target.wasm64-unknown-unknown.rustflags=[\"-C\", \"linker=$linker\", \"-C\", \"linker-flavor=wasm-ld\", \"-C\", \"link-arg=--no-entry\", \"-C\", \"link-arg=--export=check_all\"]"
           wasm="$work/target/wasm64-unknown-unknown/release/wci.wasm"
           test -s "$wasm" || { echo "::error::wasm64 probe module was not produced"; exit 1; }
           # Require actual v128 opcodes in the compiled module: guard against a silent fallback.
