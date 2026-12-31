@@ -156,16 +156,7 @@ fn configure_wasm64_chacha_simd(manifest_dir: &std::path::Path) {
     ] {
         println!("cargo:rerun-if-env-changed={key}");
     }
-    let mut cc_candidates: Vec<String> = [
-        format!("CC_{target}"),
-        format!("CC_{underscored}"),
-        "TARGET_CC".to_string(),
-        "CC".to_string(),
-    ]
-    .into_iter()
-    .filter_map(|key| env::var(key).ok().filter(|v| !v.trim().is_empty()))
-    .collect();
-    cc_candidates.push("clang".to_string());
+    let cc_candidates = compiler_candidates(&target, |k| env::var(k).ok());
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("Cargo sets OUT_DIR"));
     let obj = out_dir.join("xsiv_wasm64_chacha.o");
@@ -236,6 +227,40 @@ fn configure_wasm64_chacha_simd(manifest_dir: &std::path::Path) {
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=xsiv_wasm64_chacha");
     println!("cargo:rustc-cfg=xsiv_wasm64_chacha_simd");
+}
+
+/// Ordered compiler candidates for the `wasm64` ChaCha C kernel.
+///
+/// An explicitly configured compiler (`CC_<target>`, `CC_<underscored>`,
+/// `TARGET_CC`, `CC`, in that precedence order) is authoritative: if the caller
+/// sets `CC=/nonexistent` (e.g. deliberately testing or forcing the scalar
+/// fallback, or cross-compiling with a specific toolchain) we must NOT ignore
+/// that choice and silently compile v128 code with some unrelated `clang` found
+/// on `PATH`. `clang` is only the default when the caller configured none of
+/// the compiler environment variables.
+fn compiler_candidates<F>(target: &str, lookup: F) -> Vec<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let underscored = target.replace('-', "_");
+    let explicit: Vec<String> = [
+        format!("CC_{target}"),
+        format!("CC_{underscored}"),
+        "TARGET_CC".to_string(),
+        "CC".to_string(),
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        lookup(&key)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
+    .collect();
+    if explicit.is_empty() {
+        vec!["clang".to_string()]
+    } else {
+        explicit
+    }
 }
 
 /// Split a `CC` environment value (`"clang"`, `"ccache clang -target …"`, or
@@ -1414,6 +1439,33 @@ package.name = \"not-the-fork\"
 package.version = \"0.0.0\"
 ";
         assert_eq!(package_name_and_version(manifest), (None, None));
+    }
+
+    #[test]
+    fn compiler_candidates_respect_explicit_cc_and_default_to_clang() {
+        let t = "wasm64-unknown-unknown";
+        let none = |_: &str| None;
+        assert_eq!(compiler_candidates(t, none), vec!["clang"]);
+        // Explicit CC must suppress the clang-on-PATH fallback.
+        let with_cc = |k: &str| (k == "CC").then(|| "/nonexistent/clang".to_string());
+        assert_eq!(
+            compiler_candidates(t, with_cc),
+            vec!["/nonexistent/clang".to_string()]
+        );
+        // Target-specific CC wins over generic CC, with underscores variant second.
+        let all = |k: &str| match k {
+            "CC" => Some("cc-generic".to_string()),
+            "CC_wasm64_unknown_unknown" => Some("cc-underscore".to_string()),
+            "CC_wasm64-unknown-unknown" => Some("cc-dashed".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            compiler_candidates(t, all),
+            vec!["cc-dashed", "cc-underscore", "cc-generic"]
+        );
+        // Whitespace-only CC is treated as unset.
+        let blank = |k: &str| (k == "CC").then(|| "   ".to_string());
+        assert_eq!(compiler_candidates(t, blank), vec!["clang"]);
     }
 
     #[test]

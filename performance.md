@@ -289,8 +289,9 @@ were not measured here; Wasmtime 31 was.
   keeping the BLAKE3 `hash_many`/`Platform` probe too) builds and executes a
   `no_std` `cdylib` of **this crate** against published `tests/vectors_v06.txt`
   KATs in three modes: clang SIMD (`simd_degree() == 4`, KATs pass, module fails
-  with SIMD disabled), nonexistent `CC` fallback (`simd_degree() == 1`, KATs pass
-  both with SIMD on and off, build warnings emitted for both ChaCha20 and BLAKE3),
+  with SIMD disabled), nonexistent `CC` fallback (explicit `CC` is honoured rather than falling
+  back to `clang` on PATH: `simd_degree() == 1`, ChaCha20 and BLAKE3 both scalar,
+  KATs pass both with SIMD on and off, build warnings emitted for both),
   and `pure` with clang present (`simd_degree() == 1`, KATs pass with SIMD off).
 
 

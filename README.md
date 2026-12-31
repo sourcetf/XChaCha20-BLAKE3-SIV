@@ -1486,9 +1486,12 @@ by design (CI tests both non-`pure` SIMD and `pure` explicitly).
   `CC`) at `clang` if `clang` is not on `PATH` or your default `cc` is GCC. Our
   `build.rs` never adds a `cc` crate build-dependency (that would change
   `Cargo.lock`); it invokes the compiler directly, writes an `ar` static archive
-  with a symbol index in `OUT_DIR`, and links it via `rustc-link-lib`. If no
-  compiler accepts `-msimd128`, both crates emit a warning and fall back to scalar
-  code rather than failing the build. `tools/wasm_check.py --target
+  with a symbol index in `OUT_DIR`, and links it via `rustc-link-lib`. Compiler
+  selection is identical in spirit to `cc`'s: an explicitly set `CC` (or target
+  override) is honoured — if it is missing or rejects `-msimd128`, both crates
+  emit a warning and fall back to scalar code rather than silently substituting
+  another compiler from `PATH`; `clang` on `PATH` is tried only when no `CC`
+  variable is set. `tools/wasm_check.py --target
   wasm64-unknown-unknown` verifies SIMD (`simd_degree() == 4`), missing-compiler
   fallback (`simd_degree() == 1`) and `pure` (`simd_degree() == 1`) against the
   published v0.6 KATs.
