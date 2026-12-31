@@ -70,9 +70,11 @@ is unmasked; and **no TVLA / ISO 17825 leakage assessment has been run on hardwa
 
 Merged the weekly Dependabot updates: `cc` 1.14.0 -> 1.15.0 in the root and
 `blake3/` locks (#39, #41) and `taiki-e/install-action` 2.91.0 -> 2.91.4 at all
-seven sites (#40). `fuzz/Cargo.lock` is synced to `cc` 1.15.0 as well, so all
-three graphs agree (the same reason the earlier `cc` bump applied all three
-locks together). `formal/easycrypt/ci_check.sh` fetches Why3 1.4.0's official
+seven sites (#40). Later Dependabot weekly bumps (#43, #44, #45) move
+`taiki-e/install-action` 2.91.4 -> 2.91.9 and `cc` 1.15.0 -> 1.16.0 plus `libc`
+0.2.191 -> 0.2.192 across all four lockfiles (`Cargo.lock`, `blake3/Cargo.lock`,
+`fuzz/Cargo.lock` and `subtle/Cargo.lock`, all of which carry `libc`, and the
+three that carry `cc` all keep `cc` on one version). `formal/easycrypt/ci_check.sh` fetches Why3 1.4.0's official
 release tarball through opam's content-addressed cache, because GitLab's tag
 archive began returning an anti-bot HTML page instead of the tarball; the
 SHA-256 pin verifies the archive, and `autoconf` now runs only when the shipped
