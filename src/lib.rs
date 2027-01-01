@@ -3147,18 +3147,25 @@ fn blake3_keyed_multi(key: &[u8; 32], parts: &[&[u8]], out: &mut [u8]) {
     // function -- which also keeps `zeroize`'s own inline assembly out of the
     // verification scope.
     //
-    // This wipe is not free, and it is worth knowing what it costs. The profile this
-    // figure comes from predates the two-level tag: callgrind then put
-    // `<Hasher as Zeroize>::zeroize` at 15% of all instructions in a 64-byte round
-    // trip, with four calls per round trip (tag and key derivation, each encrypting
-    // and decrypting). The two-level tag adds one keyed call per direction — six per
-    // round trip — so that call count is stale, and the share has not been measured
-    // again. The cost is dominated by the fork wiping its 54-entry CV stack one byte
-    // at a time; that wipe now writes the same bytes as one volatile block write
-    // instead, which measured ~50 ns cheaper per call and covers exactly the same
-    // memory -- the spare slots above the live length are *not* provably zero (an
-    // `ArrayVec` leaves them uninitialized and `reset`/`clear` keep stale chaining
-    // values there), so they still have to go. What it guarantees is
+    // This wipe is not free, and it is worth knowing what it costs. A 64-byte v0.6
+    // `encrypt` or `decrypt` makes six calls through this seam (`derive_material`'s
+    // three `new_keyed` calls, two tag hashes and `derive_enc`), so `hasher.zeroize()`
+    // runs six times per call; a `dual-mac` decrypt runs seven. Earlier the fork
+    // wiped its whole 1760-byte CV stack on every call — 110 sixteen-byte volatile
+    // stores per call, 660 per direction — even though messages that fit in a single
+    // 1024-byte chunk never push anything onto `cv_stack` at all. In the current
+    // fork a private `cv_stack_touched` flag tracks whether `cv_stack` has ever been
+    // pushed to since construction or the last wipe: when false the backing holds
+    // no chaining values of this hasher and the 1760-byte wipe is skipped (key,
+    // `chunk_state` and `initial_chunk_counter` are still wiped unconditionally).
+    // Once touched the full backing is still wiped — including slots above `len`
+    // after `reset()`, which clears only `len` and leaves stale chaining values in
+    // the `ArrayVec` storage — and `reset()` deliberately leaves `cv_stack_touched`
+    // set. On our ~1.1 GHz Windows VM that measured 64-byte `hardened` encryption at
+    // 2.72 -> 2.45 µs (~10%) and decryption at 3.32 -> 2.97 µs (~11%); see
+    // `performance.md` ("Blake3 CV-stack wipe skip for single-chunk inputs").
+    //
+    // What `hasher.zeroize()` guarantees is
     // this crate's own copies: every
     // named buffer holding key material in this file is wiped, and the dependency's
     // state is wiped by the two calls below. What it cannot reach are the

@@ -866,6 +866,7 @@ fn test_zeroize() {
         initial_chunk_counter: 42,
         key: [42; 8],
         cv_stack: [[42; 32]; { crate::MAX_DEPTH + 1 }].into(),
+        cv_stack_touched: true,
         zeroized: false,
     };
     hasher.zeroize();
@@ -1235,6 +1236,74 @@ mod guts_tests {
         hasher.zeroize();
         for (i, cv) in cv_stack_backing(&hasher).iter().enumerate() {
             assert_eq!(cv, &[0u8; 32], "cv_stack entry {i} survived the wipe");
+        }
+    }
+
+    #[cfg(feature = "zeroize")]
+    #[test]
+    fn test_cv_stack_touched_skips_untouched_stack_but_survives_reset() {
+        use crate::Zeroize;
+
+        // 1. Inputs within a single chunk never push onto `cv_stack`: the flag stays
+        // false, `zeroize()` skips the stack wipe, and still wipes key and chunk state.
+        let key = [0x5Au8; crate::KEY_LEN];
+        for len in [0usize, 1, 63, 64, 65, 1024] {
+            let mut h = crate::Hasher::new_keyed(&key);
+            h.update(&[0xC3u8; 1024][..len]);
+            assert!(!h.cv_stack_touched, "len {len} must not touch cv_stack");
+            h.zeroize();
+            assert!(h.key.iter().all(|&w| w == 0));
+            assert_eq!(h.chunk_state.cv, [0; 8]);
+            assert_eq!(h.chunk_state.buf, crate::Aligned64([0; 64]));
+            assert_eq!(h.chunk_state.buf_len, 0);
+            assert_eq!(h.cv_stack.len(), 0);
+            // Idempotent double zeroize must not panic or disturb the wiped key.
+            h.zeroize();
+            assert!(h.key.iter().all(|&w| w == 0));
+        }
+
+        // 2. Once `push_cv` runs, the flag must be set and `reset()` must NOT clear
+        // it, because `reset()` only clears `len` and leaves stale CVs in backing.
+        let mut h = crate::Hasher::new_keyed(&key);
+        h.update(&[0x7Fu8; crate::CHUNK_LEN * 4]);
+        assert!(
+            h.cv_stack_touched,
+            "multi-chunk input must set cv_stack_touched"
+        );
+        h.reset();
+        assert!(h.cv_stack_touched, "reset must keep cv_stack_touched set");
+        assert_eq!(h.cv_stack.len(), 0);
+        // Slots written by the 4-chunk input must contain nonzero chaining values
+        // right now; zeroize() after reset must still zero them.
+        let written_slots = unsafe { core::slice::from_raw_parts(h.cv_stack.as_ptr(), 1) };
+        assert_ne!(
+            written_slots[0], [0u8; 32],
+            "stale CV must still be present after reset"
+        );
+        h.zeroize();
+        assert!(
+            !h.cv_stack_touched,
+            "zeroize resets cv_stack_touched after wiping"
+        );
+        assert_eq!(
+            written_slots[0], [0u8; 32],
+            "stale CV in slot 0 must be wiped"
+        );
+
+        // 3. `merge_cv_stack`'s internal push also routes through `cv_stack_push`:
+        // a 16-chunk input triggers tree merges that push parent chaining values
+        // onto `cv_stack`, and `zeroize()` (even after `reset()`) must clear them.
+        let mut hm = crate::Hasher::new_keyed(&key);
+        hm.update(&[0x39u8; crate::CHUNK_LEN * 16]);
+        assert!(hm.cv_stack_touched);
+        hm.reset();
+        hm.zeroize();
+        assert!(!hm.cv_stack_touched);
+        for (i, cv) in cv_stack_backing(&hm).iter().enumerate() {
+            assert_eq!(
+                cv, &[0u8; 32],
+                "merged cv_stack entry {i} survived the wipe"
+            );
         }
     }
 }

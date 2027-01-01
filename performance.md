@@ -53,6 +53,57 @@ Added 2026-12-30 behind `masking` (`["ultra", "v06"]`), not part of the
   `--all-features` legs stay fast).
 
 
+## `blake3` CV-stack wipe skip for short messages — A/B (2027-01-01)
+
+**Context.** External review reported that most of a 64-byte `encrypt` (~1.58 µs on
+their faster host) is wipe discipline rather than cipher arithmetic, and proposed
+skipping the 1760-byte CV-stack wipe when `cv_stack` was never pushed to. That
+matches this crate's call graph: v0.6 makes six `blake3_keyed_multi` calls per
+`encrypt`/`decrypt` (three in `derive_material`, inner tag, outer tag and
+`derive_enc`), and for a 64-byte message none of their BLAKE3 inputs exceeds one
+1024-byte chunk, so `cv_stack` is never written.
+
+**What was implemented.** Only `blake3/src/lib.rs`'s internal `Hasher` gained
+`cv_stack_touched: bool`, maintained through one `cv_stack_push` helper used by both
+`push_cv` and `merge_cv_stack`. It survives `reset()` (which only calls
+`cv_stack.clear()`, leaving stale chaining values in backing slots above `len`) and
+is cleared by `zeroize()` after it wipes the full 1760-byte backing. Key,
+`chunk_state` and `initial_chunk_counter` are wiped on every call. No entry point,
+gate, comparison or `scrub_stack` call in the parent crate changed, and
+`size_of::<Hasher>()` is unchanged (the flag reuses trailing padding next to the
+existing `zeroized: bool` — layout slack only, never read as a value).
+
+**Measured on this repository's Windows VM** (Rust 1.100.1 gnu, release profile
+`opt-level=3, lto=true, codegen-units=1`, AAD = `b"associated data"`, best of 7
+inner medians × 5 outer runs, minimum of outer minima — same-clock ratios are the
+meaningful part; this VM's effective clock is ~1.1 GHz, so absolute numbers are
+higher than a desktop CPU):
+
+| Configuration | Size | Before (µs) | After (µs) | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| `hardened` encrypt | 64 B | 2.723 | 2.450 | **1.11x (~10%)** |
+| `hardened` decrypt | 64 B | 3.315 | 2.969 | **1.12x (~11%)** |
+| `hardened` encrypt | 1 KiB | 4.725 | 4.392 | **1.08x (~7%)** |
+| `hardened` decrypt | 1 KiB | 5.118 | 4.803 | **1.07x (~6%)** |
+| `ultra` encrypt | 64 B | 6.671 | 6.250 | **1.07x (~6%)** |
+| `ultra` decrypt | 64 B | 8.171 | 7.803 | **1.05x (~4.7%)** |
+
+At 4 KiB and 1 MiB `cv_stack` is pushed during the inner hash so the wipe runs as
+before; measurements there were within run-to-run code-layout noise (±4%).
+
+**Evaluated and rejected at the same time.** Adding an explicit SSE2
+`x86_simd::xor_or_copy_256` for `chacha20_apply`'s 256-byte `blocks4` loop did not
+help: disassembly of baseline release `chacha20_apply` shows the generic
+`xor_or_copy` 256-byte body already compiles to SSE2 (`movups` loads, `pxor`/`xorps`,
+`movups` stores) and `Keystream` compiles to `memcpy`, while 64-byte messages never
+enter the 256-byte branch at all. On this host explicit `xor_or_copy_256` left 64 B
+unchanged (2.72 -> 2.68 µs enc, dec unchanged) and made 1 MiB encryption slower
+(1595.6 -> 1740.7 µs). Also confirmed a related rejected hypothesis: writing a
+32-byte `write_volatile` value in `zeroize_raw` does not halve `scrub_stack` — LLVM
+materialises the 32-byte value in a stack slot and reloads it per volatile store
+(~907–930 ns for 16 KiB with `repr(align(32))` vs ~916–1036 ns for 16-byte stores),
+so it was left untouched.
+
 ## `ultra` scalar witness optimisation — A/B re-measurement (2026-12-31)
 
 **What changed.** Only `src/witness.rs`'s scalar internals changed. The witness is

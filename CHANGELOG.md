@@ -8,6 +8,33 @@ green push to `main` — which are build artefacts of that job, not construction
 
 ## Unreleased
 
+### Vendored BLAKE3 `Hasher::zeroize` skips CV-stack wipe when `cv_stack` was never written
+
+For messages whose keyed-BLAKE3 inputs never push a subtree chaining value onto the
+CV stack (a single chunk of at most 1024 bytes — e.g. every 64-byte message's
+derivation and tag calls), `cv_stack` backing never holds any chaining value of that
+hasher, yet `Hasher::zeroize()` wiped all 1760 bytes of it. Each v0.6 `encrypt` or
+`decrypt` makes six `blake3_keyed_multi` calls (seven under `dual-mac` decryption),
+so on short messages that wasted 660 volatile 16-byte stores per direction:
+
+- In the vendored fork (`blake3/`), `Hasher` now carries a private
+  `cv_stack_touched` flag maintained by a single `cv_stack_push` funnel (shared by
+  `push_cv` and `merge_cv_stack`). `zeroize()` skips the 1760-byte stack wipe only
+  while that flag is `false` (it always wipes `key`, `chunk_state` and
+  `initial_chunk_counter` and still sets `zeroized`). `reset()` does **not** clear
+  the flag, because `reset()` only resets `len` and leaves stale chaining values in
+  backing storage; once `cv_stack` has been touched, `zeroize()` still wipes the
+  entire backing array.
+- `reset()` retention, `merge_cv_stack` pushes, idempotent double-zeroization and
+  the pre-existing `test_zeroize_wipes_the_whole_cv_stack_backing_array` (unmodified)
+  pin the contract. Wire format, public API and fault-model diversity are unchanged.
+- Measured on this repository's Windows VM (release `lto`/`codegen-units=1`): 64 B
+  `hardened` encrypt improved ~10% (2.72 -> 2.45 µs) and decrypt ~11% (3.32 -> 2.97 µs)
+  (`performance.md`, 2027-01-01 section). Explicit SSE2 `xor_or_copy_256` was
+  evaluated alongside it and rejected: release `chacha20_apply` already vectorises
+  the 256-byte tail XOR into SSE2 (`movups`/`pxor`), and a separate
+  `#[target_feature]` helper regressed 1 MiB encryption on this host.
+
 ### WebAssembly SIMD128 (`wasm32` and `wasm64`) and CI build-and-execute gates
 
 Wire format and public API are unchanged (KATs and `tests/vectors_v06.txt` verified

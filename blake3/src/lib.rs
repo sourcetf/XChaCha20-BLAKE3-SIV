@@ -1329,6 +1329,15 @@ pub struct Hasher {
     // we don't know whether more input is coming. This is different from how
     // the reference implementation does things.
     cv_stack: ArrayVec<CVBytes, { MAX_DEPTH + 1 }>,
+    // Local fork change (performance): set to true whenever `cv_stack_push` writes
+    // to `cv_stack` backing, and cleared only by `zeroize()` *after* wiping that
+    // backing. Crucially, `reset()` calls `cv_stack.clear()` (length -> 0) without
+    // wiping storage, so it must NOT clear this flag: stale chaining values remain
+    // in slots above the live length and must still be wiped by `zeroize()`.
+    // When this flag is false, no `cv_stack_push` has ever written to `cv_stack`
+    // since construction or the last wipe, so its backing storage contains no
+    // chaining values of this hasher and `zeroize()` may skip those 1760 bytes.
+    cv_stack_touched: bool,
     // Set by `Zeroize for Hasher`. A zeroized hasher has lost its key and mode
     // flags, so `reset` cannot reconstruct a valid state; using it instead of
     // silently hashing with an all-zero key is a panic (upstream issue #605).
@@ -1342,6 +1351,7 @@ impl Hasher {
             chunk_state: ChunkState::new(key, 0, flags, Platform::detect()),
             initial_chunk_counter: 0,
             cv_stack: ArrayVec::new(),
+            cv_stack_touched: false,
             zeroized: false,
         }
     }
@@ -1450,8 +1460,18 @@ impl Hasher {
                 self.chunk_state.flags,
                 self.chunk_state.platform,
             );
-            self.cv_stack.push(parent_output.chaining_value());
+            self.cv_stack_push(parent_output.chaining_value());
         }
+    }
+
+    // Single funnel for writing into `cv_stack` backing storage, so `zeroize()`
+    // can skip the 1760-byte backing wipe when the stack was never written.
+    // Using a dedicated helper guarantees `merge_cv_stack`'s internal push
+    // cannot forget to set `cv_stack_touched`.
+    #[inline(always)]
+    fn cv_stack_push(&mut self, cv: CVBytes) {
+        self.cv_stack.push(cv);
+        self.cv_stack_touched = true;
     }
 
     // In reference_impl.rs, we merge the new CV with existing CVs from the
@@ -1489,7 +1509,7 @@ impl Hasher {
     // we're hashing an input all-at-once.)
     fn push_cv(&mut self, new_cv: &CVBytes, chunk_counter: u64) {
         self.merge_cv_stack(chunk_counter);
-        self.cv_stack.push(*new_cv);
+        self.cv_stack_push(*new_cv);
     }
 
     /// Add input bytes to the hash state. You can call this any number of times.
@@ -1989,6 +2009,7 @@ impl Zeroize for Hasher {
             chunk_state,
             initial_chunk_counter,
             cv_stack,
+            cv_stack_touched,
             zeroized,
         } = self;
 
@@ -1998,22 +2019,21 @@ impl Zeroize for Hasher {
         };
         chunk_state.zeroize();
         initial_chunk_counter.zeroize();
-        // The whole backing array has to go, not just the live prefix: `ArrayVec`
-        // keeps its storage across `clear` (which is what `reset` does) and its
-        // spare slots are *uninitialized*, so entries above the current length can
-        // still hold chaining values from an earlier use of this hasher -- or of
-        // another one that occupied the same memory. `wipe_bytes_volatile` writes
-        // every byte of the 1760-byte range through 16-byte volatile stores.
-        const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
-        // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`, i.e.
-        // exactly `STACK_BYTES` bytes at alignment 1, and every byte of that range is
-        // written through volatile stores by the helper -- including the spare slots
-        // above the current length, which `clear`/`reset` leave holding stale chaining
-        // values and which a fresh `ArrayVec::new()` has uninitialized. A single
-        // `write_volatile` of a 1760-byte aggregate lowered to a stack memset plus a libc
-        // memcpy (neither volatile) and spent ~300 instructions on a wipe that runs on
-        // every keyed call in the parent crate.
-        unsafe { wipe_bytes_volatile(cv_stack.as_mut_ptr() as *mut u8, STACK_BYTES) };
+        // Local fork change: only wipe the 1760-byte CV-stack backing if this
+        // hasher ever pushed into `cv_stack`. Slots that were never pushed to are
+        // still uninitialized `MaybeUninit<CVBytes>` and hold no chaining values
+        // of this hasher. Once touched (or filled and later cleared by `reset()`),
+        // the whole backing array is wiped, not just the live prefix, because
+        // `pop`/`reset` leave stale chaining values above `len`. After wiping,
+        // clear `cv_stack_touched` so repeated `zeroize()` calls are idempotent.
+        if *cv_stack_touched {
+            const STACK_BYTES: usize = (crate::MAX_DEPTH + 1) * crate::OUT_LEN;
+            // SAFETY: the backing storage is `MaybeUninit<[CVBytes; MAX_DEPTH + 1]>`,
+            // exactly `STACK_BYTES` bytes at alignment 1, and `wipe_bytes_volatile`
+            // writes every byte of that range through 16-byte volatile stores.
+            unsafe { wipe_bytes_volatile(cv_stack.as_mut_ptr() as *mut u8, STACK_BYTES) };
+            *cv_stack_touched = false;
+        }
         cv_stack.clear();
         // Not secret, and must survive the wipe: it is what makes a later
         // `update`/`reset`/`finalize` panic instead of hashing with the zero key.
